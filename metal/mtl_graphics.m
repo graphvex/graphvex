@@ -2298,7 +2298,7 @@ static bool mtlPresentImage(any context, const ImagePool *pool,
             if (cmdBuf == nil)
                 return false;
 
-            if (!mtlEncodePresentSource(ctx, pool, cmdBuf, rawTex, drawW, drawH, image))
+            if (!mtlEncodePresentSource(ctx, pool, cmdBuf, rawTex, imgW, imgH, image))
                 return false;
 
             if (!mtlWaitBounded(ctx, cmdBuf))
