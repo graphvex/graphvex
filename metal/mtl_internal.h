@@ -29,7 +29,7 @@
 #define MTL_MAX_CUSTOM_SHADERS  64u
 #define MTL_MAX_CACHED_LIBS     16u
 #define MTL_LIB_PATH_CAP        256u
-#define MTL_SWAP_COUNT          2u
+#define MTL_SWAP_COUNT          3u
 #define MTL_MAX_BACKING_IMAGES  64u
 
 /**
@@ -171,10 +171,10 @@ typedef struct MtlPresentUniform {
  * id<MTLTexture> dummyTex                           - 1x1 fallback binding texture
  * id<MTLBuffer> dummyBuf                            - 16B fallback binding buffer
  * u32 renderTexW / renderTexH                       - offscreen texture extent
- * IOSurfaceRef swapSurfaces[2]                      - double-buffered Surface backing
- * id<MTLTexture> swapTextures[2]                    - raw BGRA8 Metal texture views
- * id<MTLTexture> swapSrgbViews[2]                   - sRGB BGRA8 render views
- * u32 swapW / swapH / swapIndex                     - double-buffer state
+ * IOSurfaceRef swapSurfaces[3]                      - triple-buffered Surface backing
+ * id<MTLTexture> swapTextures[3]                    - raw BGRA8 Metal texture views
+ * id<MTLTexture> swapSrgbViews[3]                   - sRGB BGRA8 render views
+ * u32 swapW / swapH / swapIndex                     - triple-buffer state
  * MtlBackingEntry backings[]                        - GraphicsBackingImage slot table
  * pthread_mutex_t backingLock                       - guards concurrent backing import/release
  * const ImagePool *auxPools[]                       - attached sibling domain pools
@@ -188,7 +188,7 @@ typedef struct MtlPresentUniform {
  * bool ownsDevice                                   - true if device/queue owned
  * bool deviceLost                                   - latched device-lost flag
  * bool syncPresent                                  - true for synchronous present
- * bool surfacePurgeable                             - true while double-buffer volatile
+ * bool surfacePurgeable                             - true while triple-buffer volatile
  */
 typedef struct MtlGraphicsContext {
     id<MTLDevice> device;

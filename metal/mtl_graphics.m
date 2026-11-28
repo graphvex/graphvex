@@ -33,7 +33,7 @@
  * Implements the core/driver.h GraphicsDriver seam on Apple Silicon and macOS
  * Metal over vio/ ImagePool slabs and IOSurface-backed GraphicsBackingImage
  * surfaces. Clear, copy, custom compute dispatch, hardware-instanced quad draw,
- * zero-copy IOSurface sampling, and double-buffered (2-slot) Surface present
+ * zero-copy IOSurface sampling, and triple-buffered (3-slot) Surface present
  * execute on Metal with 100 ms bounded waits and latched device-lost handling.
  * ============================================================================
  */
@@ -2026,7 +2026,7 @@ static CALayer *mtlResolvePresentLayer(any nativeSurface,
         return nil;
     }
     if (outUseSync != nullptr)
-        *outUseSync = liveResize || forceSync;
+        *outUseSync = forceSync && !liveResize;
 
     return layer;
 }
@@ -2247,7 +2247,7 @@ static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *poo
     return true;
 }
 
-;;INTENTION("NSView targets share the double-buffered 2-IOSurface CALayer backing with mtlSubmitToSurface so switching between direct and offscreen-filtered frames never leaves a stale CAMetalLayer occluding the window")
+;;INTENTION("NSView targets share the triple-buffered 3-IOSurface CALayer backing with mtlSubmitToSurface so switching between direct and offscreen-filtered frames never leaves a stale CAMetalLayer occluding the window")
 static bool mtlPresentImage(any context, const ImagePool *pool,
                             any nativeSurface, const Image *image)
 {
