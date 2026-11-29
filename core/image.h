@@ -58,7 +58,7 @@ _Static_assert(sizeof(Image) == 32, "Image obeys 32-byte floor");
 typedef struct Graphics Graphics;
 
 ;;CLASSNAME("GraphicsImage")
-;;INHERITS("Image")
+;;INHERITS(Image)
 /**
  * Application/engine GPU buffer image owned by an ImageArena inside ImagePool.
  * Used for icons, decoded still images, offscreen passes, and zero-copy crops.
@@ -81,7 +81,7 @@ _Static_assert(offsetof(GraphicsImage, base) == 0, "GraphicsImage must inherit I
 _Static_assert(sizeof(GraphicsImage) == 64, "GraphicsImage obeys 32-byte multiple (64B)");
 
 ;;CLASSNAME("GraphicsBackingImage")
-;;INHERITS("Image")
+;;INHERITS(Image)
 /**
  * External OS/hardware-backed image living outside ImagePool (IOSurface on
  * macOS, DMA-BUF on Linux, DXGI shared handle on Windows). Sibling of

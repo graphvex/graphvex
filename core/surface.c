@@ -7,7 +7,7 @@
 
 _Static_assert(offsetof(Surface, base) == 0, "Surface must inherit GraphicsBackingImage at offset 0");
 
-;;INHERITS("GraphicsBackingImage")
+;;INHERITS(GraphicsBackingImage)
 ;;DEFINITION
 /**
  * ============================================================================

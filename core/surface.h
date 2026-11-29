@@ -31,7 +31,7 @@ typedef enum SurfaceFlag {
 } SurfaceFlag;
 
 ;;CLASSNAME("Surface")
-;;INHERITS("GraphicsBackingImage")
+;;INHERITS(GraphicsBackingImage)
 
 /**
  * Reusable double-buffered screen presentation surface inheriting
