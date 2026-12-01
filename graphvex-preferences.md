@@ -84,8 +84,11 @@ Supersedes `../api_old/graphvex-preferences.md` (frozen). Rewrite branch: `anoth
 
 ### Seam Canvas Pixel Mapping Law
 
-* `CAMetalLayer` `drawableSize` and every driver render into the seam canvas, never logical points.
+* The seam canvas is 2 `IOSurface` buffers, each the size of the physical screen, hosted on one flipped `CALayer`. There is no `CAMetalLayer` and no `drawableSize`; every driver renders into the seam canvas, never logical points.
 * Seam `CALayer` frame in logical points; `contentsScale` = `backingScaleFactor` (`2.0` on Retina) so native pixels map 1:1.
+* The viewport is the active window area inside the screen-sized buffers: render passes set `renderTargetWidth` and `renderTargetHeight` to the viewport so a resize step never clears or stores the off-window remainder.
+* Pacing is self-managed: when both buffers are still in use by the compositor, a background present backs off and returns false instead of overwriting the buffer on screen.
+* Off Thread 0 a present never touches AppKit or `[CATransaction flush]`; it publishes the finished buffer to the layer on the main queue behind an epoch gate. On Thread 0 during resize it commits inline with no flush.
 * The seam canvas is the window's only presentable surface; no per-pane surfaces or swapchains.
 
 ## Repo-Local Extensions
