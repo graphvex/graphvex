@@ -438,7 +438,7 @@ bytes ImagePool_resetArenaSlabs(ImagePool *pool, ImageArena *owner, bool aggress
     bytes writeIdx = 0u;
     bytes remainingCap = 0u;
     bool keptBase = false;
-    bool keptOversized = false;
+    u32 keptOversizedCount = 0u;
     for (bytes i = 0u; i < count; ++i) {
         if (slabs[i].owner != owner) {
             if (writeIdx != i)
@@ -456,14 +456,14 @@ bytes ImagePool_resetArenaSlabs(ImagePool *pool, ImageArena *owner, bool aggress
             if (!keptBase || wasUsed || ImageSlabRecord_idleResets(&slabs[i]) == 0u)
                 keep = true;
         } else {
-            keep = wasUsed && !keptOversized;
+            keep = (wasUsed || ImageSlabRecord_idleResets(&slabs[i]) < 8u) && keptOversizedCount < 4u;
         }
         if (!keep) {
             driver.freeSlab(driver.context, &slabs[i].info);
             continue;
         }
         if (isOversized)
-            keptOversized = true;
+            keptOversizedCount = keptOversizedCount + 1u;
         else
             keptBase = true;
 
