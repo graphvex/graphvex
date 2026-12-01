@@ -63,7 +63,7 @@ kernel void graphvex_present_rgba8(device const uchar *src [[buffer(0)]],
                                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= u.dstWidth || gid.y >= u.dstHeight) return;
     if (gid.x >= u.srcWidth || gid.y >= u.srcHeight) {
-        outTex.write(float4(0.0, 0.0, 0.0, 1.0), gid);
+        outTex.write(float4(0.0, 0.0, 0.0, 0.0), gid);
         return;
     }
     ulong off = ulong(gid.y) * ulong(u.srcStrideBytes) + ulong(gid.x) * 4ul;
@@ -71,6 +71,7 @@ kernel void graphvex_present_rgba8(device const uchar *src [[buffer(0)]],
                       float(src[off + 1]),
                       float(src[off + 2]),
                       float(src[off + 3])) / 255.0;
+    c.rgb *= c.a;
     outTex.write(c, gid);
 }
 
@@ -94,7 +95,7 @@ kernel void graphvex_present_backing_rgba(texture2d<float, access::read> srcTex 
                                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= u.dstWidth || gid.y >= u.dstHeight) return;
     if (gid.x >= u.srcWidth || gid.y >= u.srcHeight) {
-        outTex.write(float4(0.0, 0.0, 0.0, 1.0), gid);
+        outTex.write(float4(0.0, 0.0, 0.0, 0.0), gid);
         return;
     }
     float4 c = srcTex.read(gid);

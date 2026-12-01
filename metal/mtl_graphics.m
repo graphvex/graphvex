@@ -6,6 +6,7 @@
 
 #import <Foundation/NSString.h>
 #import <Foundation/NSError.h>
+#import <Foundation/NSThread.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLLibrary.h>
 #import <Metal/MTLComputePipeline.h>
@@ -15,7 +16,6 @@
 #import <Metal/MTLRenderCommandEncoder.h>
 #import <Metal/MTLBlitCommandEncoder.h>
 #import <QuartzCore/CALayer.h>
-#import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
@@ -33,8 +33,8 @@
  * Implements the core/driver.h GraphicsDriver seam on Apple Silicon and macOS
  * Metal over vio/ ImagePool slabs and IOSurface-backed GraphicsBackingImage
  * surfaces. Clear, copy, custom compute dispatch, hardware-instanced quad draw,
- * zero-copy IOSurface sampling, and triple-buffered (3-slot) Surface present
- * execute on Metal with 100 ms bounded waits and latched device-lost handling.
+ * zero-copy IOSurface sampling, and double-buffered (2-IOSurface) Surface
+ * present execute on Metal with 100 ms bounded waits and latched device-lost.
  * ============================================================================
  */
 
@@ -237,6 +237,144 @@ static inline fn MtlGfx_setSurfacePurgeable(MtlGraphicsContext *c, bool v)
     (*c).surfacePurgeable = v;
 }
 
+;;GETTER
+static inline _Atomic bool *MtlGfx_surfaceOpaqueMut(MtlGraphicsContext *c)
+{
+    return &(*c).surfaceOpaque;
+}
+
+;;GETTER
+static inline bool MtlGfx_surfaceOpaque(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return true;
+
+    return atomic_load_explicit(&(*c).surfaceOpaque, memory_order_relaxed);
+}
+
+static inline fn MtlGfx_setSurfaceOpaque(MtlGraphicsContext *c, bool v)
+{
+    if (!c)
+        return;
+
+    atomic_store_explicit(MtlGfx_surfaceOpaqueMut(c), v, memory_order_relaxed);
+}
+
+;;GETTER
+static inline _Atomic f32 *MtlGfx_surfaceScaleMut(MtlGraphicsContext *c)
+{
+    return &(*c).surfaceScale;
+}
+
+;;GETTER
+static inline f32 MtlGfx_surfaceScale(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return 1.0f;
+
+    return atomic_load_explicit(&(*c).surfaceScale, memory_order_relaxed);
+}
+
+static inline fn MtlGfx_setSurfaceScale(MtlGraphicsContext *c, f32 v)
+{
+    if (!c)
+        return;
+
+    atomic_store_explicit(MtlGfx_surfaceScaleMut(c), v > 0.0f ? v : 1.0f, memory_order_relaxed);
+}
+
+;;GETTER
+static inline _Atomic bool *MtlGfx_surfaceLiveResizeMut(MtlGraphicsContext *c)
+{
+    return &(*c).surfaceLiveResize;
+}
+
+;;GETTER
+static inline bool MtlGfx_surfaceLiveResize(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return false;
+
+    return atomic_load_explicit(&(*c).surfaceLiveResize, memory_order_relaxed);
+}
+
+static inline fn MtlGfx_setSurfaceLiveResize(MtlGraphicsContext *c, bool v)
+{
+    if (!c)
+        return;
+
+    atomic_store_explicit(MtlGfx_surfaceLiveResizeMut(c), v, memory_order_relaxed);
+}
+
+;;INTENTION("Epoch gate: a Thread 0 present or a live-resize start bumps the epoch, so a main-queue publish queued earlier by the background thread sees a stale epoch and drops itself instead of overwriting the newer resize frame. invalidate() makes every still-queued publish a no-op once the context is torn down.")
+/**
+ * Shared between the Metal context and every queued main-queue publish.
+ * Retained by each queued block, so it outlives the context safely.
+ *
+ * u64 epoch  - bumped whenever Thread 0 presents or a live resize begins
+ * bool alive - cleared by invalidate when the context is destroyed
+ */
+@interface MtlPresentGate : NSObject {
+    _Atomic u64 _epoch;
+    _Atomic bool _alive;
+}
+- (u64)epoch;
+- (u64)bumpEpoch;
+- (bool)isAlive;
+- (discard)invalidate;
+@end
+
+@implementation MtlPresentGate
+/** Start alive at epoch zero. */
+- (id)init {
+    self = [super init];
+    if (self != nil) {
+        atomic_store_explicit(&_epoch, 0u, memory_order_relaxed);
+        atomic_store_explicit(&_alive, true, memory_order_release);
+    }
+    return self;
+}
+
+/** Read the current epoch. */
+- (u64)epoch {
+    return atomic_load_explicit(&_epoch, memory_order_acquire);
+}
+
+/** Advance the epoch and return the new value. */
+- (u64)bumpEpoch {
+    return atomic_fetch_add_explicit(&_epoch, 1u, memory_order_acq_rel) + 1u;
+}
+
+/** True until the owning context invalidates the gate. */
+- (bool)isAlive {
+    return atomic_load_explicit(&_alive, memory_order_acquire);
+}
+
+/** Mark the context dead and bump the epoch so queued publishes drop. */
+- (discard)invalidate {
+    atomic_store_explicit(&_alive, false, memory_order_release);
+    atomic_fetch_add_explicit(&_epoch, 1u, memory_order_acq_rel);
+}
+@end
+
+;;GETTER
+static inline MtlPresentGate *MtlGfx_presentGate(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return nil;
+
+    return (MtlPresentGate*) (*c).presentGate;
+}
+
+;;SETTER
+static inline fn MtlGfx_setPresentGate(MtlGraphicsContext *c, MtlPresentGate *gate)
+{
+    if (!c)
+        return;
+
+    (*c).presentGate = gate;
+}
+
 ;;SETTER
 static inline fn MtlGfx_setCustomCount(MtlGraphicsContext *c, u32 n)
 {
@@ -350,70 +488,70 @@ static inline u32 MtlGfx_renderTexH(const MtlGraphicsContext *c)
 }
 
 ;;GETTER
-static inline IOSurfaceRef MtlGfx_swapSurfaceAt(const MtlGraphicsContext *c, u32 idx)
+static inline IOSurfaceRef MtlGfx_presentSurfaceAt(const MtlGraphicsContext *c, u32 idx)
 {
-    return (*c).swapSurfaces[idx];
+    return (*c).presentSurfaces[idx];
 }
 
 ;;SETTER
-static inline fn MtlGfx_setSwapSurfaceAt(MtlGraphicsContext *c, u32 idx, IOSurfaceRef s)
+static inline fn MtlGfx_setPresentSurfaceAt(MtlGraphicsContext *c, u32 idx, IOSurfaceRef s)
 {
-    (*c).swapSurfaces[idx] = s;
+    (*c).presentSurfaces[idx] = s;
 }
 
 ;;GETTER
-static inline id<MTLTexture> MtlGfx_swapTexAt(const MtlGraphicsContext *c, u32 idx)
+static inline id<MTLTexture> MtlGfx_presentTexAt(const MtlGraphicsContext *c, u32 idx)
 {
-    return (*c).swapTextures[idx];
+    return (*c).presentTextures[idx];
 }
 
 ;;SETTER
-static inline fn MtlGfx_setSwapTexAt(MtlGraphicsContext *c, u32 idx, id<MTLTexture> t)
+static inline fn MtlGfx_setPresentTexAt(MtlGraphicsContext *c, u32 idx, id<MTLTexture> t)
 {
-    (*c).swapTextures[idx] = t;
+    (*c).presentTextures[idx] = t;
 }
 
 ;;GETTER
-static inline id<MTLTexture> MtlGfx_swapSrgbAt(const MtlGraphicsContext *c, u32 idx)
+static inline id<MTLTexture> MtlGfx_presentSrgbAt(const MtlGraphicsContext *c, u32 idx)
 {
-    return (*c).swapSrgbViews[idx];
+    return (*c).presentSrgbViews[idx];
 }
 
 ;;SETTER
-static inline fn MtlGfx_setSwapSrgbAt(MtlGraphicsContext *c, u32 idx, id<MTLTexture> t)
+static inline fn MtlGfx_setPresentSrgbAt(MtlGraphicsContext *c, u32 idx, id<MTLTexture> t)
 {
-    (*c).swapSrgbViews[idx] = t;
+    (*c).presentSrgbViews[idx] = t;
 }
 
 ;;GETTER
-static inline u32 MtlGfx_swapW(const MtlGraphicsContext *c)
+static inline u32 MtlGfx_presentW(const MtlGraphicsContext *c)
 {
-    return (*c).swapW;
+    return (*c).presentW;
 }
 
 ;;GETTER
-static inline u32 MtlGfx_swapH(const MtlGraphicsContext *c)
+static inline u32 MtlGfx_presentH(const MtlGraphicsContext *c)
 {
-    return (*c).swapH;
+    return (*c).presentH;
 }
 
 ;;SETTER
-static inline fn MtlGfx_setSwapSize(MtlGraphicsContext *c, u32 w, u32 h)
+static inline fn MtlGfx_setPresentSize(MtlGraphicsContext *c, u32 w, u32 h)
 {
-    (*c).swapW = w;
-    (*c).swapH = h;
+    (*c).presentW = w;
+    (*c).presentH = h;
 }
 
 ;;GETTER
-static inline u32 MtlGfx_swapIndex(const MtlGraphicsContext *c)
+static inline u32 MtlGfx_presentIndex(const MtlGraphicsContext *c)
 {
-    return (*c).swapIndex;
+    return (*c).presentIndex;
 }
 
 ;;SETTER
-static inline fn MtlGfx_setSwapIndex(MtlGraphicsContext *c, u32 idx)
+static inline fn MtlGfx_setPresentIndex(MtlGraphicsContext *c, u32 idx)
 {
-    (*c).swapIndex = idx;
+    (*c).presentIndex = idx;
 }
 
 ;;GETTER
@@ -1558,107 +1696,54 @@ static d64 mtlSrgbByteToLinear(u8 v)
 
 static MTLClearColor mtlClearColorFromRGBA(u32 rgba)
 {
+    d64 a = (d64) ColorRGBA_alpha(rgba) / 255.0;
     return MTLClearColorMake(
-        mtlSrgbByteToLinear(ColorRGBA_red(rgba)),
-        mtlSrgbByteToLinear(ColorRGBA_green(rgba)),
-        mtlSrgbByteToLinear(ColorRGBA_blue(rgba)),
-        (d64) ColorRGBA_alpha(rgba) / 255.0);
+        mtlSrgbByteToLinear(ColorRGBA_red(rgba)) * a,
+        mtlSrgbByteToLinear(ColorRGBA_green(rgba)) * a,
+        mtlSrgbByteToLinear(ColorRGBA_blue(rgba)) * a,
+        a);
 }
 
-static CAMetalLayer *mtlResolveSurfaceLayer(id<MTLDevice> dev, any nativeSurface,
-                                            u32 viewportW, u32 viewportH,
-                                            u32 surfaceW, u32 surfaceH,
-                                            bool forceSync, bool *outUseSync)
+
+
+/**
+ * Restrict a render pass to the active viewport inside the screen-sized
+ * surface so a resize step never clears or stores the off-window remainder.
+ * Metal requires the constraint to be no larger than the attachment, so it is
+ * clamped to the texture extent.
+ * @param pass      render pass descriptor already carrying its color attachment
+ * @param tex       color attachment texture
+ * @param viewportW active viewport width in pixels
+ * @param viewportH active viewport height in pixels
+ */
+static fn mtlConstrainRenderTarget(MTLRenderPassDescriptor *pass, id<MTLTexture> tex,
+                                   u32 viewportW, u32 viewportH)
 {
-    if (outUseSync != nullptr)
-        *outUseSync = false;
+    NSUInteger w = (NSUInteger) viewportW;
+    NSUInteger h = (NSUInteger) viewportH;
+    if (w == 0u || h == 0u)
+        return;
 
-    id obj = (id) nativeSurface;
-    if (obj == nil)
-        return nil;
+    if (w > [tex width])
+        w = [tex width];
 
-    u32 drawW = surfaceW >= viewportW ? surfaceW : viewportW;
-    u32 drawH = surfaceH >= viewportH ? surfaceH : viewportH;
-    CAMetalLayer *layer = nil;
-    bool liveResize = false;
-    if ([obj isKindOfClass:[CAMetalLayer class]]) {
-        layer = (CAMetalLayer*) obj;
-    } else if ([obj isKindOfClass:[NSView class]]) {
-        NSView *view = (NSView*) obj;
-        [view setWantsLayer:YES];
-        CALayer *host = [view layer];
-        if (host == nil)
-            return nil;
+    if (h > [tex height])
+        h = [tex height];
 
-        if ([host isKindOfClass:[CAMetalLayer class]]) {
-            layer = (CAMetalLayer*) host;
-        } else {
-            [host setMasksToBounds:YES];
-            for (CALayer *sub in [host sublayers]) {
-                if ([sub isKindOfClass:[CAMetalLayer class]] &&
-                    [[sub name] isEqualToString:@"graphvex.metal.surface"]) {
-                    layer = (CAMetalLayer*) sub;
-                    break;
-                }
-            }
-            if (layer == nil) {
-                layer = [CAMetalLayer layer];
-                [layer setName:@"graphvex.metal.surface"];
-                [layer setAutoresizingMask:0];
-                [layer setContentsGravity:kCAGravityTopLeft];
-                [host addSublayer:layer];
-            }
-        }
-        NSWindow *win = [view window];
-        liveResize = [view inLiveResize] || (win != nil && [win inLiveResize]);
-        CGFloat effectiveScale = (win != nil && [win backingScaleFactor] > 0.0)
-            ? [win backingScaleFactor]
-            : 1.0;
-        CGRect targetFrame = CGRectMake(
-            0.0, 0.0,
-            (CGFloat) drawW / effectiveScale,
-            (CGFloat) drawH / effectiveScale);
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        [layer setFrame:targetFrame];
-        [layer setContentsScale:effectiveScale];
-        [layer setContentsGravity:kCAGravityTopLeft];
-        [CATransaction commit];
-    } else {
-        return nil;
-    }
-    bool useSync = liveResize || forceSync;
-    if (layer.device != dev)
-        layer.device = dev;
-
-    if (layer.pixelFormat != MTLPixelFormatBGRA8Unorm)
-        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-
-    if (layer.framebufferOnly)
-        layer.framebufferOnly = NO;
-
-    if (layer.maximumDrawableCount != MTL_SWAP_COUNT)
-        layer.maximumDrawableCount = MTL_SWAP_COUNT;
-
-    layer.presentsWithTransaction = useSync ? YES : NO;
-    CGSize curSize = layer.drawableSize;
-    if (curSize.width != (CGFloat) drawW || curSize.height != (CGFloat) drawH)
-        layer.drawableSize = CGSizeMake((CGFloat) drawW, (CGFloat) drawH);
-
-    if (outUseSync != nullptr)
-        *outUseSync = useSync;
-
-    return layer;
+    pass.renderTargetWidth = w;
+    pass.renderTargetHeight = h;
 }
 
 static bool mtlFlushSurfaceClear(id<MTLCommandBuffer> cmdBuf,
-                                 id<MTLTexture> srgbView, u32 clearRGBA)
+                                 id<MTLTexture> srgbView, u32 clearRGBA,
+                                 u32 viewportW, u32 viewportH)
 {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = srgbView;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     pass.colorAttachments[0].clearColor = mtlClearColorFromRGBA(clearRGBA);
+    mtlConstrainRenderTarget(pass, srgbView, viewportW, viewportH);
     id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:pass];
     if (enc == nil)
         return false;
@@ -1777,6 +1862,8 @@ static bool mtlEncodeSurfaceDrawRun(MtlGraphicsContext *ctx, const ImagePool *po
     if (hasClear)
         pass.colorAttachments[0].clearColor = mtlClearColorFromRGBA(clearRGBA);
 
+    mtlConstrainRenderTarget(pass, srgbView, viewportW, viewportH);
+
     id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:pass];
     if (enc == nil)
         return false;
@@ -1861,114 +1948,140 @@ static bool mtlEncodeSurfaceDrawRun(MtlGraphicsContext *ctx, const ImagePool *po
     return true;
 }
 
-static fn mtlReleaseSwapchain(MtlGraphicsContext *ctx)
+static fn mtlReleasePresentBuffers(MtlGraphicsContext *ctx)
 {
     if (ctx == nullptr)
         return;
 
-    for (u32 i = 0u; i < MTL_SWAP_COUNT; i++) {
-        id<MTLTexture> sv = MtlGfx_swapSrgbAt(ctx, i);
+    for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
+        id<MTLTexture> sv = MtlGfx_presentSrgbAt(ctx, i);
         if (sv != nil) {
             [sv release];
-            MtlGfx_setSwapSrgbAt(ctx, i, nil);
+            MtlGfx_setPresentSrgbAt(ctx, i, nil);
         }
-        id<MTLTexture> t = MtlGfx_swapTexAt(ctx, i);
+        id<MTLTexture> t = MtlGfx_presentTexAt(ctx, i);
         if (t != nil) {
             [t release];
-            MtlGfx_setSwapTexAt(ctx, i, nil);
+            MtlGfx_setPresentTexAt(ctx, i, nil);
         }
-        IOSurfaceRef s = MtlGfx_swapSurfaceAt(ctx, i);
+        IOSurfaceRef s = MtlGfx_presentSurfaceAt(ctx, i);
         if (s != nullptr) {
             CFRelease(s);
-            MtlGfx_setSwapSurfaceAt(ctx, i, nullptr);
+            MtlGfx_setPresentSurfaceAt(ctx, i, nullptr);
         }
     }
-    MtlGfx_setSwapSize(ctx, 0u, 0u);
-    MtlGfx_setSwapIndex(ctx, 0u);
+    MtlGfx_setPresentSize(ctx, 0u, 0u);
+    MtlGfx_setPresentIndex(ctx, 0u);
 }
 
-static bool mtlEnsureSwapchain(MtlGraphicsContext *ctx, u32 width, u32 height)
+static bool mtlEnsurePresentBuffers(MtlGraphicsContext *ctx, u32 width, u32 height)
 {
     if (ctx == nullptr || width == 0u || height == 0u)
         return false;
 
-    if (MtlGfx_swapW(ctx) == width && MtlGfx_swapH(ctx) == height) {
+    if (MtlGfx_presentW(ctx) >= width && MtlGfx_presentH(ctx) >= height) {
         bool allReady = true;
-        for (u32 i = 0u; i < MTL_SWAP_COUNT; i++) {
-            if (MtlGfx_swapSurfaceAt(ctx, i) == nullptr)
+        for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
+            if (MtlGfx_presentSurfaceAt(ctx, i) == nullptr ||
+                MtlGfx_presentTexAt(ctx, i) == nil ||
+                MtlGfx_presentSrgbAt(ctx, i) == nil) {
                 allReady = false;
+            }
         }
         if (allReady)
             return true;
     }
-    mtlReleaseSwapchain(ctx);
 
-    u32 rowBytes = ((width * 4u) + 63u) & ~63u;
+    u32 allocW = width > MtlGfx_presentW(ctx) ? width : MtlGfx_presentW(ctx);
+    u32 allocH = height > MtlGfx_presentH(ctx) ? height : MtlGfx_presentH(ctx);
+    mtlReleasePresentBuffers(ctx);
+
+    u32 rowBytes = ((allocW * 4u) + 63u) & ~63u;
     u32 pixelFmt = 0x42475241u;
     NSDictionary *props = @{
-        (id) kIOSurfaceWidth: @(width),
-        (id) kIOSurfaceHeight: @(height),
+        (id) kIOSurfaceWidth: @(allocW),
+        (id) kIOSurfaceHeight: @(allocH),
         (id) kIOSurfaceBytesPerElement: @(4u),
         (id) kIOSurfaceBytesPerRow: @(rowBytes),
         (id) kIOSurfacePixelFormat: @(pixelFmt),
     };
     MTLTextureDescriptor *desc = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                     width:(NSUInteger) width
-                                    height:(NSUInteger) height
+                                     width:(NSUInteger) allocW
+                                    height:(NSUInteger) allocH
                                  mipmapped:NO];
     desc.storageMode = MTLStorageModeShared;
     desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite;
 
     id<MTLDevice> dev = MtlGfx_device(ctx);
-    for (u32 i = 0u; i < MTL_SWAP_COUNT; i++) {
+    for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
         IOSurfaceRef surf = IOSurfaceCreate((CFDictionaryRef) props);
         if (surf == nullptr) {
-            mtlReleaseSwapchain(ctx);
+            mtlReleasePresentBuffers(ctx);
             return false;
         }
         id<MTLTexture> tex = [dev newTextureWithDescriptor:desc iosurface:surf plane:0u];
         if (tex == nil) {
             CFRelease(surf);
-            mtlReleaseSwapchain(ctx);
+            mtlReleasePresentBuffers(ctx);
             return false;
         }
         id<MTLTexture> srgb = [tex newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
         if (srgb == nil) {
             [tex release];
             CFRelease(surf);
-            mtlReleaseSwapchain(ctx);
+            mtlReleasePresentBuffers(ctx);
             return false;
         }
-        MtlGfx_setSwapSurfaceAt(ctx, i, surf);
-        MtlGfx_setSwapTexAt(ctx, i, tex);
-        MtlGfx_setSwapSrgbAt(ctx, i, srgb);
+        MtlGfx_setPresentSurfaceAt(ctx, i, surf);
+        MtlGfx_setPresentTexAt(ctx, i, tex);
+        MtlGfx_setPresentSrgbAt(ctx, i, srgb);
     }
-    MtlGfx_setSwapSize(ctx, width, height);
-    MtlGfx_setSwapIndex(ctx, 0u);
+    MtlGfx_setPresentSize(ctx, allocW, allocH);
+    MtlGfx_setPresentIndex(ctx, 0u);
     return true;
 }
 
-static u32 mtlPickSwapSlot(const MtlGraphicsContext *ctx)
+/**
+ * Compute the seam layer frame in logical points: pinned at the top-left of a
+ * flipped host, bottom-aligned otherwise. Reads the superlayer, so Thread 0 only.
+ * @param layer seam CALayer
+ * @param bufW  screen-sized buffer width in pixels
+ * @param bufH  screen-sized buffer height in pixels
+ * @param scale layer contentsScale (backing scale factor)
+ * @return frame in logical points
+ */
+static bool mtlIsBackingSurfaceLayer(CALayer *layer)
 {
-    u32 base = MtlGfx_swapIndex(ctx) % MTL_SWAP_COUNT;
-    for (u32 i = 0u; i < MTL_SWAP_COUNT; i++) {
-        u32 idx = (base + i) % MTL_SWAP_COUNT;
-        IOSurfaceRef s = MtlGfx_swapSurfaceAt(ctx, idx);
-        if (s != nullptr && !IOSurfaceIsInUse(s))
-            return idx;
-    }
-    return base;
+    if (layer == nil)
+        return false;
+
+    return [[layer name] isEqualToString:@"graphvex.iosurface.backing"];
 }
 
-static CALayer *mtlResolvePresentLayer(any nativeSurface,
-                                       u32 drawW, u32 drawH,
-                                       bool forceSync, bool *outUseSync,
+static CGRect mtlLayerTargetFrame(CALayer *layer, u32 bufW, u32 bufH, u32 viewportH, CGFloat scale)
+{
+    CGFloat layerW = (CGFloat) bufW / scale;
+    CGFloat layerH = (CGFloat) bufH / scale;
+    CALayer *superLayer = [layer superlayer];
+    bool flipped = (superLayer != nil) ? [superLayer contentsAreFlipped] : true;
+    CGFloat originY = 0.0;
+    if (!flipped)
+        originY = ((CGFloat) viewportH / scale) - layerH;
+
+    return CGRectMake(0.0, originY, layerW, layerH);
+}
+
+;;INTENTION("Hosts the double-buffered monitor-sized IOSurface on a dedicated child CALayer pinned at (0,0) inside the caller's draw host view so AppKit never overwrites contentsGravity and resizing never recomputes sublayer origin, or directly on DumbWindowSurfaceView's backing CALayer. Off Thread 0 only a CALayer is accepted and no AppKit or superlayer state is read.")
+static CALayer *mtlResolvePresentLayer(const MtlGraphicsContext *ctx,
+                                       any nativeSurface,
+                                       u32 bufW, u32 bufH, u32 viewportH,
+                                       bool forceSync, bool *outFlush,
                                        CGRect *outFrame, CGFloat *outScale,
                                        bool *outUpdateGeom)
 {
-    if (outUseSync != nullptr)
-        *outUseSync = false;
+    if (outFlush != nullptr)
+        *outFlush = false;
 
     if (outUpdateGeom != nullptr)
         *outUpdateGeom = false;
@@ -1977,43 +2090,52 @@ static CALayer *mtlResolvePresentLayer(any nativeSurface,
     if (obj == nil)
         return nil;
 
+    bool onMain = [NSThread isMainThread];
+    BOOL opaqueFlag = MtlGfx_surfaceOpaque(ctx) ? YES : NO;
     CALayer *layer = nil;
     bool liveResize = false;
     CGFloat backingScale = 1.0;
     if ([obj isKindOfClass:[NSView class]]) {
-        NSView *view = (NSView*) obj;
-        [view setWantsLayer:YES];
-        CALayer *host = [view layer];
+        if (!onMain)
+            return nil;
+
+        NSView *targetView = (NSView*) obj;
+        [targetView setWantsLayer:YES];
+        CALayer *host = [targetView layer];
         if (host == nil)
             return nil;
 
-        [host setMasksToBounds:YES];
+        if ([host isOpaque] != opaqueFlag)
+            [host setOpaque:opaqueFlag];
+
+        if (![host masksToBounds])
+            [host setMasksToBounds:YES];
+
         for (CALayer *sub in [host sublayers]) {
             if ([[sub name] isEqualToString:@"graphvex.iosurface.surface"]) {
                 layer = sub;
-            } else if ([[sub name] isEqualToString:@"graphvex.metal.surface"]) {
-                [sub setHidden:YES];
+                break;
             }
         }
         if (layer == nil) {
             layer = [CALayer layer];
             [layer setName:@"graphvex.iosurface.surface"];
-            [layer setOpaque:YES];
+            [layer setOpaque:opaqueFlag];
             [layer setAutoresizingMask:0];
             [layer setContentsGravity:kCAGravityTopLeft];
             [host addSublayer:layer];
         }
-        NSWindow *win = [view window];
-        liveResize = [view inLiveResize] || (win != nil && [win inLiveResize]);
+        NSWindow *win = [targetView window];
+        liveResize = [targetView inLiveResize] || (win != nil && [win inLiveResize]);
         if (win != nil && [win backingScaleFactor] > 0.0)
             backingScale = [win backingScaleFactor];
 
-        CGRect targetFrame = CGRectMake(
-            0.0, 0.0,
-            (CGFloat) drawW / backingScale,
-            (CGFloat) drawH / backingScale);
+        CGFloat layerW = (CGFloat) bufW / backingScale;
+        CGFloat layerH = (CGFloat) bufH / backingScale;
+        bool flipped = [host contentsAreFlipped];
+        CGFloat originY = flipped ? 0.0 : ([host bounds].size.height - layerH);
         if (outFrame != nullptr)
-            *outFrame = targetFrame;
+            *outFrame = CGRectMake(0.0, originY, layerW, layerH);
 
         if (outScale != nullptr)
             *outScale = backingScale;
@@ -2022,25 +2144,116 @@ static CALayer *mtlResolvePresentLayer(any nativeSurface,
             *outUpdateGeom = true;
     } else if ([obj isKindOfClass:[CALayer class]]) {
         layer = (CALayer*) obj;
+        f32 sc = MtlGfx_surfaceScale(ctx);
+        backingScale = (sc > 0.0f) ? (CGFloat) sc : 1.0;
+        liveResize = MtlGfx_surfaceLiveResize(ctx);
+        if (onMain && outFrame != nullptr && !mtlIsBackingSurfaceLayer(layer))
+            *outFrame = mtlLayerTargetFrame(layer, bufW, bufH, viewportH, backingScale);
+
+        if (outScale != nullptr)
+            *outScale = backingScale;
+
+        if (outUpdateGeom != nullptr)
+            *outUpdateGeom = true;
     } else {
         return nil;
     }
-    if (outUseSync != nullptr)
-        *outUseSync = forceSync && !liveResize;
+    if (outFlush != nullptr)
+        *outFlush = onMain && forceSync && !liveResize;
 
     return layer;
 }
 
+/**
+ * Pick the buffer to render into. Prefers an unused surface not currently
+ * bound to the layer (clean alternation), then falls back to any unused
+ * surface (mailbox overwrite of the free backbuffer). Thread 0 may overwrite
+ * as a last resort; the background thread backs off if both are in use.
+ * @param ctx                 Metal context
+ * @param allowOverwriteInUse true on Thread 0
+ * @param currentOnLayer      surface currently bound to layer.contents (or nullptr)
+ * @return buffer index, or MTL_SURFACE_BUFFER_COUNT when none is free
+ */
+static u32 mtlPickPresentSlot(const MtlGraphicsContext *ctx, bool allowOverwriteInUse,
+                              IOSurfaceRef currentOnLayer)
+{
+    u32 base = MtlGfx_presentIndex(ctx) % MTL_SURFACE_BUFFER_COUNT;
+    for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
+        u32 idx = (base + i) % MTL_SURFACE_BUFFER_COUNT;
+        IOSurfaceRef s = MtlGfx_presentSurfaceAt(ctx, idx);
+        if (s != nullptr && !IOSurfaceIsInUse(s) && s != currentOnLayer)
+            return idx;
+    }
+    for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
+        u32 idx = (base + i) % MTL_SURFACE_BUFFER_COUNT;
+        IOSurfaceRef s = MtlGfx_presentSurfaceAt(ctx, idx);
+        if (s != nullptr && !IOSurfaceIsInUse(s))
+            return idx;
+    }
+    if (allowOverwriteInUse) {
+        if (currentOnLayer != nullptr) {
+            for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
+                u32 idx = (base + i) % MTL_SURFACE_BUFFER_COUNT;
+                IOSurfaceRef s = MtlGfx_presentSurfaceAt(ctx, idx);
+                if (s != nullptr && s != currentOnLayer)
+                    return idx;
+            }
+        }
+        return base;
+    }
+
+    return MTL_SURFACE_BUFFER_COUNT;
+}
+
+;;INTENTION("Thread 0 only. Atomically updates layer.frame, contentsRect, contentsScale, and contents inside one CATransaction on oversized screen-sized IOSurfaces with masksToBounds=NO so WindowServer never sees a split frame/crop mismatch and stays on its direct-scanout path. Flushes CATransaction solely when a synchronous present is requested outside live resize; during every resize step the commit rides AppKit's open resize transaction with no flush. Kicks layer.contents via nil when re-presenting the same IOSurfaceRef pointer so Core Animation never drops mailbox updates.")
 static fn mtlCommitPresentLayer(CALayer *layer, IOSurfaceRef surf,
                                 bool updateGeom, CGRect targetFrame,
-                                CGFloat targetScale, bool useSync)
+                                CGFloat targetScale, u32 viewportW, u32 viewportH,
+                                u32 bufW, u32 bufH, BOOL opaqueFlag, bool flushNow)
 {
     if (layer == nil || surf == nullptr)
         return;
 
+    bool isBacking = mtlIsBackingSurfaceLayer(layer);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (updateGeom) {
+    if ([layer isOpaque] != opaqueFlag)
+        [layer setOpaque:opaqueFlag];
+
+    if (isBacking) {
+        if ([layer masksToBounds])
+            [layer setMasksToBounds:NO];
+
+        if ([layer backgroundColor] != nil)
+            [layer setBackgroundColor:nil];
+
+        CGFloat safeScale = targetScale > 0.0 ? targetScale : 1.0;
+        if ([layer contentsScale] != safeScale)
+            [layer setContentsScale:safeScale];
+
+        if (viewportW > 0u && viewportH > 0u) {
+            CGRect exactFrame = CGRectMake(0.0, 0.0,
+                                           (CGFloat) viewportW / safeScale,
+                                           (CGFloat) viewportH / safeScale);
+            if (!CGRectEqualToRect([layer frame], exactFrame))
+                [layer setFrame:exactFrame];
+        }
+
+        CGFloat uW = (bufW > 0u && viewportW > 0u && viewportW < bufW)
+            ? (CGFloat) viewportW / (CGFloat) bufW
+            : 1.0;
+        CGFloat uH = (bufH > 0u && viewportH > 0u && viewportH < bufH)
+            ? (CGFloat) viewportH / (CGFloat) bufH
+            : 1.0;
+        CGRect crop = [layer contentsAreFlipped]
+            ? CGRectMake(0.0, 0.0, uW, uH)
+            : CGRectMake(0.0, 1.0 - uH, uW, uH);
+        if (!CGRectEqualToRect([layer contentsRect], crop))
+            [layer setContentsRect:crop];
+
+        if (![[layer contentsGravity] isEqualToString:kCAGravityResize])
+            [layer setContentsGravity:kCAGravityResize];
+    } else if (updateGeom) {
         if ([layer isHidden])
             [layer setHidden:NO];
 
@@ -2052,10 +2265,50 @@ static fn mtlCommitPresentLayer(CALayer *layer, IOSurfaceRef surf,
 
         [layer setContentsGravity:kCAGravityTopLeft];
     }
+    if ([layer contents] == (id) surf)
+        [layer setContents:nil];
+
     [layer setContents:(id) surf];
     [CATransaction commit];
-    if (useSync)
+    if (flushNow)
         [CATransaction flush];
+}
+
+;;INTENTION("Thread 0 commits inline and bumps the epoch so any earlier queued background publish drops itself. The background thread never touches AppKit, the superlayer, or CATransaction flush: it hands the finished buffer to the main queue, which applies it only if the gate is alive and the epoch still matches the snapshot taken before the GPU work began.")
+static fn mtlPublishPresent(MtlGraphicsContext *ctx, CALayer *layer, IOSurfaceRef surf,
+                            bool updateGeom, CGRect targetFrame, CGFloat targetScale,
+                            u32 viewportW, u32 viewportH, bool flushNow, u64 startEpoch)
+{
+    MtlPresentGate *gate = MtlGfx_presentGate(ctx);
+    BOOL opaqueFlag = MtlGfx_surfaceOpaque(ctx) ? YES : NO;
+    u32 bufW = MtlGfx_presentW(ctx);
+    u32 bufH = MtlGfx_presentH(ctx);
+    if ([NSThread isMainThread]) {
+        if (gate != nil)
+            (discard) [gate bumpEpoch];
+
+        mtlCommitPresentLayer(layer, surf, updateGeom, targetFrame, targetScale,
+                              viewportW, viewportH, bufW, bufH, opaqueFlag, flushNow);
+        return;
+    }
+    if (gate == nil || layer == nil || surf == nullptr)
+        return;
+
+    [gate retain];
+    [layer retain];
+    CFRetain(surf);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([gate isAlive] && [gate epoch] == startEpoch) {
+            CGRect frame = mtlIsBackingSurfaceLayer(layer)
+                ? CGRectZero
+                : mtlLayerTargetFrame(layer, bufW, bufH, viewportH, targetScale);
+            mtlCommitPresentLayer(layer, surf, true, frame, targetScale,
+                                  viewportW, viewportH, bufW, bufH, opaqueFlag, false);
+        }
+        CFRelease(surf);
+        [layer release];
+        [gate release];
+    });
 }
 
 static fn mtlSetSurfacePurgeable(any context, bool purgeable);
@@ -2079,27 +2332,33 @@ static bool mtlSubmitToSurface(any context, const ImagePool *pool,
     mtlDrainPendingPresent(ctx);
 
     @autoreleasepool {
-        if (!mtlEnsureSwapchain(ctx, drawW, drawH))
+        if (!mtlEnsurePresentBuffers(ctx, drawW, drawH))
             return false;
 
         if (MtlGfx_surfacePurgeable(ctx))
             mtlSetSurfacePurgeable(ctx, false);
 
-        bool useSync = false;
+        bool flushNow = false;
         CGRect targetFrame = CGRectZero;
         CGFloat targetScale = 1.0;
         bool updateGeom = false;
         CALayer *layer = mtlResolvePresentLayer(
-            nativeSurface, drawW, drawH,
-            MtlGfx_syncPresent(ctx), &useSync,
+            ctx, nativeSurface, MtlGfx_presentW(ctx), MtlGfx_presentH(ctx),
+            viewportH, MtlGfx_syncPresent(ctx), &flushNow,
             &targetFrame, &targetScale, &updateGeom);
         if (layer == nil)
             return false;
 
-        u32 slot = mtlPickSwapSlot(ctx);
-        IOSurfaceRef surf = MtlGfx_swapSurfaceAt(ctx, slot);
-        id<MTLTexture> rawTex = MtlGfx_swapTexAt(ctx, slot);
-        id<MTLTexture> srgbView = MtlGfx_swapSrgbAt(ctx, slot);
+        MtlPresentGate *gate = MtlGfx_presentGate(ctx);
+        u64 startEpoch = gate != nil ? [gate epoch] : 0u;
+        bool onMain = [NSThread isMainThread];
+        IOSurfaceRef currentOnLayer = onMain ? (IOSurfaceRef) [layer contents] : nullptr;
+        u32 slot = mtlPickPresentSlot(ctx, onMain, currentOnLayer);
+        if (slot >= MTL_SURFACE_BUFFER_COUNT)
+            return false;
+        IOSurfaceRef surf = MtlGfx_presentSurfaceAt(ctx, slot);
+        id<MTLTexture> rawTex = MtlGfx_presentTexAt(ctx, slot);
+        id<MTLTexture> srgbView = MtlGfx_presentSrgbAt(ctx, slot);
         if (surf == nullptr || rawTex == nil || srgbView == nil)
             return false;
 
@@ -2128,7 +2387,7 @@ static bool mtlSubmitToSurface(any context, const ImagePool *pool,
                 }
                 case GRAPHICS_CMD_COPY:
                     if (hasClear) {
-                        ok = mtlFlushSurfaceClear(cmdBuf, srgbView, clearRGBA);
+                        ok = mtlFlushSurfaceClear(cmdBuf, srgbView, clearRGBA, viewportW, viewportH);
                         hasClear = false;
                     }
                     if (ok)
@@ -2136,7 +2395,7 @@ static bool mtlSubmitToSurface(any context, const ImagePool *pool,
                     break;
                 case GRAPHICS_CMD_DISPATCH:
                     if (hasClear) {
-                        ok = mtlFlushSurfaceClear(cmdBuf, srgbView, clearRGBA);
+                        ok = mtlFlushSurfaceClear(cmdBuf, srgbView, clearRGBA, viewportW, viewportH);
                         hasClear = false;
                     }
                     if (ok)
@@ -2150,7 +2409,7 @@ static bool mtlSubmitToSurface(any context, const ImagePool *pool,
             }
         }
         if (ok && hasClear)
-            ok = mtlFlushSurfaceClear(cmdBuf, srgbView, clearRGBA);
+            ok = mtlFlushSurfaceClear(cmdBuf, srgbView, clearRGBA, viewportW, viewportH);
 
         if (!ok)
             return false;
@@ -2158,29 +2417,11 @@ static bool mtlSubmitToSurface(any context, const ImagePool *pool,
         if (!mtlWaitBounded(ctx, cmdBuf))
             return false;
 
-        mtlCommitPresentLayer(layer, surf, updateGeom, targetFrame, targetScale, useSync);
-        MtlGfx_setSwapIndex(ctx, (slot + 1u) % MTL_SWAP_COUNT);
+        mtlPublishPresent(ctx, layer, surf, updateGeom, targetFrame, targetScale,
+                          viewportW, viewportH, flushNow, startEpoch);
+        MtlGfx_setPresentIndex(ctx, (slot + 1u) % MTL_SURFACE_BUFFER_COUNT);
         return true;
     }
-}
-
-static bool mtlSurfacePrefersMetalLayer(any nativeSurface)
-{
-    id obj = (id) nativeSurface;
-    if (obj == nil)
-        return false;
-
-    if ([obj isKindOfClass:[CAMetalLayer class]])
-        return true;
-
-    if ([obj isKindOfClass:[NSView class]]) {
-        NSView *view = (NSView*) obj;
-        CALayer *host = [view layer];
-        if (host != nil && [host isKindOfClass:[CAMetalLayer class]])
-            return true;
-    }
-
-    return false;
 }
 
 static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *pool,
@@ -2247,7 +2488,7 @@ static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *poo
     return true;
 }
 
-;;INTENTION("NSView targets share the triple-buffered 3-IOSurface CALayer backing with mtlSubmitToSurface so switching between direct and offscreen-filtered frames never leaves a stale CAMetalLayer occluding the window")
+;;INTENTION("Unified double-buffered 2-IOSurface present path shared by both mtlSubmitToSurface and mtlPresentImage with zero CAMetalLayer swapchain")
 static bool mtlPresentImage(any context, const ImagePool *pool,
                             any nativeSurface, const Image *image)
 {
@@ -2265,84 +2506,49 @@ static bool mtlPresentImage(any context, const ImagePool *pool,
         u32 imgW = Image_width(image);
         u32 imgH = Image_height(image);
 
-        if (!mtlSurfacePrefersMetalLayer(nativeSurface)) {
-            mtlDrainPendingPresent(ctx);
-            u32 curSwapW = MtlGfx_swapW(ctx);
-            u32 curSwapH = MtlGfx_swapH(ctx);
-            u32 drawW = curSwapW >= imgW ? curSwapW : imgW;
-            u32 drawH = curSwapH >= imgH ? curSwapH : imgH;
-            if (!mtlEnsureSwapchain(ctx, drawW, drawH))
-                return false;
+        mtlDrainPendingPresent(ctx);
+        if (!mtlEnsurePresentBuffers(ctx, imgW, imgH))
+            return false;
 
-            if (MtlGfx_surfacePurgeable(ctx))
-                mtlSetSurfacePurgeable(ctx, false);
+        if (MtlGfx_surfacePurgeable(ctx))
+            mtlSetSurfacePurgeable(ctx, false);
 
-            bool useSync = false;
-            CGRect targetFrame = CGRectZero;
-            CGFloat targetScale = 1.0;
-            bool updateGeom = false;
-            CALayer *layer = mtlResolvePresentLayer(
-                nativeSurface, drawW, drawH,
-                MtlGfx_syncPresent(ctx), &useSync,
-                &targetFrame, &targetScale, &updateGeom);
-            if (layer == nil)
-                return false;
-
-            u32 slot = mtlPickSwapSlot(ctx);
-            IOSurfaceRef surf = MtlGfx_swapSurfaceAt(ctx, slot);
-            id<MTLTexture> rawTex = MtlGfx_swapTexAt(ctx, slot);
-            if (surf == nullptr || rawTex == nil)
-                return false;
-
-            id<MTLCommandBuffer> cmdBuf = [MtlGfx_queue(ctx) commandBuffer];
-            if (cmdBuf == nil)
-                return false;
-
-            if (!mtlEncodePresentSource(ctx, pool, cmdBuf, rawTex, imgW, imgH, image))
-                return false;
-
-            if (!mtlWaitBounded(ctx, cmdBuf))
-                return false;
-
-            mtlCommitPresentLayer(layer, surf, updateGeom, targetFrame, targetScale, useSync);
-            MtlGfx_setSwapIndex(ctx, (slot + 1u) % MTL_SWAP_COUNT);
-            return true;
-        }
-
-        bool useSync = false;
-        CAMetalLayer *layer = mtlResolveSurfaceLayer(
-            MtlGfx_device(ctx), nativeSurface,
-            imgW, imgH, imgW, imgH,
-            MtlGfx_syncPresent(ctx), &useSync);
+        bool flushNow = false;
+        CGRect targetFrame = CGRectZero;
+        CGFloat targetScale = 1.0;
+        bool updateGeom = false;
+        CALayer *layer = mtlResolvePresentLayer(
+            ctx, nativeSurface, MtlGfx_presentW(ctx), MtlGfx_presentH(ctx),
+            imgH, MtlGfx_syncPresent(ctx), &flushNow,
+            &targetFrame, &targetScale, &updateGeom);
         if (layer == nil)
             return false;
 
-        id<CAMetalDrawable> drawable = [layer nextDrawable];
-        if (drawable == nil)
+        MtlPresentGate *gate = MtlGfx_presentGate(ctx);
+        u64 startEpoch = gate != nil ? [gate epoch] : 0u;
+        bool onMain = [NSThread isMainThread];
+        IOSurfaceRef currentOnLayer = onMain ? (IOSurfaceRef) [layer contents] : nullptr;
+        u32 slot = mtlPickPresentSlot(ctx, onMain, currentOnLayer);
+        if (slot >= MTL_SURFACE_BUFFER_COUNT)
+            return false;
+        IOSurfaceRef surf = MtlGfx_presentSurfaceAt(ctx, slot);
+        id<MTLTexture> rawTex = MtlGfx_presentTexAt(ctx, slot);
+        if (surf == nullptr || rawTex == nil)
             return false;
 
-        id<MTLTexture> tex = drawable.texture;
         id<MTLCommandBuffer> cmdBuf = [MtlGfx_queue(ctx) commandBuffer];
         if (cmdBuf == nil)
             return false;
 
-        if (!mtlEncodePresentSource(ctx, pool, cmdBuf, tex, (u32) tex.width, (u32) tex.height, image))
+        if (!mtlEncodePresentSource(ctx, pool, cmdBuf, rawTex, imgW, imgH, image))
             return false;
 
-        if (useSync) {
-            if (!mtlWaitBounded(ctx, cmdBuf))
-                return false;
+        if (!mtlWaitBounded(ctx, cmdBuf))
+            return false;
 
-            [drawable present];
-            [CATransaction flush];
-            return true;
-        }
-
-        mtlDrainPendingPresent(ctx);
-        [cmdBuf presentDrawable:drawable];
-        [cmdBuf commit];
-        [cmdBuf retain];
-        MtlGfx_setPendingPresent(ctx, cmdBuf);
+        mtlPublishPresent(ctx, layer, surf, updateGeom, targetFrame, targetScale,
+                          imgW, imgH, flushNow, startEpoch);
+        MtlGfx_setPresentIndex(ctx, (slot + 1u) % MTL_SURFACE_BUFFER_COUNT);
         return true;
     }
 }
@@ -2362,12 +2568,38 @@ static fn mtlSetSurfacePurgeable(any context, bool purgeable)
 
     mtlDrainPendingPresent(ctx);
     u32 state = purgeable ? kIOSurfacePurgeableVolatile : kIOSurfacePurgeableNonVolatile;
-    for (u32 i = 0u; i < MTL_SWAP_COUNT; i++) {
-        IOSurfaceRef surf = MtlGfx_swapSurfaceAt(ctx, i);
+    for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
+        IOSurfaceRef surf = MtlGfx_presentSurfaceAt(ctx, i);
         if (surf != nullptr)
             (discard) IOSurfaceSetPurgeable(surf, state, nullptr);
     }
     MtlGfx_setSurfacePurgeable(ctx, purgeable);
+}
+
+static fn mtlSetSurfaceOpaque(any context, bool opaque)
+{
+    MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
+    if (ctx != nullptr)
+        MtlGfx_setSurfaceOpaque(ctx, opaque);
+}
+
+static fn mtlSetSurfaceScale(any context, f32 scale)
+{
+    MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
+    if (ctx != nullptr)
+        MtlGfx_setSurfaceScale(ctx, scale);
+}
+
+static fn mtlSetSurfaceLiveResize(any context, bool liveResize)
+{
+    MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
+    if (ctx == nullptr)
+        return;
+
+    MtlGfx_setSurfaceLiveResize(ctx, liveResize);
+    MtlPresentGate *gate = MtlGfx_presentGate(ctx);
+    if (liveResize && gate != nil)
+        (discard) [gate bumpEpoch];
 }
 
 ;;DECONSTRUCT
@@ -2378,6 +2610,12 @@ static fn mtlDestroyGraphicsContext(any context)
         return;
 
     SecureHandle sh = MtlGfx_selfHandle(ctx);
+    MtlPresentGate *gate = MtlGfx_presentGate(ctx);
+    if (gate != nil) {
+        [gate invalidate];
+        [gate release];
+        MtlGfx_setPresentGate(ctx, nil);
+    }
     mtlDrainPendingPresent(ctx);
     for (u32 i = 0u; i < MTL_MAX_BACKING_IMAGES; i++)
         mtlReleaseBacking(context, i + 1u);
@@ -2396,7 +2634,7 @@ static fn mtlDestroyGraphicsContext(any context)
         if (srp != nil)
             [srp release];
     }
-    mtlReleaseSwapchain(ctx);
+    mtlReleasePresentBuffers(ctx);
     if (MtlGfx_renderTex(ctx) != nil)
         [MtlGfx_renderTex(ctx) release];
 
@@ -2769,6 +3007,10 @@ static MtlGraphicsContext *MtlGraphicsContext_init(ImagePool *pool)
     MtlGfx_setDummyTex(ctx, dummyTex);
     MtlGfx_setDummyBuf(ctx, dummyBuf);
     MtlGfx_setOwnsDevice(ctx, ownsDevice);
+    MtlGfx_setSurfaceOpaque(ctx, true);
+    MtlGfx_setSurfaceScale(ctx, 1.0f);
+    MtlGfx_setSurfaceLiveResize(ctx, false);
+    MtlGfx_setPresentGate(ctx, [[MtlPresentGate alloc] init]);
     pthread_mutex_init(MtlGfx_backingLock(ctx), nullptr);
     return ctx;
 }
@@ -2793,6 +3035,9 @@ Graphics *Graphics_metal(ImagePool *pool)
     driver.presentImage = mtlPresentImage;
     driver.setSyncPresent = mtlSetSyncPresent;
     driver.setSurfacePurgeable = mtlSetSurfacePurgeable;
+    driver.setSurfaceOpaque = mtlSetSurfaceOpaque;
+    driver.setSurfaceScale = mtlSetSurfaceScale;
+    driver.setSurfaceLiveResize = mtlSetSurfaceLiveResize;
     driver.importBacking = mtlImportBacking;
     driver.allocBacking = mtlAllocBacking;
     driver.releaseBacking = mtlReleaseBacking;

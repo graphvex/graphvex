@@ -25,12 +25,13 @@
 #import <Metal/MTLRenderPipeline.h>
 #import <IOSurface/IOSurface.h>
 #include <pthread.h>
+#include <stdatomic.h>
 
-#define MTL_MAX_CUSTOM_SHADERS  64u
-#define MTL_MAX_CACHED_LIBS     16u
-#define MTL_LIB_PATH_CAP        256u
-#define MTL_SWAP_COUNT          3u
-#define MTL_MAX_BACKING_IMAGES  64u
+#define MTL_MAX_CUSTOM_SHADERS   64u
+#define MTL_MAX_CACHED_LIBS      16u
+#define MTL_LIB_PATH_CAP         256u
+#define MTL_SURFACE_BUFFER_COUNT 3u
+#define MTL_MAX_BACKING_IMAGES   64u
 
 /**
  * Private Metal device/queue context owned by ImagePool_metal.
@@ -171,10 +172,10 @@ typedef struct MtlPresentUniform {
  * id<MTLTexture> dummyTex                           - 1x1 fallback binding texture
  * id<MTLBuffer> dummyBuf                            - 16B fallback binding buffer
  * u32 renderTexW / renderTexH                       - offscreen texture extent
- * IOSurfaceRef swapSurfaces[3]                      - triple-buffered Surface backing
- * id<MTLTexture> swapTextures[3]                    - raw BGRA8 Metal texture views
- * id<MTLTexture> swapSrgbViews[3]                   - sRGB BGRA8 render views
- * u32 swapW / swapH / swapIndex                     - triple-buffer state
+ * IOSurfaceRef presentSurfaces[3]                   - triple-buffered IOSurface backings
+ * id<MTLTexture> presentTextures[2]                 - raw BGRA8 Metal texture views
+ * id<MTLTexture> presentSrgbViews[2]                - sRGB BGRA8 render views
+ * u32 presentW / presentH / presentIndex            - double-buffer extent and ping-pong cursor
  * MtlBackingEntry backings[]                        - GraphicsBackingImage slot table
  * pthread_mutex_t backingLock                       - guards concurrent backing import/release
  * const ImagePool *auxPools[]                       - attached sibling domain pools
@@ -188,7 +189,11 @@ typedef struct MtlPresentUniform {
  * bool ownsDevice                                   - true if device/queue owned
  * bool deviceLost                                   - latched device-lost flag
  * bool syncPresent                                  - true for synchronous present
- * bool surfacePurgeable                             - true while triple-buffer volatile
+ * bool surfacePurgeable                             - true while persistent surface volatile
+ * _Atomic bool surfaceOpaque                        - layer opacity requested by the host
+ * _Atomic f32 surfaceScale                          - layer contentsScale requested by the host
+ * _Atomic bool surfaceLiveResize                    - true while Thread 0 owns presentation during resize
+ * id presentGate                                    - MtlPresentGate epoch gate for off-thread publishes
  */
 typedef struct MtlGraphicsContext {
     id<MTLDevice> device;
@@ -210,12 +215,12 @@ typedef struct MtlGraphicsContext {
     id<MTLBuffer> dummyBuf;
     u32 renderTexW;
     u32 renderTexH;
-    IOSurfaceRef swapSurfaces[MTL_SWAP_COUNT];
-    id<MTLTexture> swapTextures[MTL_SWAP_COUNT];
-    id<MTLTexture> swapSrgbViews[MTL_SWAP_COUNT];
-    u32 swapW;
-    u32 swapH;
-    u32 swapIndex;
+    IOSurfaceRef presentSurfaces[MTL_SURFACE_BUFFER_COUNT];
+    id<MTLTexture> presentTextures[MTL_SURFACE_BUFFER_COUNT];
+    id<MTLTexture> presentSrgbViews[MTL_SURFACE_BUFFER_COUNT];
+    u32 presentW;
+    u32 presentH;
+    u32 presentIndex;
     MtlBackingEntry backings[MTL_MAX_BACKING_IMAGES];
     pthread_mutex_t backingLock;
     const ImagePool *auxPools[GRAPHICS_MAX_AUX_POOLS];
@@ -230,6 +235,10 @@ typedef struct MtlGraphicsContext {
     bool deviceLost;
     bool syncPresent;
     bool surfacePurgeable;
+    _Atomic bool surfaceOpaque;
+    _Atomic f32 surfaceScale;
+    _Atomic bool surfaceLiveResize;
+    id presentGate;
 } MtlGraphicsContext;
 
 ;;GETTER
