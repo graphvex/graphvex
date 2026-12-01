@@ -281,10 +281,17 @@ bytes Image_byteSize(const Image *self)
     if (!Image_isValid(self))
         return 0u;
 
-    bytes yBytes = (bytes) Image_strideBytes(self) * (bytes) Image_height(self);
+    u32 h = Image_height(self);
+    u32 stride = Image_strideBytes(self);
+    if (Image_isSubview(self) && Image_format(self) != PIXEL_FORMAT_NV12 && h > 0u) {
+        u32 bpp = PixelFormat_bytesPerPixel(Image_format(self));
+        bytes rowBytes = (bytes) Image_width(self) * (bytes) bpp;
+        return (bytes) (h - 1u) * (bytes) stride + rowBytes;
+    }
+    bytes yBytes = (bytes) stride * (bytes) h;
     if (Image_format(self) == PIXEL_FORMAT_NV12) {
         u32 uvW = (Image_width(self) + 1u) / 2u;
-        u32 uvH = (Image_height(self) + 1u) / 2u;
+        u32 uvH = (h + 1u) / 2u;
         return yBytes + (bytes) uvW * (bytes) uvH * 2u;
     }
     return yBytes;
@@ -1811,6 +1818,17 @@ bool Graphics_submit(Graphics *g)
     return ok;
 }
 
+fn Graphics_discard(Graphics *g)
+{
+    if (!g)
+        return;
+
+    Graphics_setCommandCount(g, 0u);
+    Graphics_setTargetInternal(g, nullptr);
+    Graphics_setScissorInternal(g, GraphicsRect_0());
+    Graphics_setScissorActive(g, false);
+}
+
 bool Graphics_supportsDirectSurface(const Graphics *g)
 {
     if (!g)
@@ -1861,6 +1879,36 @@ fn Graphics_setSurfacePurgeable(Graphics *g, bool purgeable)
     GraphicsDriver d = Graphics_getDriver(g);
     if (d.setSurfacePurgeable)
         d.setSurfacePurgeable(d.context, purgeable);
+}
+
+fn Graphics_setSurfaceOpaque(Graphics *g, bool opaque)
+{
+    if (!g)
+        return;
+
+    GraphicsDriver d = Graphics_getDriver(g);
+    if (d.setSurfaceOpaque)
+        d.setSurfaceOpaque(d.context, opaque);
+}
+
+fn Graphics_setSurfaceScale(Graphics *g, f32 scale)
+{
+    if (!g)
+        return;
+
+    GraphicsDriver d = Graphics_getDriver(g);
+    if (d.setSurfaceScale)
+        d.setSurfaceScale(d.context, scale);
+}
+
+fn Graphics_setSurfaceLiveResize(Graphics *g, bool liveResize)
+{
+    if (!g)
+        return;
+
+    GraphicsDriver d = Graphics_getDriver(g);
+    if (d.setSurfaceLiveResize)
+        d.setSurfaceLiveResize(d.context, liveResize);
 }
 
 bool Graphics_present(Graphics *g, any nativeSurface, const Image *image)

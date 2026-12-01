@@ -23,11 +23,13 @@
  * SURFACE_FLAG_NONE      - default unattached surface
  * SURFACE_FLAG_ATTACHED  - nativeSurface is currently bound
  * SURFACE_FLAG_PURGEABLE - backing OS surfaces are marked volatile
+ * SURFACE_FLAG_OPAQUE    - backing OS layer is opaque (no WindowServer alpha blend)
  */
 typedef enum SurfaceFlag {
     SURFACE_FLAG_NONE      = 0u,
     SURFACE_FLAG_ATTACHED  = 1u << 0,
     SURFACE_FLAG_PURGEABLE = 1u << 1,
+    SURFACE_FLAG_OPAQUE    = 1u << 2,
 } SurfaceFlag;
 
 ;;CLASSNAME("Surface")
@@ -80,6 +82,7 @@ u32 Surface_backingHeight(const Surface *self);
 bool Surface_isValid(const Surface *self);
 bool Surface_isAttached(const Surface *self);
 bool Surface_isPurgeable(const Surface *self);
+bool Surface_isOpaque(const Surface *self);
 
 fn Surface_attach(Surface *self, any nativeSurface);
 fn Surface_detach(Surface *self);
@@ -88,6 +91,9 @@ bool Surface_resize(Surface *self, u32 viewportW, u32 viewportH,
 bool Surface_clear(Surface *self, u32 clearRGBA);
 bool Surface_begin(Surface *self, u32 clearRGBA);
 fn Surface_setPurgeable(Surface *self, bool purgeable);
+fn Surface_setOpaque(Surface *self, bool opaque);
+fn Surface_setScale(Surface *self, f32 scale);
+fn Surface_setLiveResize(Surface *self, bool liveResize);
 bool Surface_present(Surface *self, bool sync);
 bool Surface_presentImage(Surface *self, const Image *image, bool sync);
 

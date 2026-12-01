@@ -45,6 +45,9 @@ typedef struct GraphicsDriver {
                          any nativeSurface, const Image *image);
     fn (*setSyncPresent)(any context, bool sync);
     fn (*setSurfacePurgeable)(any context, bool purgeable);
+    fn (*setSurfaceOpaque)(any context, bool opaque);
+    fn (*setSurfaceScale)(any context, f32 scale);
+    fn (*setSurfaceLiveResize)(any context, bool liveResize);
     bool (*importBacking)(any context, any nativeBacking,
                           u32 width, u32 height, PixelFormat format,
                           bool ownsSurface,

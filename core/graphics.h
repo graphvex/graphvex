@@ -78,12 +78,16 @@ bool Graphics_drawWithSource(Graphics *g, u32 shaderId, const Image *source,
                              u32 count, vpointer uniformAddr, bytes uniformBytes);
 
 bool Graphics_submit(Graphics *g);
+fn Graphics_discard(Graphics *g);
 bool Graphics_supportsDirectSurface(const Graphics *g);
 bool Graphics_submitToSurface(Graphics *g, any nativeSurface,
                               u32 viewportW, u32 viewportH,
                               u32 surfaceW, u32 surfaceH, bool sync);
 fn Graphics_setSyncPresent(Graphics *g, bool sync);
 fn Graphics_setSurfacePurgeable(Graphics *g, bool purgeable);
+fn Graphics_setSurfaceOpaque(Graphics *g, bool opaque);
+fn Graphics_setSurfaceScale(Graphics *g, f32 scale);
+fn Graphics_setSurfaceLiveResize(Graphics *g, bool liveResize);
 bool Graphics_present(Graphics *g, any nativeSurface, const Image *image);
 bool Graphics_presentSync(Graphics *g, any nativeSurface, const Image *image);
 

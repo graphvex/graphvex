@@ -225,7 +225,7 @@ bool Surface_initInPlace(Surface *self, Graphics *g, any nativeSurface,
 
     Surface_setNativeSurfaceField(self, nativeSurface);
     Surface_setBackingFields(self, safeW, safeH);
-    u32 flags = nativeSurface ? SURFACE_FLAG_ATTACHED : SURFACE_FLAG_NONE;
+    u32 flags = SURFACE_FLAG_OPAQUE | (nativeSurface ? SURFACE_FLAG_ATTACHED : SURFACE_FLAG_NONE);
     Surface_setFlagsField(self, flags);
     Surface_setActiveSlotField(self, 0u);
     return true;
@@ -299,6 +299,14 @@ bool Surface_isPurgeable(const Surface *self)
         return false;
 
     return (Surface_flagsField(self) & SURFACE_FLAG_PURGEABLE) != 0u;
+}
+
+bool Surface_isOpaque(const Surface *self)
+{
+    if (!self)
+        return true;
+
+    return (Surface_flagsField(self) & SURFACE_FLAG_OPAQUE) != 0u;
 }
 
 fn Surface_attach(Surface *self, any nativeSurface)
@@ -377,6 +385,44 @@ fn Surface_setPurgeable(Surface *self, bool purgeable)
         flags &= ~SURFACE_FLAG_PURGEABLE;
 
     Surface_setFlagsField(self, flags);
+}
+
+fn Surface_setOpaque(Surface *self, bool opaque)
+{
+    if (!self)
+        return;
+
+    Graphics *g = Surface_graphics(self);
+    if (g)
+        Graphics_setSurfaceOpaque(g, opaque);
+
+    u32 flags = Surface_flagsField(self);
+    if (opaque)
+        flags |= SURFACE_FLAG_OPAQUE;
+    else
+        flags &= ~SURFACE_FLAG_OPAQUE;
+
+    Surface_setFlagsField(self, flags);
+}
+
+fn Surface_setScale(Surface *self, f32 scale)
+{
+    if (!self)
+        return;
+
+    Graphics *g = Surface_graphics(self);
+    if (g)
+        Graphics_setSurfaceScale(g, scale);
+}
+
+fn Surface_setLiveResize(Surface *self, bool liveResize)
+{
+    if (!self)
+        return;
+
+    Graphics *g = Surface_graphics(self);
+    if (g)
+        Graphics_setSurfaceLiveResize(g, liveResize);
 }
 
 bool Surface_present(Surface *self, bool sync)
