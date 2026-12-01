@@ -58,7 +58,7 @@ MemoryArena *Graphvex_shaderArena() {
     return s_shaderArena;
 }
 
-static constexpr bytes GRAPHVEX_SECURE_POOL_PAGES = 128;
+static constexpr bytes GRAPHVEX_SECURE_POOL_PAGES = 512;
 
 /** Lazily create and return Graphvex API's isolated guard-paged SecureMemoryPool. */
 SecureMemoryPool *Graphvex_securePool() {
