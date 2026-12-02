@@ -2,18 +2,19 @@
 #define GRAPHVEX_CORE_SURFACE_H
 
 /**
- * core/surface.h -- reusable double-buffered screen presentation Surface
+ * core/surface.h -- reusable triple-buffered screen presentation Surface
  * inheriting GraphicsBackingImage at offset 0 (which inherits Image at offset 0).
  *
- * Surface reuses at most 2 OS backing buffers (double-buffered ceiling;
- * triple-buffering is reserved strictly for meld 3D scenes), clears and
- * repaints in place instead of destroying and rebuilding, and owns the
- * low-level Surface_present / Surface_presentImage seam invoked by Frame above.
+ * Surface reuses 3 OS backing buffers (triple-buffered IOSurface ring so
+ * WindowServer scanout + queued transaction never stall GPU draws during live
+ * resize), clears and repaints in place instead of destroying and rebuilding,
+ * and owns the low-level Surface_present / Surface_presentImage seam invoked
+ * by Frame above.
  */
 
 #include "core/graphics.h"
 
-#define SURFACE_MAX_BACKING_SLOTS 2u
+#define SURFACE_MAX_BACKING_SLOTS 3u
 
 ;;CLASSNAME("SurfaceFlag")
 
@@ -36,7 +37,7 @@ typedef enum SurfaceFlag {
 ;;INHERITS(GraphicsBackingImage)
 
 /**
- * Reusable double-buffered screen presentation surface inheriting
+ * Reusable triple-buffered screen presentation surface inheriting
  * GraphicsBackingImage at offset 0 (and Image at offset 0).
  *
  * GraphicsBackingImage base - active OS backing descriptor at offset 0
@@ -44,7 +45,7 @@ typedef enum SurfaceFlag {
  * u32 backingWidth          - fixed reusable OS backing surface width in pixels
  * u32 backingHeight         - fixed reusable OS backing surface height in pixels
  * u32 surfaceFlags          - SurfaceFlag bitmask
- * u32 activeSlot            - active double-buffer slot index (0 or 1)
+ * u32 activeSlot            - active triple-buffer slot index (0..2)
  * u64 _pad                  - alignment padding to 96 bytes
  */
 typedef struct Surface {

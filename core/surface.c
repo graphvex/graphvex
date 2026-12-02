@@ -1,4 +1,4 @@
-/** core/surface.c -- reusable double-buffered screen presentation Surface. */
+/** core/surface.c -- reusable triple-buffered screen presentation Surface. */
 
 #include "vex.h"
 #include "core/surface.h"
@@ -14,11 +14,12 @@ _Static_assert(offsetof(Surface, base) == 0, "Surface must inherit GraphicsBacki
  * DEFINITION: Surface
  * ============================================================================
  * Screen presentation surface owned by graphvex/api inheriting
- * GraphicsBackingImage at offset 0 (and Image at offset 0). Reuses at most
- * 2 OS-backed presentation buffers (double-buffered ceiling; triple-buffering
- * is reserved for meld 3D scenes), clears and repaints in place without
- * destroy/rebuild churn, supports volatile purgeability when hidden, and
- * exposes Surface_present / Surface_presentImage for Frame above.
+ * GraphicsBackingImage at offset 0 (and Image at offset 0). Reuses 3
+ * OS-backed presentation buffers (triple-buffered IOSurface ring so
+ * WindowServer scanout + queued transactions never stall live resize), clears
+ * and repaints in place without destroy/rebuild churn, supports volatile
+ * purgeability when hidden, and exposes Surface_present / Surface_presentImage
+ * for Frame above.
  * ============================================================================
  */
 
@@ -27,7 +28,7 @@ _Static_assert(offsetof(Surface, base) == 0, "Surface must inherit GraphicsBacki
  * ============================================================================
  * CLASS: Surface (core/surface.c)
  * ============================================================================
- * Reusable double-buffered presentation surface extending GraphicsBackingImage.
+ * Reusable triple-buffered presentation surface extending GraphicsBackingImage.
  *
  * --FIELDS-------------------------------
  * public   GraphicsBackingImage base     embedded GraphicsBackingImage at offset 0
@@ -35,7 +36,7 @@ _Static_assert(offsetof(Surface, base) == 0, "Surface must inherit GraphicsBacki
  * private  u32                  backingWidth  fixed backing width in pixels
  * private  u32                  backingHeight fixed backing height in pixels
  * private  u32                  surfaceFlags  SurfaceFlag state bitmask
- * private  u32                  activeSlot    active double-buffer slot (0 or 1)
+ * private  u32                  activeSlot    active triple-buffer slot (0..2)
  *
  * --CONSTRUCTORS-------------------------
  * public   Surface_0/4/5(...)            value constructors via Surface(...)
