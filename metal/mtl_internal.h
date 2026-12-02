@@ -173,9 +173,9 @@ typedef struct MtlPresentUniform {
  * id<MTLBuffer> dummyBuf                            - 16B fallback binding buffer
  * u32 renderTexW / renderTexH                       - offscreen texture extent
  * IOSurfaceRef presentSurfaces[3]                   - triple-buffered IOSurface backings
- * id<MTLTexture> presentTextures[2]                 - raw BGRA8 Metal texture views
- * id<MTLTexture> presentSrgbViews[2]                - sRGB BGRA8 render views
- * u32 presentW / presentH / presentIndex            - double-buffer extent and ping-pong cursor
+ * id<MTLTexture> presentTextures[3]                 - raw BGRA8 Metal texture views
+ * id<MTLTexture> presentSrgbViews[3]                - sRGB BGRA8 render views
+ * u32 presentW / presentH / presentIndex            - triple-buffer extent and ring cursor
  * MtlBackingEntry backings[]                        - GraphicsBackingImage slot table
  * pthread_mutex_t backingLock                       - guards concurrent backing import/release
  * const ImagePool *auxPools[]                       - attached sibling domain pools

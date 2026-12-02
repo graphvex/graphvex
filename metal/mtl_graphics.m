@@ -33,7 +33,7 @@
  * Implements the core/driver.h GraphicsDriver seam on Apple Silicon and macOS
  * Metal over vio/ ImagePool slabs and IOSurface-backed GraphicsBackingImage
  * surfaces. Clear, copy, custom compute dispatch, hardware-instanced quad draw,
- * zero-copy IOSurface sampling, and double-buffered (2-IOSurface) Surface
+ * zero-copy IOSurface sampling, and triple-buffered (3-IOSurface) Surface
  * present execute on Metal with 100 ms bounded waits and latched device-lost.
  * ============================================================================
  */
@@ -2072,7 +2072,7 @@ static CGRect mtlLayerTargetFrame(CALayer *layer, u32 bufW, u32 bufH, u32 viewpo
     return CGRectMake(0.0, originY, layerW, layerH);
 }
 
-;;INTENTION("Hosts the double-buffered monitor-sized IOSurface on a dedicated child CALayer pinned at (0,0) inside the caller's draw host view so AppKit never overwrites contentsGravity and resizing never recomputes sublayer origin, or directly on DumbWindowSurfaceView's backing CALayer. Off Thread 0 only a CALayer is accepted and no AppKit or superlayer state is read.")
+;;INTENTION("Hosts the triple-buffered monitor-sized IOSurface on a dedicated child CALayer pinned at (0,0) inside the caller's draw host view so AppKit never overwrites contentsGravity and resizing never recomputes sublayer origin, or directly on DumbWindowSurfaceView's backing CALayer. Off Thread 0 only a CALayer is accepted and no AppKit or superlayer state is read.")
 static CALayer *mtlResolvePresentLayer(const MtlGraphicsContext *ctx,
                                        any nativeSurface,
                                        u32 bufW, u32 bufH, u32 viewportH,
@@ -2488,7 +2488,7 @@ static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *poo
     return true;
 }
 
-;;INTENTION("Unified double-buffered 2-IOSurface present path shared by both mtlSubmitToSurface and mtlPresentImage with zero CAMetalLayer swapchain")
+;;INTENTION("Unified triple-buffered 3-IOSurface present path shared by both mtlSubmitToSurface and mtlPresentImage with zero CAMetalLayer swapchain")
 static bool mtlPresentImage(any context, const ImagePool *pool,
                             any nativeSurface, const Image *image)
 {
@@ -2780,6 +2780,103 @@ static bool mtlPathEquals(string a, string b)
     return a[i] == b[i];
 }
 
+static bool mtlIsMetallibMagic(const u8 *data, bytes len)
+{
+    if (!data || len < 4u)
+        return false;
+
+    return data[0] == (u8) 'M' &&
+           data[1] == (u8) 'T' &&
+           data[2] == (u8) 'L' &&
+           data[3] == (u8) 'B';
+}
+
+static bool mtlBuildMetallibPath(utf8 *dst, bytes cap, string prefix,
+                                 string stem, bytes stemLen)
+{
+    if (!dst || cap == 0u || !stem || stemLen == 0u)
+        return false;
+
+    bytes pLen = 0u;
+    if (prefix) {
+        while (prefix[pLen] != '\0')
+            pLen++;
+    }
+    string ext = ".metallib";
+    bytes extLen = 9u;
+    if (pLen + stemLen + extLen + 1u > cap)
+        return false;
+
+    if (pLen > 0u)
+        memcpy(dst, prefix, pLen);
+
+    memcpy(dst + pLen, stem, stemLen);
+    memcpy(dst + pLen + stemLen, ext, extLen);
+    dst[pLen + stemLen + extLen] = '\0';
+    return true;
+}
+
+static ShaderBytes mtlLoadShaderOrMetallib(string path)
+{
+    if (!path) {
+        ShaderBytes empty;
+        memset(&empty, 0, sizeof(ShaderBytes));
+        return empty;
+    }
+
+    bytes len = 0u;
+    while (path[len] != '\0')
+        len++;
+
+    bool isMetalSrc = len > 6u &&
+                      path[len - 6u] == '.' &&
+                      path[len - 5u] == 'm' &&
+                      path[len - 4u] == 'e' &&
+                      path[len - 3u] == 't' &&
+                      path[len - 2u] == 'a' &&
+                      path[len - 1u] == 'l';
+    if (isMetalSrc) {
+        utf8 cand[512];
+        bytes stemNoExt = len - 6u;
+        if (mtlBuildMetallibPath(cand, sizeof(cand), nullptr, path, stemNoExt)) {
+            ShaderBytes libBytes = Shader_loadFile((string) cand);
+            if (ShaderBytes_isValid(&libBytes) &&
+                mtlIsMetallibMagic(ShaderBytes_data(&libBytes), ShaderBytes_length(&libBytes))) {
+                return libBytes;
+            }
+            ShaderBytes_destroy(&libBytes);
+        }
+
+        bytes baseStart = 0u;
+        for (bytes i = 0u; i < stemNoExt; i++) {
+            if (path[i] == '/' || path[i] == '\\')
+                baseStart = i + 1u;
+        }
+        bytes baseLen = stemNoExt - baseStart;
+        static const string prefixes[5] = {
+            "worktree/build/shaders/",
+            "build/shaders/",
+            "cmake-build-debug/shaders/",
+            "shaders/",
+            ""
+        };
+        for (u32 k = 0u; k < 5u; k++) {
+            if (!mtlBuildMetallibPath(cand, sizeof(cand), prefixes[k],
+                                      path + baseStart, baseLen)) {
+                continue;
+            }
+            ShaderBytes libBytes = Shader_loadFile((string) cand);
+            if (ShaderBytes_isValid(&libBytes) &&
+                mtlIsMetallibMagic(ShaderBytes_data(&libBytes), ShaderBytes_length(&libBytes))) {
+                return libBytes;
+            }
+            ShaderBytes_destroy(&libBytes);
+        }
+    }
+
+    return Shader_loadFile(path);
+}
+
 static id<MTLLibrary> mtlAcquireLibrary(MtlGraphicsContext *ctx, string path, bool *outOwned)
 {
     if (!ctx || !path || !outOwned)
@@ -2793,17 +2890,30 @@ static id<MTLLibrary> mtlAcquireLibrary(MtlGraphicsContext *ctx, string path, bo
         }
     }
 
-    ShaderBytes loaded = Shader_loadFile(path);
+    ShaderBytes loaded = mtlLoadShaderOrMetallib(path);
     if (!ShaderBytes_isValid(&loaded))
         return nil;
 
     NSError *err = nil;
-    NSString *src = [NSString stringWithUTF8String:(string) ShaderBytes_data(&loaded)];
-    id<MTLLibrary> lib = [MtlGfx_device(ctx) newLibraryWithSource:src options:nil error:&err];
+    id<MTLLibrary> lib = nil;
+    const u8 *rawData = ShaderBytes_data(&loaded);
+    bytes rawLen = ShaderBytes_length(&loaded);
+    if (mtlIsMetallibMagic(rawData, rawLen)) {
+        dispatch_data_t dd = dispatch_data_create(rawData, rawLen,
+                                                  dispatch_get_main_queue(),
+                                                  DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        if (dd != nil) {
+            lib = [MtlGfx_device(ctx) newLibraryWithData:dd error:&err];
+            dispatch_release(dd);
+        }
+    } else {
+        NSString *src = [NSString stringWithUTF8String:(string) rawData];
+        lib = [MtlGfx_device(ctx) newLibraryWithSource:src options:nil error:&err];
+    }
     ShaderBytes_destroy(&loaded);
     if (lib == nil) {
         string desc = err != nil ? (string) [[err localizedDescription] UTF8String] : "unknown error";
-        fprint(stderr, "mtlRegisterShader: MSL compile failed for ", path, ": ", desc);
+        fprint(stderr, "mtlRegisterShader: shader load failed for ", path, ": ", desc);
         return nil;
     }
 
