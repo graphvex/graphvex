@@ -84,6 +84,22 @@ static fn laneSetSelfHandle(MtlVThreadLane *l, SecureHandle h)
     (*l).selfHandle = h;
 }
 
+id<MTLCommandQueue> MtlVThreadLane_queue(const MtlVThreadLane *l)
+{
+    if (!l)
+        return nil;
+
+    return laneQueue(l);
+}
+
+id<MTLSharedEvent> MtlVThreadLane_event(const MtlVThreadLane *l)
+{
+    if (!l)
+        return nil;
+
+    return laneEvent(l);
+}
+
 any VThreadLane_open(Graphics *g, string name)
 {
     (discard) g;

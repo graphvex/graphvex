@@ -33,4 +33,7 @@ typedef struct MtlVThreadLane {
     SecureHandle selfHandle;
 } MtlVThreadLane;
 
+id<MTLCommandQueue> MtlVThreadLane_queue(const MtlVThreadLane *l);
+id<MTLSharedEvent> MtlVThreadLane_event(const MtlVThreadLane *l);
+
 #endif

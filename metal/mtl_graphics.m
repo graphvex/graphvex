@@ -1,6 +1,7 @@
 #include "vex.h"
 #include "metal/metal.h"
 #include "metal/mtl_internal.h"
+#include "metal/mtl_lane.h"
 #include "shader/shader.h"
 #include "nio/graphvex_memory.h"
 
@@ -17,8 +18,10 @@
 #import <Metal/MTLBlitCommandEncoder.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CATransaction.h>
+#import <CoreGraphics/CGColorSpace.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#import <objc/message.h>
 #import <dispatch/dispatch.h>
 #include <math.h>
 #include <string.h>
@@ -306,6 +309,70 @@ static inline fn MtlGfx_setSurfaceLiveResize(MtlGraphicsContext *c, bool v)
     atomic_store_explicit(MtlGfx_surfaceLiveResizeMut(c), v, memory_order_relaxed);
 }
 
+;;GETTER
+static inline _Atomic bool *MtlGfx_surfaceHdrMut(MtlGraphicsContext *c)
+{
+    return &(*c).surfaceHdr;
+}
+
+;;GETTER
+static inline bool MtlGfx_surfaceHdr(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return false;
+
+    return atomic_load_explicit(&(*c).surfaceHdr, memory_order_relaxed);
+}
+
+static inline fn MtlGfx_setSurfaceHdr(MtlGraphicsContext *c, bool v)
+{
+    if (!c)
+        return;
+
+    atomic_store_explicit(MtlGfx_surfaceHdrMut(c), v, memory_order_relaxed);
+}
+
+;;GETTER
+static inline _Atomic f32 *MtlGfx_surfaceHdrHeadroomMut(MtlGraphicsContext *c)
+{
+    return &(*c).surfaceHdrHeadroom;
+}
+
+;;GETTER
+static inline f32 MtlGfx_surfaceHdrHeadroom(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return 1.0f;
+
+    return atomic_load_explicit(&(*c).surfaceHdrHeadroom, memory_order_relaxed);
+}
+
+static inline fn MtlGfx_setSurfaceHdrHeadroom(MtlGraphicsContext *c, f32 v)
+{
+    if (!c)
+        return;
+
+    atomic_store_explicit(MtlGfx_surfaceHdrHeadroomMut(c), v >= 1.0f ? v : 1.0f, memory_order_relaxed);
+}
+
+;;GETTER
+static inline bool MtlGfx_presentIsHdr(const MtlGraphicsContext *c)
+{
+    if (!c)
+        return false;
+
+    return (*c).presentIsHdr;
+}
+
+;;SETTER
+static inline fn MtlGfx_setPresentIsHdr(MtlGraphicsContext *c, bool v)
+{
+    if (!c)
+        return;
+
+    (*c).presentIsHdr = v;
+}
+
 ;;INTENTION("Epoch gate: a Thread 0 present or a live-resize start bumps the epoch, so a main-queue publish queued earlier by the background thread sees a stale epoch and drops itself instead of overwriting the newer resize frame. invalidate() makes every still-queued publish a no-op once the context is torn down.")
 /**
  * Shared between the Metal context and every queued main-queue publish.
@@ -459,6 +526,80 @@ static inline id<MTLRenderPipelineState> MtlGfx_surfaceRenderPipeAt(const MtlGra
 static inline fn MtlGfx_setSurfaceRenderPipeAt(MtlGraphicsContext *c, u32 idx, id<MTLRenderPipelineState> p)
 {
     (*c).surfaceRenderPipelines[idx] = p;
+}
+
+;;GETTER
+static inline id<MTLRenderPipelineState> MtlGfx_hdrSurfaceRenderPipeAt(const MtlGraphicsContext *c, u32 idx)
+{
+    return (*c).hdrSurfaceRenderPipelines[idx];
+}
+
+;;SETTER
+static inline fn MtlGfx_setHdrSurfaceRenderPipeAt(MtlGraphicsContext *c, u32 idx, id<MTLRenderPipelineState> p)
+{
+    (*c).hdrSurfaceRenderPipelines[idx] = p;
+}
+
+;;GETTER
+static inline id<MTLRenderPipelineState> MtlGfx_meshRenderPipeAt(const MtlGraphicsContext *c, u32 idx)
+{
+    return (*c).meshRenderPipelines[idx];
+}
+
+;;SETTER
+static inline fn MtlGfx_setMeshRenderPipeAt(MtlGraphicsContext *c, u32 idx, id<MTLRenderPipelineState> p)
+{
+    (*c).meshRenderPipelines[idx] = p;
+}
+
+;;GETTER
+static inline id<MTLTexture> MtlGfx_depthTex(const MtlGraphicsContext *c)
+{
+    return (*c).depthTex;
+}
+
+;;SETTER
+static inline fn MtlGfx_setDepthTex(MtlGraphicsContext *c, id<MTLTexture> t, u32 w, u32 h)
+{
+    (*c).depthTex = t;
+    (*c).depthTexW = w;
+    (*c).depthTexH = h;
+}
+
+;;GETTER
+static inline u32 MtlGfx_depthTexW(const MtlGraphicsContext *c)
+{
+    return (*c).depthTexW;
+}
+
+;;GETTER
+static inline u32 MtlGfx_depthTexH(const MtlGraphicsContext *c)
+{
+    return (*c).depthTexH;
+}
+
+;;GETTER
+static inline id<MTLDepthStencilState> MtlGfx_depthStateRW(const MtlGraphicsContext *c)
+{
+    return (*c).depthStateReadWrite;
+}
+
+;;SETTER
+static inline fn MtlGfx_setDepthStateRW(MtlGraphicsContext *c, id<MTLDepthStencilState> s)
+{
+    (*c).depthStateReadWrite = s;
+}
+
+;;GETTER
+static inline id<MTLDepthStencilState> MtlGfx_depthStateRO(const MtlGraphicsContext *c)
+{
+    return (*c).depthStateReadOnly;
+}
+
+;;SETTER
+static inline fn MtlGfx_setDepthStateRO(MtlGraphicsContext *c, id<MTLDepthStencilState> s)
+{
+    (*c).depthStateReadOnly = s;
 }
 
 ;;GETTER
@@ -1223,6 +1364,39 @@ static id<MTLTexture> mtlEnsureRenderTexture(MtlGraphicsContext *ctx, u32 width,
     return created;
 }
 
+static id<MTLTexture> mtlEnsureDepthTexture(MtlGraphicsContext *ctx, u32 width, u32 height)
+{
+    if (width == 0u || height == 0u)
+        return nil;
+
+    id<MTLTexture> tex = MtlGfx_depthTex(ctx);
+    u32 curW = MtlGfx_depthTexW(ctx);
+    u32 curH = MtlGfx_depthTexH(ctx);
+    if (tex != nil && curW >= width && curH >= height)
+        return tex;
+
+    u32 allocW = width > curW ? width : curW;
+    u32 allocH = height > curH ? height : curH;
+    if (tex != nil)
+        [tex release];
+
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                     width:(NSUInteger) allocW
+                                    height:(NSUInteger) allocH
+                                 mipmapped:NO];
+    desc.storageMode = MTLStorageModePrivate;
+    desc.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> created = [MtlGfx_device(ctx) newTextureWithDescriptor:desc];
+    if (created == nil) {
+        MtlGfx_setDepthTex(ctx, nil, 0u, 0u);
+        return nil;
+    }
+
+    MtlGfx_setDepthTex(ctx, created, allocW, allocH);
+    return created;
+}
+
 static bool mtlEncodeClear(MtlGraphicsContext *ctx, const ImagePool *pool,
                            id<MTLCommandBuffer> cmdBuf, GraphicsCommand cmd)
 {
@@ -1630,6 +1804,261 @@ static bool mtlEncodeDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
     return true;
 }
 
+static MTLClearColor mtlClearColorFromRGBA(u32 rgba);
+
+static bool mtlEncodeMeshDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
+                                 id<MTLCommandBuffer> cmdBuf,
+                                 const GraphicsCommand *cmds, u32 count,
+                                 u32 startIdx, bool hasClearColor, u32 clearRGBA,
+                                 u32 *outEndIdx)
+{
+    GraphicsCommand first = cmds[startIdx];
+    Image dst = first.target;
+    if (!Image_isGraphics(&dst) || !Image_isValid(&dst) || first.targetData == 0u)
+        return false;
+
+    u32 runEnd = startIdx + 1u;
+    while (runEnd < count && cmds[runEnd].kind == GRAPHICS_CMD_DRAW_MESH &&
+           mtlSameTarget(first, cmds[runEnd])) {
+        runEnd++;
+    }
+
+    bool noColor = (first.meshFlags & GRAPHICS_MESH_NO_COLOR) != 0u;
+    id<MTLBuffer> dstBuf = nil;
+    bytes dstOff = 0u;
+    if (!noColor) {
+        if (!mtlResolveBuffer(ctx, pool, first.targetData, Image_byteSize(&dst), &dstBuf, &dstOff))
+            return false;
+    }
+
+    id<MTLTexture> tex = mtlEnsureRenderTexture(ctx, dst.width, dst.height);
+    id<MTLTexture> depthTex = mtlEnsureDepthTexture(ctx, dst.width, dst.height);
+    if (tex == nil || depthTex == nil)
+        return false;
+
+    MTLSize texSize = MTLSizeMake((NSUInteger) dst.width, (NSUInteger) dst.height, 1u);
+    MTLOrigin zeroOrigin = MTLOriginMake(0u, 0u, 0u);
+    NSUInteger imgBytes = (NSUInteger) Image_byteSize(&dst);
+
+    if (!noColor && !hasClearColor) {
+        id<MTLBlitCommandEncoder> blitIn = [cmdBuf blitCommandEncoder];
+        if (blitIn == nil)
+            return false;
+
+        [blitIn copyFromBuffer:dstBuf
+                  sourceOffset:(NSUInteger) dstOff
+             sourceBytesPerRow:(NSUInteger) dst.strideBytes
+           sourceBytesPerImage:imgBytes
+                    sourceSize:texSize
+                     toTexture:tex
+              destinationSlice:0u
+              destinationLevel:0u
+             destinationOrigin:zeroOrigin];
+        [blitIn endEncoding];
+    }
+
+    bool clearDepth = (first.meshFlags & GRAPHICS_MESH_CLEAR_DEPTH) != 0u;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = tex;
+    if (noColor) {
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionDontCare;
+    } else if (hasClearColor) {
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        pass.colorAttachments[0].clearColor = mtlClearColorFromRGBA(clearRGBA);
+    } else {
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    }
+    pass.depthAttachment.texture = depthTex;
+    pass.depthAttachment.loadAction = clearDepth ? MTLLoadActionClear : MTLLoadActionLoad;
+    pass.depthAttachment.storeAction = noColor ? MTLStoreActionDontCare : MTLStoreActionStore;
+    pass.depthAttachment.clearDepth = 1.0;
+
+    id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:pass];
+    if (enc == nil)
+        return false;
+
+    MTLViewport vp;
+    vp.originX = 0.0;
+    vp.originY = 0.0;
+    vp.width = (d64) dst.width;
+    vp.height = (d64) dst.height;
+    vp.znear = 0.0;
+    vp.zfar = 1.0;
+    [enc setViewport:vp];
+
+    GraphicsRect bounds = GraphicsRect_4(0, 0, (i32) dst.width, (i32) dst.height);
+    MTLScissorRect fullScissor;
+    fullScissor.x = 0u;
+    fullScissor.y = 0u;
+    fullScissor.width = (NSUInteger) dst.width;
+    fullScissor.height = (NSUInteger) dst.height;
+    id<MTLRenderPipelineState> boundPipe = nil;
+
+    for (u32 j = startIdx; j < runEnd; j++) {
+        GraphicsCommand cmd = cmds[j];
+        if (cmd.shaderId == 0u || cmd.shaderId > MtlGfx_customCount(ctx)) {
+            [enc endEncoding];
+            return false;
+        }
+        id<MTLRenderPipelineState> pipe = MtlGfx_meshRenderPipeAt(ctx, cmd.shaderId - 1u);
+        if (pipe == nil) {
+            [enc endEncoding];
+            return false;
+        }
+        id<MTLBuffer> vBuf = nil;
+        bytes vOff = 0u;
+        if (!mtlResolveBuffer(ctx, pool, cmd.vertexAddr, 1u, &vBuf, &vOff)) {
+            [enc endEncoding];
+            return false;
+        }
+        id<MTLBuffer> uBuf = nil;
+        bytes uOff = 0u;
+        if (cmd.uniformAddr != 0u && cmd.uniformBytes > 0u) {
+            if (!mtlResolveBuffer(ctx, pool, cmd.uniformAddr, cmd.uniformBytes, &uBuf, &uOff)) {
+                [enc endEncoding];
+                return false;
+            }
+        }
+        id<MTLBuffer> aBuf = nil;
+        bytes aOff = 0u;
+        if (cmd.auxAddr != 0u && cmd.auxBytes > 0u) {
+            if (!mtlResolveBuffer(ctx, pool, cmd.auxAddr, cmd.auxBytes, &aBuf, &aOff)) {
+                [enc endEncoding];
+                return false;
+            }
+        }
+        if (!GraphicsRect_isEmpty(cmd.scissor)) {
+            GraphicsRect clip = GraphicsRect_intersect(bounds, cmd.scissor);
+            if (GraphicsRect_isEmpty(clip))
+                continue;
+
+            MTLScissorRect sr;
+            sr.x = (NSUInteger) clip.x0;
+            sr.y = (NSUInteger) clip.y0;
+            sr.width = (NSUInteger) GraphicsRect_width(clip);
+            sr.height = (NSUInteger) GraphicsRect_height(clip);
+            [enc setScissorRect:sr];
+        } else {
+            [enc setScissorRect:fullScissor];
+        }
+        if (pipe != boundPipe) {
+            [enc setRenderPipelineState:pipe];
+            boundPipe = pipe;
+        }
+        if ((cmd.meshFlags & GRAPHICS_MESH_DEPTH_WRITE) != 0u) {
+            [enc setDepthStencilState:MtlGfx_depthStateRW(ctx)];
+        } else if ((cmd.meshFlags & GRAPHICS_MESH_DEPTH_TEST) != 0u) {
+            [enc setDepthStencilState:MtlGfx_depthStateRO(ctx)];
+        }
+        [enc setCullMode:((cmd.meshFlags & GRAPHICS_MESH_CULL_BACK) != 0u) ? MTLCullModeBack : MTLCullModeNone];
+        [enc setFrontFacingWinding:MTLWindingCounterClockwise];
+        [enc setTriangleFillMode:((cmd.meshFlags & GRAPHICS_MESH_WIREFRAME) != 0u) ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
+        [enc setVertexBuffer:vBuf offset:(NSUInteger) vOff atIndex:0];
+        if (uBuf != nil) {
+            [enc setVertexBuffer:uBuf offset:(NSUInteger) uOff atIndex:1];
+            [enc setFragmentBuffer:uBuf offset:(NSUInteger) uOff atIndex:1];
+        }
+        if (aBuf != nil) {
+            [enc setVertexBuffer:aBuf offset:(NSUInteger) aOff atIndex:2];
+            [enc setFragmentBuffer:aBuf offset:(NSUInteger) aOff atIndex:2];
+        }
+        if (cmd.indexAddr != 0u && cmd.indexCount > 0u) {
+            id<MTLBuffer> iBuf = nil;
+            bytes iOff = 0u;
+            if (!mtlResolveBuffer(ctx, pool, cmd.indexAddr, (bytes) cmd.indexCount * sizeof(u32), &iBuf, &iOff)) {
+                [enc endEncoding];
+                return false;
+            }
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                            indexCount:(NSUInteger) cmd.indexCount
+                             indexType:MTLIndexTypeUInt32
+                           indexBuffer:iBuf
+                     indexBufferOffset:(NSUInteger) iOff];
+        } else if (cmd.vertexCount > 0u) {
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0u
+                    vertexCount:(NSUInteger) cmd.vertexCount];
+        }
+    }
+    [enc endEncoding];
+
+    if (!noColor) {
+        id<MTLBlitCommandEncoder> blitOut = [cmdBuf blitCommandEncoder];
+        if (blitOut == nil)
+            return false;
+
+        [blitOut copyFromTexture:tex
+                     sourceSlice:0u
+                     sourceLevel:0u
+                    sourceOrigin:zeroOrigin
+                      sourceSize:texSize
+                        toBuffer:dstBuf
+               destinationOffset:(NSUInteger) dstOff
+          destinationBytesPerRow:(NSUInteger) dst.strideBytes
+        destinationBytesPerImage:imgBytes];
+        [blitOut endEncoding];
+    }
+    *outEndIdx = runEnd;
+    return true;
+}
+
+static bool mtlEncodeCommandList(MtlGraphicsContext *ctx, const ImagePool *pool,
+                                 id<MTLCommandBuffer> cmdBuf,
+                                 const GraphicsCommand *cmds, u32 count)
+{
+    for (u32 i = 0u; i < count; i++) {
+        GraphicsCommand c = cmds[i];
+        switch (c.kind) {
+            case GRAPHICS_CMD_CLEAR:
+                if (i + 1u < count && cmds[i + 1u].kind == GRAPHICS_CMD_DRAW_MESH &&
+                    mtlSameTarget(c, cmds[i + 1u]) && GraphicsRect_isEmpty(c.scissor)) {
+                    u32 runEnd = i + 2u;
+                    if (!mtlEncodeMeshDrawRun(ctx, pool, cmdBuf, cmds, count, i + 1u,
+                                              true, c.clearColorRGBA, &runEnd)) {
+                        return false;
+                    }
+                    i = runEnd - 1u;
+                    break;
+                }
+                if (!mtlEncodeClear(ctx, pool, cmdBuf, c))
+                    return false;
+                break;
+            case GRAPHICS_CMD_COPY:
+                if (!mtlEncodeCopy(ctx, pool, cmdBuf, c))
+                    return false;
+                break;
+            case GRAPHICS_CMD_DISPATCH:
+                if (!mtlEncodeDispatch(ctx, pool, cmdBuf, c))
+                    return false;
+                break;
+            case GRAPHICS_CMD_DRAW: {
+                u32 runEnd = i + 1u;
+                if (!mtlEncodeDrawRun(ctx, pool, cmdBuf, cmds, count, i, &runEnd))
+                    return false;
+                i = runEnd - 1u;
+                break;
+            }
+            case GRAPHICS_CMD_DRAW_MESH: {
+                u32 runEnd = i + 1u;
+                if (!mtlEncodeMeshDrawRun(ctx, pool, cmdBuf, cmds, count, i,
+                                          false, 0u, &runEnd)) {
+                    return false;
+                }
+                i = runEnd - 1u;
+                break;
+            }
+            case GRAPHICS_CMD_PRESENT:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 static bool mtlSubmitCommands(any context, const ImagePool *pool,
                               const GraphicsCommand *cmds, u32 count)
 {
@@ -1650,40 +2079,54 @@ static bool mtlSubmitCommands(any context, const ImagePool *pool,
         if (cmdBuf == nil)
             return false;
 
-        for (u32 i = 0u; i < count; i++) {
-            GraphicsCommand c = cmds[i];
-            switch (c.kind) {
-                case GRAPHICS_CMD_CLEAR:
-                    if (!mtlEncodeClear(ctx, pool, cmdBuf, c))
-                        return false;
-                    break;
-                case GRAPHICS_CMD_COPY:
-                    if (!mtlEncodeCopy(ctx, pool, cmdBuf, c))
-                        return false;
-                    break;
-                case GRAPHICS_CMD_DISPATCH:
-                    if (!mtlEncodeDispatch(ctx, pool, cmdBuf, c))
-                        return false;
-                    break;
-                case GRAPHICS_CMD_DRAW: {
-                    u32 runEnd = i + 1u;
-                    if (!mtlEncodeDrawRun(ctx, pool, cmdBuf, cmds, count, i, &runEnd))
-                        return false;
-                    i = runEnd - 1u;
-                    break;
-                }
-                case GRAPHICS_CMD_PRESENT:
-                    break;
-                default:
-                    return false;
-            }
-        }
+        if (!mtlEncodeCommandList(ctx, pool, cmdBuf, cmds, count))
+            return false;
+
         bool done = mtlWaitBounded(ctx, cmdBuf);
         id<MTLTexture> rtex = MtlGfx_renderTex(ctx);
         if (rtex != nil)
             (discard) [rtex setPurgeableState:MTLPurgeableStateVolatile];
 
         return done;
+    }
+}
+
+static bool mtlSubmitOnLane(any context, const ImagePool *pool, any gpuLane,
+                            const GraphicsCommand *cmds, u32 count,
+                            u64 signalValue,
+                            fn (*onCompleted)(any ud, bool ok), any completedUd)
+{
+    MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
+    MtlVThreadLane *lane = (MtlVThreadLane*) gpuLane;
+    if (ctx == nullptr || pool == nullptr || lane == nullptr)
+        return false;
+
+    id<MTLCommandQueue> laneQueue = MtlVThreadLane_queue(lane);
+    id<MTLSharedEvent> laneEvent = MtlVThreadLane_event(lane);
+    if (!MtlGuard_check("mtlSubmitOnLane", MtlGfx_device(ctx), laneQueue, MtlGfx_deviceLostPtr(ctx)))
+        return false;
+
+    @autoreleasepool {
+        id<MTLCommandBuffer> cmdBuf = [laneQueue commandBuffer];
+        if (cmdBuf == nil)
+            return false;
+
+        if (count > 0u && cmds != nullptr) {
+            if (!mtlEncodeCommandList(ctx, pool, cmdBuf, cmds, count))
+                return false;
+        }
+
+        if (signalValue > 0u && laneEvent != nil)
+            [cmdBuf encodeSignalEvent:laneEvent value:signalValue];
+
+        if (onCompleted != nullptr) {
+            [cmdBuf addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+                bool ok = (completed.status == MTLCommandBufferStatusCompleted);
+                onCompleted(completedUd, ok);
+            }];
+        }
+        [cmdBuf commit];
+        return true;
     }
 }
 
@@ -1785,6 +2228,7 @@ static bool mtlEncodeSurfaceCopy(MtlGraphicsContext *ctx, const ImagePool *pool,
         pu.srcStrideBytes = src.strideBytes;
         pu.dstWidth = viewportW;
         pu.dstHeight = viewportH;
+        pu.linearize = MtlGfx_presentIsHdr(ctx) ? 1u : 0u;
 
         id<MTLComputeCommandEncoder> enc = [cmdBuf computeCommandEncoder];
         if (enc == nil)
@@ -1891,7 +2335,9 @@ static bool mtlEncodeSurfaceDrawRun(MtlGraphicsContext *ctx, const ImagePool *po
             [enc endEncoding];
             return false;
         }
-        id<MTLRenderPipelineState> pipe = MtlGfx_surfaceRenderPipeAt(ctx, cmd.shaderId - 1u);
+        id<MTLRenderPipelineState> pipe = MtlGfx_presentIsHdr(ctx)
+            ? MtlGfx_hdrSurfaceRenderPipeAt(ctx, cmd.shaderId - 1u)
+            : MtlGfx_surfaceRenderPipeAt(ctx, cmd.shaderId - 1u);
         if (pipe == nil) {
             [enc endEncoding];
             return false;
@@ -1972,6 +2418,7 @@ static fn mtlReleasePresentBuffers(MtlGraphicsContext *ctx)
     }
     MtlGfx_setPresentSize(ctx, 0u, 0u);
     MtlGfx_setPresentIndex(ctx, 0u);
+    MtlGfx_setPresentIsHdr(ctx, false);
 }
 
 static bool mtlEnsurePresentBuffers(MtlGraphicsContext *ctx, u32 width, u32 height)
@@ -1979,7 +2426,9 @@ static bool mtlEnsurePresentBuffers(MtlGraphicsContext *ctx, u32 width, u32 heig
     if (ctx == nullptr || width == 0u || height == 0u)
         return false;
 
-    if (MtlGfx_presentW(ctx) >= width && MtlGfx_presentH(ctx) >= height) {
+    bool wantHdr = MtlGfx_surfaceHdr(ctx);
+    if (MtlGfx_presentW(ctx) >= width && MtlGfx_presentH(ctx) >= height &&
+        MtlGfx_presentIsHdr(ctx) == wantHdr) {
         bool allReady = true;
         for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
             if (MtlGfx_presentSurfaceAt(ctx, i) == nullptr ||
@@ -1996,17 +2445,18 @@ static bool mtlEnsurePresentBuffers(MtlGraphicsContext *ctx, u32 width, u32 heig
     u32 allocH = height > MtlGfx_presentH(ctx) ? height : MtlGfx_presentH(ctx);
     mtlReleasePresentBuffers(ctx);
 
-    u32 rowBytes = ((allocW * 4u) + 63u) & ~63u;
-    u32 pixelFmt = 0x42475241u;
+    u32 bpe = wantHdr ? 8u : 4u;
+    u32 rowBytes = ((allocW * bpe) + 63u) & ~63u;
+    u32 pixelFmt = wantHdr ? 0x52476841u : 0x42475241u;
     NSDictionary *props = @{
         (id) kIOSurfaceWidth: @(allocW),
         (id) kIOSurfaceHeight: @(allocH),
-        (id) kIOSurfaceBytesPerElement: @(4u),
+        (id) kIOSurfaceBytesPerElement: @(bpe),
         (id) kIOSurfaceBytesPerRow: @(rowBytes),
         (id) kIOSurfacePixelFormat: @(pixelFmt),
     };
     MTLTextureDescriptor *desc = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+        texture2DDescriptorWithPixelFormat:(wantHdr ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm)
                                      width:(NSUInteger) allocW
                                     height:(NSUInteger) allocH
                                  mipmapped:NO];
@@ -2014,20 +2464,24 @@ static bool mtlEnsurePresentBuffers(MtlGraphicsContext *ctx, u32 width, u32 heig
     desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite;
 
     id<MTLDevice> dev = MtlGfx_device(ctx);
+    CFStringRef csName = wantHdr ? kCGColorSpaceExtendedLinearDisplayP3 : kCGColorSpaceSRGB;
     for (u32 i = 0u; i < MTL_SURFACE_BUFFER_COUNT; i++) {
         IOSurfaceRef surf = IOSurfaceCreate((CFDictionaryRef) props);
         if (surf == nullptr) {
             mtlReleasePresentBuffers(ctx);
             return false;
         }
+        IOSurfaceSetValue(surf, kIOSurfaceColorSpace, csName);
         id<MTLTexture> tex = [dev newTextureWithDescriptor:desc iosurface:surf plane:0u];
         if (tex == nil) {
             CFRelease(surf);
             mtlReleasePresentBuffers(ctx);
             return false;
         }
-        id<MTLTexture> srgb = [tex newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
-        if (srgb == nil) {
+        id<MTLTexture> view = wantHdr
+            ? [tex retain]
+            : [tex newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+        if (view == nil) {
             [tex release];
             CFRelease(surf);
             mtlReleasePresentBuffers(ctx);
@@ -2035,10 +2489,11 @@ static bool mtlEnsurePresentBuffers(MtlGraphicsContext *ctx, u32 width, u32 heig
         }
         MtlGfx_setPresentSurfaceAt(ctx, i, surf);
         MtlGfx_setPresentTexAt(ctx, i, tex);
-        MtlGfx_setPresentSrgbAt(ctx, i, srgb);
+        MtlGfx_setPresentSrgbAt(ctx, i, view);
     }
     MtlGfx_setPresentSize(ctx, allocW, allocH);
     MtlGfx_setPresentIndex(ctx, 0u);
+    MtlGfx_setPresentIsHdr(ctx, wantHdr);
     return true;
 }
 
@@ -2127,8 +2582,17 @@ static CALayer *mtlResolvePresentLayer(const MtlGraphicsContext *ctx,
         }
         NSWindow *win = [targetView window];
         liveResize = [targetView inLiveResize] || (win != nil && [win inLiveResize]);
-        if (win != nil && [win backingScaleFactor] > 0.0)
-            backingScale = [win backingScaleFactor];
+        f32 ctxScale = MtlGfx_surfaceScale(ctx);
+        if (ctxScale > 0.0f) {
+            backingScale = (CGFloat) ctxScale;
+        } else {
+            NSRect vBounds = [targetView bounds];
+            if (vBounds.size.width > 0.0) {
+                NSRect vBacking = [targetView convertRectToBacking:vBounds];
+                if (vBacking.size.width > 0.0)
+                    backingScale = vBacking.size.width / vBounds.size.width;
+            }
+        }
 
         CGFloat layerW = (CGFloat) bufW / backingScale;
         CGFloat layerH = (CGFloat) bufH / backingScale;
@@ -2205,11 +2669,32 @@ static u32 mtlPickPresentSlot(const MtlGraphicsContext *ctx, bool allowOverwrite
     return MTL_SURFACE_BUFFER_COUNT;
 }
 
-;;INTENTION("Thread 0 only. Atomically updates layer.frame, contentsRect, contentsScale, and contents inside one CATransaction on oversized screen-sized IOSurfaces with masksToBounds=NO so WindowServer never sees a split frame/crop mismatch and stays on its direct-scanout path. Flushes CATransaction solely when a synchronous present is requested outside live resize; during every resize step the commit rides AppKit's open resize transaction with no flush. Kicks layer.contents via nil when re-presenting the same IOSurfaceRef pointer so Core Animation never drops mailbox updates.")
+;;INTENTION("Applies Extended Dynamic Range opt-in on CALayer via runtime selectors so it works across macOS 10.15 through macOS 26+ without SDK-version compile errors.")
+static fn mtlApplyLayerHDR(CALayer *layer, bool hdrEnabled, f32 headroom)
+{
+    if (layer == nil)
+        return;
+
+    SEL edrSel = NSSelectorFromString(@"setWantsExtendedDynamicRangeContent:");
+    if ([layer respondsToSelector:edrSel]) {
+        fn (*sendBool)(id, SEL, BOOL) = (fn (*) (id, SEL, BOOL)) objc_msgSend;
+        sendBool(layer, edrSel, hdrEnabled ? YES : NO);
+    }
+
+    SEL headroomSel = NSSelectorFromString(@"setContentsHeadroom:");
+    if ([layer respondsToSelector:headroomSel]) {
+        CGFloat hr = (hdrEnabled && headroom > 1.0f) ? (CGFloat) headroom : 1.0;
+        fn (*sendFloat)(id, SEL, CGFloat) = (fn (*) (id, SEL, CGFloat)) objc_msgSend;
+        sendFloat(layer, headroomSel, hr);
+    }
+}
+
+;;INTENTION("Thread 0 only. Atomically updates layer.frame, contentsRect, contentsScale, EDR flags, and contents inside one CATransaction on oversized screen-sized IOSurfaces with masksToBounds=NO so WindowServer never sees a split frame/crop mismatch and stays on its direct-scanout path. Flushes CATransaction solely when a synchronous present is requested outside live resize; during every resize step the commit rides AppKit's open resize transaction with no flush. Kicks layer.contents via nil when re-presenting the same IOSurfaceRef pointer so Core Animation never drops mailbox updates.")
 static fn mtlCommitPresentLayer(CALayer *layer, IOSurfaceRef surf,
                                 bool updateGeom, CGRect targetFrame,
                                 CGFloat targetScale, u32 viewportW, u32 viewportH,
-                                u32 bufW, u32 bufH, BOOL opaqueFlag, bool flushNow)
+                                u32 bufW, u32 bufH, BOOL opaqueFlag,
+                                bool hdrEnabled, f32 hdrHeadroom, bool flushNow)
 {
     if (layer == nil || surf == nullptr)
         return;
@@ -2219,6 +2704,8 @@ static fn mtlCommitPresentLayer(CALayer *layer, IOSurfaceRef surf,
     [CATransaction setDisableActions:YES];
     if ([layer isOpaque] != opaqueFlag)
         [layer setOpaque:opaqueFlag];
+
+    mtlApplyLayerHDR(layer, hdrEnabled, hdrHeadroom);
 
     if (isBacking) {
         if ([layer masksToBounds])
@@ -2281,6 +2768,8 @@ static fn mtlPublishPresent(MtlGraphicsContext *ctx, CALayer *layer, IOSurfaceRe
 {
     MtlPresentGate *gate = MtlGfx_presentGate(ctx);
     BOOL opaqueFlag = MtlGfx_surfaceOpaque(ctx) ? YES : NO;
+    bool hdrEnabled = MtlGfx_presentIsHdr(ctx);
+    f32 hdrHeadroom = MtlGfx_surfaceHdrHeadroom(ctx);
     u32 bufW = MtlGfx_presentW(ctx);
     u32 bufH = MtlGfx_presentH(ctx);
     if ([NSThread isMainThread]) {
@@ -2288,7 +2777,8 @@ static fn mtlPublishPresent(MtlGraphicsContext *ctx, CALayer *layer, IOSurfaceRe
             (discard) [gate bumpEpoch];
 
         mtlCommitPresentLayer(layer, surf, updateGeom, targetFrame, targetScale,
-                              viewportW, viewportH, bufW, bufH, opaqueFlag, flushNow);
+                              viewportW, viewportH, bufW, bufH, opaqueFlag,
+                              hdrEnabled, hdrHeadroom, flushNow);
         return;
     }
     if (gate == nil || layer == nil || surf == nullptr)
@@ -2303,7 +2793,8 @@ static fn mtlPublishPresent(MtlGraphicsContext *ctx, CALayer *layer, IOSurfaceRe
                 ? CGRectZero
                 : mtlLayerTargetFrame(layer, bufW, bufH, viewportH, targetScale);
             mtlCommitPresentLayer(layer, surf, true, frame, targetScale,
-                                  viewportW, viewportH, bufW, bufH, opaqueFlag, false);
+                                  viewportW, viewportH, bufW, bufH, opaqueFlag,
+                                  hdrEnabled, hdrHeadroom, false);
         }
         CFRelease(surf);
         [layer release];
@@ -2435,6 +2926,7 @@ static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *poo
     u.srcStrideBytes = Image_strideBytes(image);
     u.dstWidth = dstW;
     u.dstHeight = dstH;
+    u.linearize = MtlGfx_presentIsHdr(ctx) ? 1u : 0u;
 
     if (Image_isBacking(image)) {
         const GraphicsBackingImage *bi = Image_asBackingConst(image);
@@ -2602,6 +3094,16 @@ static fn mtlSetSurfaceLiveResize(any context, bool liveResize)
         (discard) [gate bumpEpoch];
 }
 
+static fn mtlSetSurfaceHDR(any context, bool enabled, f32 headroom)
+{
+    MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
+    if (ctx == nullptr)
+        return;
+
+    MtlGfx_setSurfaceHdr(ctx, enabled);
+    MtlGfx_setSurfaceHdrHeadroom(ctx, headroom);
+}
+
 ;;DECONSTRUCT
 static fn mtlDestroyGraphicsContext(any context)
 {
@@ -2633,8 +3135,25 @@ static fn mtlDestroyGraphicsContext(any context)
         id<MTLRenderPipelineState> srp = MtlGfx_surfaceRenderPipeAt(ctx, i);
         if (srp != nil)
             [srp release];
+
+        id<MTLRenderPipelineState> hsrp = MtlGfx_hdrSurfaceRenderPipeAt(ctx, i);
+        if (hsrp != nil)
+            [hsrp release];
+
+        id<MTLRenderPipelineState> mrp = MtlGfx_meshRenderPipeAt(ctx, i);
+        if (mrp != nil)
+            [mrp release];
     }
     mtlReleasePresentBuffers(ctx);
+    if (MtlGfx_depthTex(ctx) != nil)
+        [MtlGfx_depthTex(ctx) release];
+
+    if (MtlGfx_depthStateRW(ctx) != nil)
+        [MtlGfx_depthStateRW(ctx) release];
+
+    if (MtlGfx_depthStateRO(ctx) != nil)
+        [MtlGfx_depthStateRO(ctx) release];
+
     if (MtlGfx_renderTex(ctx) != nil)
         [MtlGfx_renderTex(ctx) release];
 
@@ -2712,7 +3231,8 @@ static id<MTLComputePipelineState> mtlBuildPipeline(id<MTLDevice> dev,
 static id<MTLRenderPipelineState> mtlBuildRenderPipeline(id<MTLDevice> dev,
                                                          id<MTLLibrary> lib,
                                                          string entryPair,
-                                                         MTLPixelFormat pixelFormat)
+                                                         MTLPixelFormat pixelFormat,
+                                                         bool withDepth)
 {
     string colon = nullptr;
     for (string p = entryPair; *p != '\0'; p++) {
@@ -2753,6 +3273,8 @@ static id<MTLRenderPipelineState> mtlBuildRenderPipeline(id<MTLDevice> dev,
     desc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     desc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
     desc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    if (withDepth)
+        desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
 
     NSError *err = nil;
     id<MTLRenderPipelineState> pipe = [dev newRenderPipelineStateWithDescriptor:desc error:&err];
@@ -2946,23 +3468,43 @@ static u32 mtlRegisterShader(any context, string path, string entryName, u32 sta
 
     if (stage == 0u) {
         id<MTLRenderPipelineState> rpipe = mtlBuildRenderPipeline(
-            MtlGfx_device(ctx), lib, entryName, MTLPixelFormatRGBA8Unorm_sRGB);
+            MtlGfx_device(ctx), lib, entryName, MTLPixelFormatRGBA8Unorm_sRGB, false);
         id<MTLRenderPipelineState> spipe = mtlBuildRenderPipeline(
-            MtlGfx_device(ctx), lib, entryName, MTLPixelFormatBGRA8Unorm_sRGB);
+            MtlGfx_device(ctx), lib, entryName, MTLPixelFormatBGRA8Unorm_sRGB, false);
+        id<MTLRenderPipelineState> hpipe = mtlBuildRenderPipeline(
+            MtlGfx_device(ctx), lib, entryName, MTLPixelFormatRGBA16Float, false);
         if (ownedLib)
             [lib release];
 
-        if (rpipe == nil || spipe == nil) {
+        if (rpipe == nil || spipe == nil || hpipe == nil) {
             if (rpipe != nil)
                 [rpipe release];
 
             if (spipe != nil)
                 [spipe release];
 
+            if (hpipe != nil)
+                [hpipe release];
+
             return 0u;
         }
         MtlGfx_setRenderPipeAt(ctx, count, rpipe);
         MtlGfx_setSurfaceRenderPipeAt(ctx, count, spipe);
+        MtlGfx_setHdrSurfaceRenderPipeAt(ctx, count, hpipe);
+        MtlGfx_setCustomCount(ctx, count + 1u);
+        return count + 1u;
+    }
+
+    if (stage == 3u) {
+        id<MTLRenderPipelineState> mpipe = mtlBuildRenderPipeline(
+            MtlGfx_device(ctx), lib, entryName, MTLPixelFormatRGBA8Unorm_sRGB, true);
+        if (ownedLib)
+            [lib release];
+
+        if (mpipe == nil)
+            return 0u;
+
+        MtlGfx_setMeshRenderPipeAt(ctx, count, mpipe);
         MtlGfx_setCustomCount(ctx, count + 1u);
         return count + 1u;
     }
@@ -3117,9 +3659,26 @@ static MtlGraphicsContext *MtlGraphicsContext_init(ImagePool *pool)
     MtlGfx_setDummyTex(ctx, dummyTex);
     MtlGfx_setDummyBuf(ctx, dummyBuf);
     MtlGfx_setOwnsDevice(ctx, ownsDevice);
+    MTLDepthStencilDescriptor *dsRW = [[MTLDepthStencilDescriptor alloc] init];
+    dsRW.depthCompareFunction = MTLCompareFunctionLessEqual;
+    dsRW.depthWriteEnabled = YES;
+    id<MTLDepthStencilState> depthStateRW = [dev newDepthStencilStateWithDescriptor:dsRW];
+    [dsRW release];
+
+    MTLDepthStencilDescriptor *dsRO = [[MTLDepthStencilDescriptor alloc] init];
+    dsRO.depthCompareFunction = MTLCompareFunctionLessEqual;
+    dsRO.depthWriteEnabled = NO;
+    id<MTLDepthStencilState> depthStateRO = [dev newDepthStencilStateWithDescriptor:dsRO];
+    [dsRO release];
+
+    MtlGfx_setDepthStateRW(ctx, depthStateRW);
+    MtlGfx_setDepthStateRO(ctx, depthStateRO);
     MtlGfx_setSurfaceOpaque(ctx, true);
     MtlGfx_setSurfaceScale(ctx, 1.0f);
     MtlGfx_setSurfaceLiveResize(ctx, false);
+    MtlGfx_setSurfaceHdr(ctx, false);
+    MtlGfx_setSurfaceHdrHeadroom(ctx, 1.0f);
+    MtlGfx_setPresentIsHdr(ctx, false);
     MtlGfx_setPresentGate(ctx, [[MtlPresentGate alloc] init]);
     pthread_mutex_init(MtlGfx_backingLock(ctx), nullptr);
     return ctx;
@@ -3141,6 +3700,7 @@ Graphics *Graphics_metal(ImagePool *pool)
     driver.context = ctx;
     driver.registerShader = mtlRegisterShader;
     driver.submitCommands = mtlSubmitCommands;
+    driver.submitOnLane = mtlSubmitOnLane;
     driver.submitToSurface = mtlSubmitToSurface;
     driver.presentImage = mtlPresentImage;
     driver.setSyncPresent = mtlSetSyncPresent;
@@ -3148,6 +3708,7 @@ Graphics *Graphics_metal(ImagePool *pool)
     driver.setSurfaceOpaque = mtlSetSurfaceOpaque;
     driver.setSurfaceScale = mtlSetSurfaceScale;
     driver.setSurfaceLiveResize = mtlSetSurfaceLiveResize;
+    driver.setSurfaceHDR = mtlSetSurfaceHDR;
     driver.importBacking = mtlImportBacking;
     driver.allocBacking = mtlAllocBacking;
     driver.releaseBacking = mtlReleaseBacking;

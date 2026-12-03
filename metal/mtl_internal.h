@@ -23,6 +23,7 @@
 #import <Metal/MTLLibrary.h>
 #import <Metal/MTLComputePipeline.h>
 #import <Metal/MTLRenderPipeline.h>
+#import <Metal/MTLDepthStencil.h>
 #import <IOSurface/IOSurface.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -149,6 +150,7 @@ typedef struct MtlPresentUniform {
     u32 srcStrideBytes;
     u32 dstWidth;
     u32 dstHeight;
+    u32 linearize;
 } MtlPresentUniform;
 
 /**
@@ -210,11 +212,18 @@ typedef struct MtlGraphicsContext {
     id<MTLComputePipelineState> customPipelines[MTL_MAX_CUSTOM_SHADERS];
     id<MTLRenderPipelineState> renderPipelines[MTL_MAX_CUSTOM_SHADERS];
     id<MTLRenderPipelineState> surfaceRenderPipelines[MTL_MAX_CUSTOM_SHADERS];
+    id<MTLRenderPipelineState> hdrSurfaceRenderPipelines[MTL_MAX_CUSTOM_SHADERS];
+    id<MTLRenderPipelineState> meshRenderPipelines[MTL_MAX_CUSTOM_SHADERS];
     id<MTLTexture> renderTex;
+    id<MTLTexture> depthTex;
+    id<MTLDepthStencilState> depthStateReadWrite;
+    id<MTLDepthStencilState> depthStateReadOnly;
     id<MTLTexture> dummyTex;
     id<MTLBuffer> dummyBuf;
     u32 renderTexW;
     u32 renderTexH;
+    u32 depthTexW;
+    u32 depthTexH;
     IOSurfaceRef presentSurfaces[MTL_SURFACE_BUFFER_COUNT];
     id<MTLTexture> presentTextures[MTL_SURFACE_BUFFER_COUNT];
     id<MTLTexture> presentSrgbViews[MTL_SURFACE_BUFFER_COUNT];
@@ -235,9 +244,12 @@ typedef struct MtlGraphicsContext {
     bool deviceLost;
     bool syncPresent;
     bool surfacePurgeable;
+    bool presentIsHdr;
     _Atomic bool surfaceOpaque;
     _Atomic f32 surfaceScale;
     _Atomic bool surfaceLiveResize;
+    _Atomic bool surfaceHdr;
+    _Atomic f32 surfaceHdrHeadroom;
     id presentGate;
 } MtlGraphicsContext;
 

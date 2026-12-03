@@ -15,5 +15,7 @@
 #include "shader/shader.h"
 #include "image/image.h"
 #include "core/vthread.h"
+#include "core/vfn.h"
+#include "core/graphics_compute.h"
 
 #endif

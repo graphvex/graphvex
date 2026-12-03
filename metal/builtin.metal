@@ -28,7 +28,14 @@ struct PresentUniform {
     uint srcStrideBytes;
     uint dstWidth;
     uint dstHeight;
+    uint linearize;
 };
+
+static inline float3 graphvex_srgb_to_linear(float3 c) {
+    float3 lo = c / 12.92;
+    float3 hi = pow((c + 0.055) / 1.055, float3(2.4));
+    return select(hi, lo, c <= float3(0.04045));
+}
 
 kernel void graphvex_clear_rgba8(device uchar *dst [[buffer(0)]],
                                  constant ClearUniform &u [[buffer(1)]],
@@ -71,6 +78,9 @@ kernel void graphvex_present_rgba8(device const uchar *src [[buffer(0)]],
                       float(src[off + 1]),
                       float(src[off + 2]),
                       float(src[off + 3])) / 255.0;
+    if (u.linearize != 0u) {
+        c.rgb = graphvex_srgb_to_linear(c.rgb);
+    }
     c.rgb *= c.a;
     outTex.write(c, gid);
 }
@@ -99,6 +109,9 @@ kernel void graphvex_present_backing_rgba(texture2d<float, access::read> srcTex 
         return;
     }
     float4 c = srcTex.read(gid);
+    if (u.linearize != 0u) {
+        c.rgb = graphvex_srgb_to_linear(c.rgb);
+    }
     outTex.write(c, gid);
 }
 
@@ -119,6 +132,9 @@ kernel void graphvex_present_backing_nv12(texture2d<float, access::read> yTex [[
     float3 rgb = clamp(float3(yv + 1.5748 * cr,
                               yv - 0.1873 * cb - 0.4681 * cr,
                               yv + 1.8556 * cb), 0.0, 1.0);
+    if (u.linearize != 0u) {
+        rgb = graphvex_srgb_to_linear(rgb);
+    }
     outTex.write(float4(rgb, 1.0), gid);
 }
 

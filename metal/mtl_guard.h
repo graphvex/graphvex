@@ -6,7 +6,15 @@
 #include "vex.h"
 
 #ifdef NDEBUG
-#define MtlGuard_check(seam, device, queue, deviceLost) ((discard) 0)
+static inline bool MtlGuard_checkRelease(string seam, const_any device, const_any queue, bool *deviceLost)
+{
+    (discard) seam;
+    if (deviceLost && *deviceLost)
+        return false;
+
+    return device != nullptr && queue != nullptr;
+}
+#define MtlGuard_check(seam, device, queue, deviceLost) MtlGuard_checkRelease((seam), (device), (queue), (deviceLost))
 #else
 static inline bool MtlGuard_checkImpl(string seam, const_any device, const_any queue, bool *deviceLost) {
     if (deviceLost && *deviceLost)

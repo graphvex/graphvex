@@ -63,6 +63,7 @@ GraphicsRect Graphics_scissor(const Graphics *g);
 u32 Graphics_registerShader(Graphics *g, string name, u32 stage);
 u32 Graphics_registerCompute(Graphics *g, string path, string entryName);
 u32 Graphics_registerRender(Graphics *g, string path, string entryPair);
+u32 Graphics_registerMeshRender(Graphics *g, string path, string entryPair);
 
 bool Graphics_command(Graphics *g, const GraphicsCommand *cmd);
 bool Graphics_clear(Graphics *g, u32 colorRGBA);
@@ -78,6 +79,10 @@ bool Graphics_drawWithSource(Graphics *g, u32 shaderId, const Image *source,
                              u32 count, vpointer uniformAddr, bytes uniformBytes);
 
 bool Graphics_submit(Graphics *g);
+bool Graphics_submitOnLane(Graphics *g, any gpuLane,
+                           const GraphicsCommand *cmds, u32 count,
+                           u64 signalValue,
+                           fn (*onCompleted)(any ud, bool ok), any completedUd);
 fn Graphics_discard(Graphics *g);
 bool Graphics_supportsDirectSurface(const Graphics *g);
 bool Graphics_submitToSurface(Graphics *g, any nativeSurface,
@@ -88,6 +93,7 @@ fn Graphics_setSurfacePurgeable(Graphics *g, bool purgeable);
 fn Graphics_setSurfaceOpaque(Graphics *g, bool opaque);
 fn Graphics_setSurfaceScale(Graphics *g, f32 scale);
 fn Graphics_setSurfaceLiveResize(Graphics *g, bool liveResize);
+fn Graphics_setSurfaceHDR(Graphics *g, bool enabled, f32 headroom);
 bool Graphics_present(Graphics *g, any nativeSurface, const Image *image);
 bool Graphics_presentSync(Graphics *g, any nativeSurface, const Image *image);
 

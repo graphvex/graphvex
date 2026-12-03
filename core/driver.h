@@ -36,6 +36,10 @@ typedef struct GraphicsDriver {
     u32 (*registerShader)(any context, string path, string entryName, u32 stage);
     bool (*submitCommands)(any context, const ImagePool *pool,
                            const GraphicsCommand *cmds, u32 count);
+    bool (*submitOnLane)(any context, const ImagePool *pool, any gpuLane,
+                         const GraphicsCommand *cmds, u32 count,
+                         u64 signalValue,
+                         fn (*onCompleted)(any ud, bool ok), any completedUd);
     bool (*submitToSurface)(any context, const ImagePool *pool,
                             any nativeSurface,
                             u32 viewportW, u32 viewportH,
@@ -48,6 +52,7 @@ typedef struct GraphicsDriver {
     fn (*setSurfaceOpaque)(any context, bool opaque);
     fn (*setSurfaceScale)(any context, f32 scale);
     fn (*setSurfaceLiveResize)(any context, bool liveResize);
+    fn (*setSurfaceHDR)(any context, bool enabled, f32 headroom);
     bool (*importBacking)(any context, any nativeBacking,
                           u32 width, u32 height, PixelFormat format,
                           bool ownsSurface,

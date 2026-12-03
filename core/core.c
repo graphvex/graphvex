@@ -1670,6 +1670,24 @@ u32 Graphics_registerRender(Graphics *g, string path, string entryPair)
     return id;
 }
 
+u32 Graphics_registerMeshRender(Graphics *g, string path, string entryPair)
+{
+    if (!g || !path || path[0] == '\0' || !entryPair || entryPair[0] == '\0')
+        return 0u;
+
+    GraphicsDriver d = Graphics_getDriver(g);
+    if (d.registerShader)
+        return d.registerShader(d.context, path, entryPair, 3u);
+
+    u32 count = Graphics_getShaderCount(g);
+    if (count >= GRAPHICS_MAX_SHADERS)
+        return 0u;
+
+    u32 id = count + 1u;
+    Graphics_setShaderCount(g, id);
+    return id;
+}
+
 static bool gfxEnsureCommandCapacity(Graphics *g, u32 needed)
 {
     u32 cap = Graphics_getCommandCap(g);
@@ -1818,6 +1836,37 @@ bool Graphics_submit(Graphics *g)
     return ok;
 }
 
+bool Graphics_submitOnLane(Graphics *g, any gpuLane,
+                           const GraphicsCommand *cmds, u32 count,
+                           u64 signalValue,
+                           fn (*onCompleted)(any ud, bool ok), any completedUd)
+{
+    if (!g)
+        return false;
+
+    GraphicsDriver d = Graphics_getDriver(g);
+    if (d.submitOnLane && gpuLane != nullptr) {
+        bool ok = d.submitOnLane(d.context, Graphics_getPool(g), gpuLane,
+                                 cmds, count, signalValue, onCompleted, completedUd);
+        if (ok)
+            Graphics_setFrameIndex(g, Graphics_getFrameIndex(g) + 1u);
+
+        return ok;
+    }
+
+    bool ok = true;
+    if (count > 0u && cmds && d.submitCommands)
+        ok = d.submitCommands(d.context, Graphics_getPool(g), cmds, count);
+
+    if (ok)
+        Graphics_setFrameIndex(g, Graphics_getFrameIndex(g) + 1u);
+
+    if (onCompleted)
+        onCompleted(completedUd, ok);
+
+    return ok;
+}
+
 fn Graphics_discard(Graphics *g)
 {
     if (!g)
@@ -1909,6 +1958,16 @@ fn Graphics_setSurfaceLiveResize(Graphics *g, bool liveResize)
     GraphicsDriver d = Graphics_getDriver(g);
     if (d.setSurfaceLiveResize)
         d.setSurfaceLiveResize(d.context, liveResize);
+}
+
+fn Graphics_setSurfaceHDR(Graphics *g, bool enabled, f32 headroom)
+{
+    if (!g)
+        return;
+
+    GraphicsDriver d = Graphics_getDriver(g);
+    if (d.setSurfaceHDR)
+        d.setSurfaceHDR(d.context, enabled, headroom);
 }
 
 bool Graphics_present(Graphics *g, any nativeSurface, const Image *image)

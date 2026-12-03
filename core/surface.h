@@ -31,6 +31,7 @@ typedef enum SurfaceFlag {
     SURFACE_FLAG_ATTACHED  = 1u << 0,
     SURFACE_FLAG_PURGEABLE = 1u << 1,
     SURFACE_FLAG_OPAQUE    = 1u << 2,
+    SURFACE_FLAG_HDR       = 1u << 3,
 } SurfaceFlag;
 
 ;;CLASSNAME("Surface")
@@ -84,6 +85,7 @@ bool Surface_isValid(const Surface *self);
 bool Surface_isAttached(const Surface *self);
 bool Surface_isPurgeable(const Surface *self);
 bool Surface_isOpaque(const Surface *self);
+bool Surface_isHDR(const Surface *self);
 
 fn Surface_attach(Surface *self, any nativeSurface);
 fn Surface_detach(Surface *self);
@@ -95,6 +97,7 @@ fn Surface_setPurgeable(Surface *self, bool purgeable);
 fn Surface_setOpaque(Surface *self, bool opaque);
 fn Surface_setScale(Surface *self, f32 scale);
 fn Surface_setLiveResize(Surface *self, bool liveResize);
+fn Surface_setHDR(Surface *self, bool enabled, f32 headroom);
 bool Surface_present(Surface *self, bool sync);
 bool Surface_presentImage(Surface *self, const Image *image, bool sync);
 

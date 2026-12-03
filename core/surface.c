@@ -310,6 +310,14 @@ bool Surface_isOpaque(const Surface *self)
     return (Surface_flagsField(self) & SURFACE_FLAG_OPAQUE) != 0u;
 }
 
+bool Surface_isHDR(const Surface *self)
+{
+    if (!self)
+        return false;
+
+    return (Surface_flagsField(self) & SURFACE_FLAG_HDR) != 0u;
+}
+
 fn Surface_attach(Surface *self, any nativeSurface)
 {
     if (!self)
@@ -424,6 +432,24 @@ fn Surface_setLiveResize(Surface *self, bool liveResize)
     Graphics *g = Surface_graphics(self);
     if (g)
         Graphics_setSurfaceLiveResize(g, liveResize);
+}
+
+fn Surface_setHDR(Surface *self, bool enabled, f32 headroom)
+{
+    if (!self)
+        return;
+
+    Graphics *g = Surface_graphics(self);
+    if (g)
+        Graphics_setSurfaceHDR(g, enabled, headroom);
+
+    u32 flags = Surface_flagsField(self);
+    if (enabled)
+        flags |= SURFACE_FLAG_HDR;
+    else
+        flags &= ~SURFACE_FLAG_HDR;
+
+    Surface_setFlagsField(self, flags);
 }
 
 bool Surface_present(Surface *self, bool sync)
