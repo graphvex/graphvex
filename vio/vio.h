@@ -75,50 +75,53 @@ typedef struct ImagePoolDriver {
     fn (*destroyContext)(any context);
 } ImagePoolDriver;
 
-typedef struct ImagePool ImagePool;
-typedef struct ImageArena ImageArena;
+;;CLASSNAME("ImagePool")
+CLASS(ImagePool);
 
-ImagePool *ImagePool_1(bytes slabBytes);
-ImagePool *ImagePool_2(const ImagePoolDriver *driver, bytes slabBytes);
+;;CLASSNAME("ImageArena")
+CLASS(ImageArena);
+
+ImagePool ImagePool_1(bytes slabBytes);
+ImagePool ImagePool_2(const ImagePoolDriver *driver, bytes slabBytes);
 #define ImagePool(...) CONSTRUCTOR_DISPATCH(ImagePool, __VA_ARGS__)
-ImagePool *ImagePool_software(bytes slabBytes);
+ImagePool ImagePool_software(bytes slabBytes);
 fn ImagePool_destroy(ImagePool *pool);
 
-bool ImagePool_isUma(const ImagePool *pool);
-string ImagePool_driverName(const ImagePool *pool);
-bytes ImagePool_slabBytes(const ImagePool *pool);
-bytes ImagePool_slabCount(const ImagePool *pool);
-bytes ImagePool_totalBytes(const ImagePool *pool);
-bytes ImagePool_usedBytes(const ImagePool *pool);
-u64 ImagePool_exhaustionCount(const ImagePool *pool);
+bool ImagePool_isUma(ImagePool pool);
+string ImagePool_driverName(ImagePool pool);
+bytes ImagePool_slabBytes(ImagePool pool);
+bytes ImagePool_slabCount(ImagePool pool);
+bytes ImagePool_totalBytes(ImagePool pool);
+bytes ImagePool_usedBytes(ImagePool pool);
+u64 ImagePool_exhaustionCount(ImagePool pool);
 
-ImageArena *ImageArena_3(ImagePool *pool, ImageMemoryDomain domain, bytes maxBytes);
+ImageArena ImageArena_3(ImagePool pool, ImageMemoryDomain domain, bytes maxBytes);
 #define ImageArena(...) CONSTRUCTOR_DISPATCH(ImageArena, __VA_ARGS__)
 fn ImageArena_destroy(ImageArena *arena);
 
-vpointer ImageArena_alloc(ImageArena *arena, bytes numBytes, bytes alignment);
-fn ImageArena_free(ImageArena *arena, vpointer addr);
-fn ImageArena_reset(ImageArena *arena);
-fn ImageArena_trim(ImageArena *arena);
+vpointer ImageArena_alloc(ImageArena arena, bytes numBytes, bytes alignment);
+fn ImageArena_free(ImageArena arena, vpointer addr);
+fn ImageArena_reset(ImageArena arena);
+fn ImageArena_trim(ImageArena arena);
 
-ImagePool *ImageArena_pool(const ImageArena *arena);
-ImageMemoryDomain ImageArena_domain(const ImageArena *arena);
-bytes ImageArena_usedBytes(const ImageArena *arena);
-bytes ImageArena_capacity(const ImageArena *arena);
-bytes ImageArena_maxBytes(const ImageArena *arena);
-u64 ImageArena_exhaustionCount(const ImageArena *arena);
+ImagePool ImageArena_pool(ImageArena arena);
+ImageMemoryDomain ImageArena_domain(ImageArena arena);
+bytes ImageArena_usedBytes(ImageArena arena);
+bytes ImageArena_capacity(ImageArena arena);
+bytes ImageArena_maxBytes(ImageArena arena);
+u64 ImageArena_exhaustionCount(ImageArena arena);
 
-pointer ImageMemory_toPointer(const ImagePool *pool, vpointer addr);
-any ImageMemory_map(const ImagePool *pool, vpointer addr);
-vpointer ImageMemory_fromPointer(const ImagePool *pool, pointer cpuAddr);
+pointer ImageMemory_toPointer(ImagePool pool, vpointer addr);
+any ImageMemory_map(ImagePool pool, vpointer addr);
+vpointer ImageMemory_fromPointer(ImagePool pool, pointer cpuAddr);
 
-bool ImageMemory_write(const ImagePool *pool, vpointer dst, const_any src, bytes length);
-bool ImageMemory_read(const ImagePool *pool, any dst, vpointer src, bytes length);
-bool ImageMemory_contains(const ImagePool *pool, vpointer addr, bytes length);
-bool ImageMemory_isUma(const ImagePool *pool);
+bool ImageMemory_write(ImagePool pool, vpointer dst, const_any src, bytes length);
+bool ImageMemory_read(ImagePool pool, any dst, vpointer src, bytes length);
+bool ImageMemory_contains(ImagePool pool, vpointer addr, bytes length);
+bool ImageMemory_isUma(ImagePool pool);
 
 #if defined(VEX_PLATFORM_APPLE)
-ImagePool *ImagePool_metal(bytes slabBytes);
+ImagePool ImagePool_metal(bytes slabBytes);
 #endif
 
 #endif

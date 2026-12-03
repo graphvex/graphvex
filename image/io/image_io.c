@@ -204,10 +204,12 @@ string ImageIO_formatUti(ImageFormat fmt)
     }
 }
 
-GraphicsImage ImageIO_loadGraphicsImage(Graphics *g, ImageArena *arena,
+GraphicsImage ImageIO_loadGraphicsImage(Graphics g, ImageArena arena,
                                         string path, u32 maxDimension)
 {
-    if (!g || !arena || !path || path[0] == '\0')
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        arena.pointer == nullptr || arena.pointer == FREED ||
+        !path || path[0] == '\0')
         return GraphicsImage();
 
     u8 *pixels = nullptr;
@@ -224,8 +226,8 @@ GraphicsImage ImageIO_loadGraphicsImage(Graphics *g, ImageArena *arena,
         return GraphicsImage();
     }
 
-    const ImagePool *pool = ImageArena_pool(arena);
-    if (!pool)
+    ImagePool pool = ImageArena_pool(arena);
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         pool = Graphics_pool(g);
 
     u32 dstStride = GraphicsImage_strideBytes(&img);
@@ -251,11 +253,12 @@ GraphicsImage ImageIO_loadGraphicsImage(Graphics *g, ImageArena *arena,
     return img;
 }
 
-bool ImageIO_saveGraphicsImage(Graphics *g, const GraphicsImage *img,
+bool ImageIO_saveGraphicsImage(Graphics g, const GraphicsImage *img,
                                string dstPath, ImageFormat fmt,
                                const ImageWriteOptions *opts)
 {
-    if (!g || !img || !GraphicsImage_isValid(img) || !dstPath || dstPath[0] == '\0')
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        !img || !GraphicsImage_isValid(img) || !dstPath || dstPath[0] == '\0')
         return false;
 
     ImageFormat targetFmt = fmt;
@@ -271,8 +274,8 @@ bool ImageIO_saveGraphicsImage(Graphics *g, const GraphicsImage *img,
     if (w == 0u || h == 0u || stride < w * 4u)
         return false;
 
-    const ImagePool *pool = Graphics_resolvePool(g, GraphicsImage_data(img), GraphicsImage_byteSize(img));
-    if (!pool)
+    ImagePool pool = Graphics_resolvePool(g, GraphicsImage_data(img), GraphicsImage_byteSize(img));
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         pool = Graphics_pool(g);
 
     const u8 *mapped = (const u8*) ImageMemory_map(pool, GraphicsImage_data(img));
@@ -305,11 +308,11 @@ bool ImageIO_saveGraphicsImage(Graphics *g, const GraphicsImage *img,
     return wrote;
 }
 
-bool ImageIO_saveImage(Graphics *g, const Image *img,
+bool ImageIO_saveImage(Graphics g, const Image *img,
                        string dstPath, ImageFormat fmt,
                        const ImageWriteOptions *opts)
 {
-    if (!g || !img || !Image_isValid(img))
+    if (g.pointer == nullptr || g.pointer == FREED || !img || !Image_isValid(img))
         return false;
 
     const GraphicsImage *gi = Image_asGraphicsConst(img);

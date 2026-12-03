@@ -85,7 +85,7 @@ static fn imageSlabInfoSet(ImageSlabInfo *s, vpointer gpuBase, pointer cpuBase,
 }
 
 ;;SETTER
-static fn imageSlabRecordInit(ImageSlabRecord *r, ImageSlabInfo info, ImageArena *owner)
+static fn imageSlabRecordInit(ImageSlabRecord *r, ImageSlabInfo info, ImageArena owner)
 {
     if (!r)
         return;
@@ -198,7 +198,7 @@ static bool softwareCopyDeviceToHost(any context, any dst, const ImageSlabInfo *
     return true;
 }
 
-static fn recordPoolExhaustion(ImagePool *pool, bytes requested)
+static fn recordPoolExhaustion(ImagePool pool, bytes requested)
 {
     if (ImagePool_exhaustionCountField(pool) != UINT64_MAX)
         ImagePool_setExhaustionCountField(pool, ImagePool_exhaustionCountField(pool) + 1u);
@@ -214,20 +214,26 @@ static fn recordPoolExhaustion(ImagePool *pool, bytes requested)
  * Creates an ImagePool backed by an explicit ImagePoolDriver vtable.
  * @param driver    backend slab driver vtable
  * @param slabBytes default slab size in bytes (0 selects default)
- * @return newly allocated ImagePool, or nullptr on failure
+ * @return newly allocated ImagePool handle, or zeroed handle on failure
  */
-ImagePool *ImagePool_2(const ImagePoolDriver *driver, bytes slabBytes)
+ImagePool ImagePool_2(const ImagePoolDriver *driver, bytes slabBytes)
 {
+    ImagePool empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
     if (driver == nullptr || !ImagePoolDriver_hasAlloc(driver)) {
         THROW("ImagePool: rejected invalid driver");
-        return nullptr;
+        return empty;
     }
-    ImagePool *pool = MemoryArena_alloc(Graphvex_arena(), 0, sizeof *pool);
-    if (pool == nullptr) {
+    ImagePoolData *data = (ImagePoolData*) Memory_alloc(TYPE_BYTE_ARRAY, Graphvex_arena(), sizeof(ImagePoolData));
+    if (data == nullptr) {
         THROW("ImagePool: failed to allocate pool metadata");
-        return nullptr;
+        return empty;
     }
-    memset(pool, 0, sizeof *pool);
+    memset(data, 0, sizeof(ImagePoolData));
+    ImagePool pool;
+    pool.id = TYPE_BYTE_ARRAY;
+    pool.pointer = data;
     ImagePool_setDriver(pool, *driver);
     ImagePool_setSlabBytesField(pool, slabBytes == 0u ? IMAGE_MEMORY_DEFAULT_SLAB_BYTES : slabBytes);
     return pool;
@@ -237,9 +243,9 @@ ImagePool *ImagePool_2(const ImagePoolDriver *driver, bytes slabBytes)
 /**
  * Creates the default ImagePool (Metal on Apple when available, else software UMA).
  * @param slabBytes slab size in bytes (0 selects IMAGE_MEMORY_DEFAULT_SLAB_BYTES)
- * @return newly allocated ImagePool, or nullptr on failure
+ * @return newly allocated ImagePool handle, or zeroed handle on failure
  */
-ImagePool *ImagePool_1(bytes slabBytes)
+ImagePool ImagePool_1(bytes slabBytes)
 {
     Graphics_latchBackend();
     GraphicsBackend requested = GRAPHICS_BACKEND();
@@ -251,8 +257,8 @@ ImagePool *ImagePool_1(bytes slabBytes)
         return ImagePool_software(slabBytes);
     }
 #if defined(VEX_PLATFORM_APPLE)
-    ImagePool *metal = ImagePool_metal(slabBytes);
-    if (metal != nullptr)
+    ImagePool metal = ImagePool_metal(slabBytes);
+    if (metal.pointer != nullptr && metal.pointer != FREED)
         return metal;
 #endif
     return ImagePool_software(slabBytes);
@@ -262,9 +268,9 @@ ImagePool *ImagePool_1(bytes slabBytes)
 /**
  * Creates a software UMA ImagePool backed by guard-paged host memory.
  * @param slabBytes slab size in bytes (0 selects IMAGE_MEMORY_DEFAULT_SLAB_BYTES)
- * @return newly allocated ImagePool, or nullptr on failure
+ * @return newly allocated ImagePool handle, or zeroed handle on failure
  */
-ImagePool *ImagePool_software(bytes slabBytes)
+ImagePool ImagePool_software(bytes slabBytes)
 {
     ImagePoolDriver driver;
     memset(&driver, 0, sizeof(ImagePoolDriver));
@@ -285,22 +291,26 @@ fn ImagePool_destroy(ImagePool *pool)
     if (pool == nullptr)
         return;
 
-    SpinLock_lock(ImagePool_lockPtr(pool));
-    ImagePoolDriver driver = ImagePool_driver(pool);
-    ImageSlabRecord *slabs = ImagePool_slabs(pool);
-    bytes count = ImagePool_slabCountField(pool);
+    ImagePool p = *pool;
+    if (p.pointer == nullptr || p.pointer == FREED)
+        return;
+
+    SpinLock_lock(ImagePool_lockPtr(p));
+    ImagePoolDriver driver = ImagePool_driver(p);
+    ImageSlabRecord *slabs = ImagePool_slabs(p);
+    bytes count = ImagePool_slabCountField(p);
     for (bytes i = 0u; i < count; ++i)
         driver.freeSlab(driver.context, &slabs[i].info);
 
     MemoryArena_free(Graphvex_arena(), slabs);
-    ImagePool_setSlabs(pool, nullptr);
-    ImagePool_setSlabCountField(pool, 0u);
-    ImagePool_setSlabCapacity(pool, 0u);
-    SpinLock_unlock(ImagePool_lockPtr(pool));
+    ImagePool_setSlabs(p, nullptr);
+    ImagePool_setSlabCountField(p, 0u);
+    ImagePool_setSlabCapacity(p, 0u);
+    SpinLock_unlock(ImagePool_lockPtr(p));
     if (driver.destroyContext != nullptr)
         driver.destroyContext(driver.context);
 
-    MemoryArena_free(Graphvex_arena(), pool);
+    Object_free(*pool);
 }
 
 static fn ipoolAdviseReusable(pointer cpuBase, bytes length)
@@ -342,9 +352,9 @@ fn ImagePool_prepareSlabForUse(ImageSlabRecord *slab)
     ImageSlabRecord_setIdleResets(slab, 0u);
 }
 
-ImageSlabRecord *ImagePool_acquireSlab(ImagePool *pool, ImageArena *owner, ImageMemoryDomain domain, bytes minBytes)
+ImageSlabRecord *ImagePool_acquireSlab(ImagePool pool, ImageArena owner, ImageMemoryDomain domain, bytes minBytes)
 {
-    if (pool == nullptr || owner == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED || owner.pointer == nullptr || owner.pointer == FREED)
         return nullptr;
 
     bytes want = ImagePool_slabBytesField(pool);
@@ -391,9 +401,9 @@ ImageSlabRecord *ImagePool_acquireSlab(ImagePool *pool, ImageArena *owner, Image
     return &slabs[count];
 }
 
-fn ImagePool_releaseArenaSlabs(ImagePool *pool, ImageArena *owner)
+fn ImagePool_releaseArenaSlabs(ImagePool pool, ImageArena owner)
 {
-    if (pool == nullptr || owner == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED || owner.pointer == nullptr || owner.pointer == FREED)
         return;
 
     SpinLock_lock(ImagePool_lockPtr(pool));
@@ -403,12 +413,13 @@ fn ImagePool_releaseArenaSlabs(ImagePool *pool, ImageArena *owner)
     bytes count = ImagePool_slabCountField(pool);
     bytes writeIdx = 0u;
     for (bytes i = 0u; i < count; ++i) {
-        if (slabs[i].owner == owner) {
+        if (slabs[i].owner.pointer == owner.pointer) {
             if (slabs[i].info.length > defaultSlab) {
                 driver.freeSlab(driver.context, &slabs[i].info);
                 continue;
             }
-            slabs[i].owner = nullptr;
+            slabs[i].owner.id = 0u;
+            slabs[i].owner.pointer = nullptr;
             slabs[i].cursor = 0u;
             slabs[i].liveBytes = 0u;
             slabs[i].inUse = false;
@@ -425,9 +436,9 @@ fn ImagePool_releaseArenaSlabs(ImagePool *pool, ImageArena *owner)
     SpinLock_unlock(ImagePool_lockPtr(pool));
 }
 
-bytes ImagePool_resetArenaSlabs(ImagePool *pool, ImageArena *owner, bool aggressive)
+bytes ImagePool_resetArenaSlabs(ImagePool pool, ImageArena owner, bool aggressive)
 {
-    if (pool == nullptr || owner == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED || owner.pointer == nullptr || owner.pointer == FREED)
         return 0u;
 
     SpinLock_lock(ImagePool_lockPtr(pool));
@@ -440,7 +451,7 @@ bytes ImagePool_resetArenaSlabs(ImagePool *pool, ImageArena *owner, bool aggress
     bool keptBase = false;
     u32 keptOversizedCount = 0u;
     for (bytes i = 0u; i < count; ++i) {
-        if (slabs[i].owner != owner) {
+        if (slabs[i].owner.pointer != owner.pointer) {
             if (writeIdx != i)
                 slabs[writeIdx] = slabs[i];
 
@@ -484,12 +495,12 @@ bytes ImagePool_resetArenaSlabs(ImagePool *pool, ImageArena *owner, bool aggress
     return remainingCap;
 }
 
-bool ImagePool_findByGpu(const ImagePool *pool, vpointer addr, bytes length, ImageSlabInfo *outInfo, bytes *outOffset)
+bool ImagePool_findByGpu(ImagePool pool, vpointer addr, bytes length, ImageSlabInfo *outInfo, bytes *outOffset)
 {
-    if (pool == nullptr || addr == 0u)
+    if (pool.pointer == nullptr || pool.pointer == FREED || addr == 0u)
         return false;
 
-    SpinLock_lock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_lock(ImagePool_lockPtr(pool));
     ImageSlabRecord *slabs = ImagePool_slabs(pool);
     bytes count = ImagePool_slabCountField(pool);
     for (bytes i = 0u; i < count; ++i) {
@@ -503,22 +514,22 @@ bool ImagePool_findByGpu(const ImagePool *pool, vpointer addr, bytes length, Ima
                 if (outOffset != nullptr)
                     *outOffset = offset;
 
-                SpinLock_unlock(ImagePool_lockPtr((ImagePool*) pool));
+                SpinLock_unlock(ImagePool_lockPtr(pool));
                 return true;
             }
             break;
         }
     }
-    SpinLock_unlock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_unlock(ImagePool_lockPtr(pool));
     return false;
 }
 
-bool ImagePool_findByCpu(const ImagePool *pool, pointer cpuAddr, ImageSlabInfo *outInfo, bytes *outOffset)
+bool ImagePool_findByCpu(ImagePool pool, pointer cpuAddr, ImageSlabInfo *outInfo, bytes *outOffset)
 {
-    if (pool == nullptr || cpuAddr == 0u)
+    if (pool.pointer == nullptr || pool.pointer == FREED || cpuAddr == 0u)
         return false;
 
-    SpinLock_lock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_lock(ImagePool_lockPtr(pool));
     ImageSlabRecord *slabs = ImagePool_slabs(pool);
     bytes count = ImagePool_slabCountField(pool);
     for (bytes i = 0u; i < count; ++i) {
@@ -530,68 +541,68 @@ bool ImagePool_findByCpu(const ImagePool *pool, pointer cpuAddr, ImageSlabInfo *
             if (outOffset != nullptr)
                 *outOffset = (bytes) (cpuAddr - info.cpuBase);
 
-            SpinLock_unlock(ImagePool_lockPtr((ImagePool*) pool));
+            SpinLock_unlock(ImagePool_lockPtr(pool));
             return true;
         }
     }
-    SpinLock_unlock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_unlock(ImagePool_lockPtr(pool));
     return false;
 }
 
-bool ImagePool_isUma(const ImagePool *pool)
+bool ImagePool_isUma(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return false;
 
     return ImagePool_driver(pool).uma;
 }
 
-string ImagePool_driverName(const ImagePool *pool)
+string ImagePool_driverName(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return nullptr;
 
     return ImagePool_driver(pool).name;
 }
 
-bytes ImagePool_slabBytes(const ImagePool *pool)
+bytes ImagePool_slabBytes(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return 0u;
 
     return ImagePool_slabBytesField(pool);
 }
 
-bytes ImagePool_slabCount(const ImagePool *pool)
+bytes ImagePool_slabCount(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return 0u;
 
     return ImagePool_slabCountField(pool);
 }
 
-bytes ImagePool_totalBytes(const ImagePool *pool)
+bytes ImagePool_totalBytes(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return 0u;
 
-    SpinLock_lock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_lock(ImagePool_lockPtr(pool));
     bytes total = 0u;
     ImageSlabRecord *slabs = ImagePool_slabs(pool);
     bytes count = ImagePool_slabCountField(pool);
     for (bytes i = 0u; i < count; ++i)
         total += slabs[i].info.length;
 
-    SpinLock_unlock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_unlock(ImagePool_lockPtr(pool));
     return total;
 }
 
-bytes ImagePool_usedBytes(const ImagePool *pool)
+bytes ImagePool_usedBytes(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return 0u;
 
-    SpinLock_lock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_lock(ImagePool_lockPtr(pool));
     bytes used = 0u;
     ImageSlabRecord *slabs = ImagePool_slabs(pool);
     bytes count = ImagePool_slabCountField(pool);
@@ -599,13 +610,13 @@ bytes ImagePool_usedBytes(const ImagePool *pool)
         if (slabs[i].inUse)
             used += slabs[i].liveBytes;
     }
-    SpinLock_unlock(ImagePool_lockPtr((ImagePool*) pool));
+    SpinLock_unlock(ImagePool_lockPtr(pool));
     return used;
 }
 
-u64 ImagePool_exhaustionCount(const ImagePool *pool)
+u64 ImagePool_exhaustionCount(ImagePool pool)
 {
-    if (pool == nullptr)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return 0u;
 
     return ImagePool_exhaustionCountField(pool);

@@ -768,16 +768,20 @@ static inline fn MtlGfx_setAuxPoolCount(MtlGraphicsContext *c, u32 count)
 }
 
 ;;GETTER
-static inline const ImagePool *MtlGfx_auxPoolAt(const MtlGraphicsContext *c, u32 idx)
+static inline ImagePool MtlGfx_auxPoolAt(const MtlGraphicsContext *c, u32 idx)
 {
-    if (!c || idx >= GRAPHICS_MAX_AUX_POOLS)
-        return nullptr;
+    if (!c || idx >= GRAPHICS_MAX_AUX_POOLS) {
+        ImagePool empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return (*c).auxPools[idx];
 }
 
 ;;SETTER
-static inline fn MtlGfx_setAuxPoolAt(MtlGraphicsContext *c, u32 idx, const ImagePool *p)
+static inline fn MtlGfx_setAuxPoolAt(MtlGraphicsContext *c, u32 idx, ImagePool p)
 {
     if (!c || idx >= GRAPHICS_MAX_AUX_POOLS)
         return;
@@ -902,7 +906,7 @@ static id<MTLLibrary> mtlLoadBuiltinLibrary(id<MTLDevice> dev)
     return [dev newLibraryWithSource:src options:nil error:&err];
 }
 
-static bool mtlResolveBufferInPool(const ImagePool *pool, vpointer addr, bytes len,
+static bool mtlResolveBufferInPool(ImagePool pool, vpointer addr, bytes len,
                                    id<MTLBuffer> *outBuf, bytes *outOffset)
 {
     ImageSlabInfo slab;
@@ -925,21 +929,23 @@ static bool mtlResolveBufferInPool(const ImagePool *pool, vpointer addr, bytes l
     return true;
 }
 
-static bool mtlResolveBuffer(const MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlResolveBuffer(const MtlGraphicsContext *ctx, ImagePool pool,
                              vpointer addr, bytes len,
                              id<MTLBuffer> *outBuf, bytes *outOffset)
 {
     if (addr == 0u || len == 0u || outBuf == nullptr || outOffset == nullptr)
         return false;
 
-    if (pool != nullptr && mtlResolveBufferInPool(pool, addr, len, outBuf, outOffset))
+    if (pool.pointer != nullptr && pool.pointer != FREED &&
+        mtlResolveBufferInPool(pool, addr, len, outBuf, outOffset))
         return true;
 
     if (ctx != nullptr) {
         u32 nAux = MtlGfx_auxPoolCount(ctx);
         for (u32 i = 0u; i < nAux; i++) {
-            const ImagePool *aux = MtlGfx_auxPoolAt(ctx, i);
-            if (aux != nullptr && mtlResolveBufferInPool(aux, addr, len, outBuf, outOffset))
+            ImagePool aux = MtlGfx_auxPoolAt(ctx, i);
+            if (aux.pointer != nullptr && aux.pointer != FREED &&
+                mtlResolveBufferInPool(aux, addr, len, outBuf, outOffset))
                 return true;
         }
     }
@@ -1244,15 +1250,15 @@ static bool mtlIsBackingInUse(any context, u32 backingSlot)
     return inUse;
 }
 
-static bool mtlAttachPool(any context, const ImagePool *auxPool)
+static bool mtlAttachPool(any context, ImagePool auxPool)
 {
     MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
-    if (!ctx || !auxPool)
+    if (!ctx || auxPool.pointer == nullptr || auxPool.pointer == FREED)
         return false;
 
     u32 count = MtlGfx_auxPoolCount(ctx);
     for (u32 i = 0u; i < count; i++) {
-        if (MtlGfx_auxPoolAt(ctx, i) == auxPool)
+        if (MtlGfx_auxPoolAt(ctx, i).pointer == auxPool.pointer)
             return true;
     }
     if (count >= GRAPHICS_MAX_AUX_POOLS)
@@ -1263,19 +1269,22 @@ static bool mtlAttachPool(any context, const ImagePool *auxPool)
     return true;
 }
 
-static fn mtlDetachPool(any context, const ImagePool *auxPool)
+static fn mtlDetachPool(any context, ImagePool auxPool)
 {
     MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
-    if (!ctx || !auxPool)
+    if (!ctx || auxPool.pointer == nullptr || auxPool.pointer == FREED)
         return;
 
     u32 count = MtlGfx_auxPoolCount(ctx);
     for (u32 i = 0u; i < count; i++) {
-        if (MtlGfx_auxPoolAt(ctx, i) == auxPool) {
+        if (MtlGfx_auxPoolAt(ctx, i).pointer == auxPool.pointer) {
             for (u32 j = i; j + 1u < count; j++)
                 MtlGfx_setAuxPoolAt(ctx, j, MtlGfx_auxPoolAt(ctx, j + 1u));
 
-            MtlGfx_setAuxPoolAt(ctx, count - 1u, nullptr);
+            ImagePool empty;
+            empty.id = 0u;
+            empty.pointer = nullptr;
+            MtlGfx_setAuxPoolAt(ctx, count - 1u, empty);
             MtlGfx_setAuxPoolCount(ctx, count - 1u);
             return;
         }
@@ -1397,7 +1406,7 @@ static id<MTLTexture> mtlEnsureDepthTexture(MtlGraphicsContext *ctx, u32 width, 
     return created;
 }
 
-static bool mtlEncodeClear(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeClear(MtlGraphicsContext *ctx, ImagePool pool,
                            id<MTLCommandBuffer> cmdBuf, GraphicsCommand cmd)
 {
     Image dst = cmd.target;
@@ -1441,7 +1450,7 @@ static bool mtlEncodeClear(MtlGraphicsContext *ctx, const ImagePool *pool,
     return true;
 }
 
-static bool mtlEncodeCopy(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeCopy(MtlGraphicsContext *ctx, ImagePool pool,
                           id<MTLCommandBuffer> cmdBuf, GraphicsCommand cmd)
 {
     Image dst = cmd.target;
@@ -1537,7 +1546,7 @@ static bool mtlEncodeCopy(MtlGraphicsContext *ctx, const ImagePool *pool,
     return true;
 }
 
-static bool mtlEncodeDispatch(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeDispatch(MtlGraphicsContext *ctx, ImagePool pool,
                               id<MTLCommandBuffer> cmdBuf, GraphicsCommand cmd)
 {
     if (cmd.shaderId == 0u || cmd.shaderId > MtlGfx_customCount(ctx))
@@ -1617,7 +1626,7 @@ static bool mtlSameTarget(GraphicsCommand a, GraphicsCommand b)
            a.target.strideBytes == b.target.strideBytes;
 }
 
-static bool mtlBindDrawSource(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlBindDrawSource(MtlGraphicsContext *ctx, ImagePool pool,
                               id<MTLRenderCommandEncoder> enc, GraphicsCommand cmd)
 {
     if (!Image_isValid(&cmd.source))
@@ -1656,7 +1665,7 @@ static bool mtlBindDrawSource(MtlGraphicsContext *ctx, const ImagePool *pool,
     return false;
 }
 
-static bool mtlEncodeDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeDrawRun(MtlGraphicsContext *ctx, ImagePool pool,
                              id<MTLCommandBuffer> cmdBuf,
                              const GraphicsCommand *cmds, u32 count,
                              u32 startIdx, u32 *outEndIdx)
@@ -1806,7 +1815,7 @@ static bool mtlEncodeDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
 
 static MTLClearColor mtlClearColorFromRGBA(u32 rgba);
 
-static bool mtlEncodeMeshDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeMeshDrawRun(MtlGraphicsContext *ctx, ImagePool pool,
                                  id<MTLCommandBuffer> cmdBuf,
                                  const GraphicsCommand *cmds, u32 count,
                                  u32 startIdx, bool hasClearColor, u32 clearRGBA,
@@ -2005,7 +2014,7 @@ static bool mtlEncodeMeshDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
     return true;
 }
 
-static bool mtlEncodeCommandList(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeCommandList(MtlGraphicsContext *ctx, ImagePool pool,
                                  id<MTLCommandBuffer> cmdBuf,
                                  const GraphicsCommand *cmds, u32 count)
 {
@@ -2059,11 +2068,11 @@ static bool mtlEncodeCommandList(MtlGraphicsContext *ctx, const ImagePool *pool,
     return true;
 }
 
-static bool mtlSubmitCommands(any context, const ImagePool *pool,
+static bool mtlSubmitCommands(any context, ImagePool pool,
                               const GraphicsCommand *cmds, u32 count)
 {
     MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
-    if (ctx == nullptr || pool == nullptr)
+    if (ctx == nullptr || (pool.pointer == nullptr || pool.pointer == FREED))
         return false;
 
     if (!MtlGuard_check("mtlSubmitCommands", MtlGfx_device(ctx), MtlGfx_queue(ctx), MtlGfx_deviceLostPtr(ctx)))
@@ -2091,14 +2100,14 @@ static bool mtlSubmitCommands(any context, const ImagePool *pool,
     }
 }
 
-static bool mtlSubmitOnLane(any context, const ImagePool *pool, any gpuLane,
+static bool mtlSubmitOnLane(any context, ImagePool pool, any gpuLane,
                             const GraphicsCommand *cmds, u32 count,
                             u64 signalValue,
                             fn (*onCompleted)(any ud, bool ok), any completedUd)
 {
     MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
     MtlVThreadLane *lane = (MtlVThreadLane*) gpuLane;
-    if (ctx == nullptr || pool == nullptr || lane == nullptr)
+    if (ctx == nullptr || (pool.pointer == nullptr || pool.pointer == FREED) || lane == nullptr)
         return false;
 
     id<MTLCommandQueue> laneQueue = MtlVThreadLane_queue(lane);
@@ -2195,7 +2204,7 @@ static bool mtlFlushSurfaceClear(id<MTLCommandBuffer> cmdBuf,
     return true;
 }
 
-static bool mtlEncodeSurfaceCopy(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeSurfaceCopy(MtlGraphicsContext *ctx, ImagePool pool,
                                  id<MTLCommandBuffer> cmdBuf, id<MTLTexture> rawTex,
                                  u32 viewportW, u32 viewportH, GraphicsCommand cmd)
 {
@@ -2288,7 +2297,7 @@ static bool mtlEncodeSurfaceCopy(MtlGraphicsContext *ctx, const ImagePool *pool,
     return true;
 }
 
-static bool mtlEncodeSurfaceDrawRun(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodeSurfaceDrawRun(MtlGraphicsContext *ctx, ImagePool pool,
                                     id<MTLCommandBuffer> cmdBuf, id<MTLTexture> srgbView,
                                     u32 viewportW, u32 viewportH,
                                     bool hasClear, u32 clearRGBA,
@@ -2804,14 +2813,14 @@ static fn mtlPublishPresent(MtlGraphicsContext *ctx, CALayer *layer, IOSurfaceRe
 
 static fn mtlSetSurfacePurgeable(any context, bool purgeable);
 
-static bool mtlSubmitToSurface(any context, const ImagePool *pool,
+static bool mtlSubmitToSurface(any context, ImagePool pool,
                                any nativeSurface,
                                u32 viewportW, u32 viewportH,
                                u32 surfaceW, u32 surfaceH,
                                const GraphicsCommand *cmds, u32 count)
 {
     MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
-    if (ctx == nullptr || pool == nullptr || nativeSurface == nullptr)
+    if (ctx == nullptr || (pool.pointer == nullptr || pool.pointer == FREED) || nativeSurface == nullptr)
         return false;
 
     if (!MtlGuard_check("mtlSubmitToSurface", MtlGfx_device(ctx), MtlGfx_queue(ctx), MtlGfx_deviceLostPtr(ctx)))
@@ -2915,7 +2924,7 @@ static bool mtlSubmitToSurface(any context, const ImagePool *pool,
     }
 }
 
-static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *pool,
+static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, ImagePool pool,
                                    id<MTLCommandBuffer> cmdBuf, id<MTLTexture> dstTex,
                                    u32 dstW, u32 dstH, const Image *image)
 {
@@ -2981,11 +2990,11 @@ static bool mtlEncodePresentSource(MtlGraphicsContext *ctx, const ImagePool *poo
 }
 
 ;;INTENTION("Unified triple-buffered 3-IOSurface present path shared by both mtlSubmitToSurface and mtlPresentImage with zero CAMetalLayer swapchain")
-static bool mtlPresentImage(any context, const ImagePool *pool,
+static bool mtlPresentImage(any context, ImagePool pool,
                             any nativeSurface, const Image *image)
 {
     MtlGraphicsContext *ctx = (MtlGraphicsContext*) context;
-    if (ctx == nullptr || pool == nullptr || !Image_isValid(image))
+    if (ctx == nullptr || (pool.pointer == nullptr || pool.pointer == FREED) || !Image_isValid(image))
         return false;
 
     if (!MtlGuard_check("mtlPresentImage", MtlGfx_device(ctx), MtlGfx_queue(ctx), MtlGfx_deviceLostPtr(ctx)))
@@ -3529,7 +3538,7 @@ static bool mtlIsMetalName(string s)
     return s[0] == 'm' && s[1] == 'e' && s[2] == 't' && s[3] == 'a' && s[4] == 'l' && s[5] == '\0';
 }
 
-static MtlGraphicsContext *MtlGraphicsContext_init(ImagePool *pool)
+static MtlGraphicsContext *MtlGraphicsContext_init(ImagePool pool)
 {
     id<MTLDevice> dev = nil;
     id<MTLCommandQueue> queue = nil;
@@ -3685,14 +3694,17 @@ static MtlGraphicsContext *MtlGraphicsContext_init(ImagePool *pool)
 }
 
 ;;CONSTRUCTOR
-Graphics *Graphics_metal(ImagePool *pool)
+Graphics Graphics_metal(ImagePool pool)
 {
-    if (pool == nullptr)
-        return nullptr;
+    Graphics empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (pool.pointer == nullptr || pool.pointer == FREED)
+        return empty;
 
     MtlGraphicsContext *ctx = MtlGraphicsContext_init(pool);
     if (ctx == nullptr)
-        return nullptr;
+        return empty;
 
     GraphicsDriver driver;
     memset(&driver, 0, sizeof(GraphicsDriver));
@@ -3718,8 +3730,8 @@ Graphics *Graphics_metal(ImagePool *pool)
     driver.detachPool = mtlDetachPool;
     driver.destroyContext = mtlDestroyGraphicsContext;
 
-    Graphics *g = Graphics(pool, &driver);
-    if (g == nullptr)
+    Graphics g = Graphics(pool, &driver);
+    if (g.pointer == nullptr || g.pointer == FREED)
         mtlDestroyGraphicsContext(ctx);
 
     return g;

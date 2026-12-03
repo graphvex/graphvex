@@ -58,136 +58,207 @@
  */
 
 ;;GETTER
-static vthread gcLaneField(const GraphicsCompute *self)
+static vthread gcLaneField(GraphicsCompute self)
 {
-    if (!self)
-        return nullptr;
+    GraphicsComputeData *x = self.pointer;
 
-    return (*self).lane;
+    if (!x || x == FREED) {
+        vthread empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).lane;
 }
 
 ;;SETTER
-static fn gcSetLaneField(GraphicsCompute *self, vthread lane)
+static fn gcSetLaneField(GraphicsCompute self, vthread lane)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*self).lane = lane;
+    (*x).lane = lane;
 }
 
 ;;GETTER
-static vfn gcVfnField(const GraphicsCompute *self)
+static vfn gcVfnField(GraphicsCompute self)
 {
-    if (!self)
-        return nullptr;
+    GraphicsComputeData *x = self.pointer;
 
-    return (*self).gpuFn;
+    if (!x || x == FREED) {
+        vfn empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).gpuFn;
 }
 
 ;;SETTER
-static fn gcSetVfnField(GraphicsCompute *self, vfn gpuFn)
+static fn gcSetVfnField(GraphicsCompute self, vfn gpuFn)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*self).gpuFn = gpuFn;
+    (*x).gpuFn = gpuFn;
 }
 
 ;;GETTER
-static GraphicsComputeHostFn gcHostFnField(const GraphicsCompute *self)
+static GraphicsComputeHostFn gcHostFnField(GraphicsCompute self)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return (*self).hostFn;
+    return (*x).hostFn;
 }
 
 ;;GETTER
-static any gcHostUdField(const GraphicsCompute *self)
+static any gcHostUdField(GraphicsCompute self)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return (*self).hostUserdata;
+    return (*x).hostUserdata;
 }
 
 ;;SETTER
-static fn gcSetHostFields(GraphicsCompute *self, GraphicsComputeHostFn hostFn, any ud)
+static fn gcSetHostFields(GraphicsCompute self, GraphicsComputeHostFn hostFn, any ud)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*self).hostFn = hostFn;
-    (*self).hostUserdata = ud;
+    (*x).hostFn = hostFn;
+    (*x).hostUserdata = ud;
 }
 
 ;;GETTER
-static pthread_mutex_t *gcFenceMutexPtr(GraphicsCompute *self)
+static pthread_mutex_t *gcFenceMutexPtr(GraphicsCompute self)
 {
-    return &(*self).fenceMutex;
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).fenceMutex;
 }
 
 ;;GETTER
-static pthread_cond_t *gcFenceCondPtr(GraphicsCompute *self)
+static pthread_cond_t *gcFenceCondPtr(GraphicsCompute self)
 {
-    return &(*self).fenceCond;
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).fenceCond;
 }
 
 ;;GETTER
-static _Atomic u64 *gcSemaphoreAtomPtr(GraphicsCompute *self)
+static u64 gcSemaphoreLoad(GraphicsCompute self)
 {
-    return &(*self).semaphoreValue;
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return atomic_load_explicit(&(*x).semaphoreValue, memory_order_acquire);
 }
 
 ;;GETTER
-static _Atomic u64 *gcCompletedAtomPtr(GraphicsCompute *self)
+static fn gcSemaphoreStore(GraphicsCompute self, u64 value)
 {
-    return &(*self).completedValue;
-}
+    GraphicsComputeData *x = self.pointer;
 
-;;GETTER
-static _Atomic bool *gcFenceSignaledAtomPtr(GraphicsCompute *self)
-{
-    return &(*self).fenceSignaled;
-}
-
-;;GETTER
-static _Atomic bool *gcLastOkAtomPtr(GraphicsCompute *self)
-{
-    return &(*self).lastOk;
-}
-
-;;GETTER
-static SecureHandle gcSelfHandleField(const GraphicsCompute *self)
-{
-    if (!self)
-        return SecureHandle_zero();
-
-    return (*self).selfHandle;
-}
-
-;;SETTER
-static fn gcSetSelfHandleField(GraphicsCompute *self, SecureHandle h)
-{
-    if (!self)
+    if (!x || x == FREED)
         return;
 
-    (*self).selfHandle = h;
+    atomic_store_explicit(&(*x).semaphoreValue, value, memory_order_relaxed);
+}
+
+;;GETTER
+static u64 gcSemaphoreFetchAdd(GraphicsCompute self)
+{
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return atomic_fetch_add_explicit(&(*x).semaphoreValue, 1u, memory_order_acq_rel) + 1u;
+}
+
+;;GETTER
+static fn gcCompletedStore(GraphicsCompute self, u64 value, memory_order order)
+{
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    atomic_store_explicit(&(*x).completedValue, value, order);
+}
+
+;;GETTER
+static bool gcFenceSignaledLoad(GraphicsCompute self)
+{
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return true;
+
+    return atomic_load_explicit(&(*x).fenceSignaled, memory_order_acquire);
+}
+
+;;GETTER
+static fn gcFenceSignaledStore(GraphicsCompute self, bool value)
+{
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    atomic_store_explicit(&(*x).fenceSignaled, value, memory_order_release);
+}
+
+;;GETTER
+static fn gcLastOkStore(GraphicsCompute self, bool value)
+{
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    atomic_store_explicit(&(*x).lastOk, value, memory_order_release);
 }
 
 static fn gcOnGpuCompleted(any userdata, bool ok)
 {
-    GraphicsCompute *self = (GraphicsCompute*) userdata;
-    if (!self)
+    GraphicsComputeData *x = (GraphicsComputeData*) userdata;
+    if (!x || x == FREED)
         return;
 
-    u64 curSem = atomic_load_explicit(gcSemaphoreAtomPtr(self), memory_order_acquire);
-    atomic_store_explicit(gcLastOkAtomPtr(self), ok, memory_order_release);
-    atomic_store_explicit(gcCompletedAtomPtr(self), curSem, memory_order_release);
+    GraphicsCompute self;
+    self.id = TYPE_BYTE_ARRAY;
+    self.pointer = x;
+
+    u64 curSem = gcSemaphoreLoad(self);
+    gcLastOkStore(self, ok);
+    gcCompletedStore(self, curSem, memory_order_release);
 
     pthread_mutex_t *mtx = gcFenceMutexPtr(self);
     pthread_mutex_lock(mtx);
-    atomic_store_explicit(gcFenceSignaledAtomPtr(self), true, memory_order_release);
+    gcFenceSignaledStore(self, true);
     pthread_cond_broadcast(gcFenceCondPtr(self));
     pthread_mutex_unlock(mtx);
 
@@ -197,31 +268,27 @@ static fn gcOnGpuCompleted(any userdata, bool ok)
 }
 
 ;;CONSTRUCTOR
-GraphicsCompute *GraphicsCompute_3(vthread lane, GraphicsComputeHostFn hostFn, any userdata)
+GraphicsCompute GraphicsCompute_3(vthread lane, GraphicsComputeHostFn hostFn, any userdata)
 {
-    if (!lane)
-        return nullptr;
+    GraphicsCompute empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (!lane.pointer || lane.pointer == FREED)
+        return empty;
 
-    SecureMemoryArena *sa = Graphvex_secureArena();
-    if (!sa)
-        return nullptr;
+    GraphicsComputeData *data = (GraphicsComputeData*) Memory_alloc(TYPE_BYTE_ARRAY, Graphvex_arena(), sizeof(GraphicsComputeData));
+    if (!data)
+        return empty;
 
-    SecureHandle selfHandle = SecureMemoryArena_alloc(sa, 0u, sizeof(GraphicsCompute));
-    if (!SecureHandle_isValid(selfHandle))
-        return nullptr;
-
-    GraphicsCompute *gc = (GraphicsCompute*) SecureMemoryArena_resolve(sa, selfHandle);
-    if (!gc) {
-        (discard) SecureMemoryArena_free(sa, selfHandle);
-        return nullptr;
-    }
-    memset(gc, 0, sizeof(GraphicsCompute));
-    gcSetSelfHandleField(gc, selfHandle);
+    memset(data, 0, sizeof(GraphicsComputeData));
+    GraphicsCompute gc;
+    gc.id = TYPE_BYTE_ARRAY;
+    gc.pointer = data;
 
     vfn gpuFn = vfn_1(lane);
-    if (!gpuFn) {
-        (discard) SecureMemoryArena_free(sa, selfHandle);
-        return nullptr;
+    if (!gpuFn.pointer || gpuFn.pointer == FREED) {
+        Object_free(gc);
+        return empty;
     }
 
     gcSetLaneField(gc, lane);
@@ -229,15 +296,15 @@ GraphicsCompute *GraphicsCompute_3(vthread lane, GraphicsComputeHostFn hostFn, a
     gcSetHostFields(gc, hostFn, userdata);
     pthread_mutex_init(gcFenceMutexPtr(gc), nullptr);
     pthread_cond_init(gcFenceCondPtr(gc), nullptr);
-    atomic_store_explicit(gcSemaphoreAtomPtr(gc), 0u, memory_order_relaxed);
-    atomic_store_explicit(gcCompletedAtomPtr(gc), 0u, memory_order_relaxed);
-    atomic_store_explicit(gcFenceSignaledAtomPtr(gc), true, memory_order_release);
-    atomic_store_explicit(gcLastOkAtomPtr(gc), true, memory_order_release);
+    gcSemaphoreStore(gc, 0u);
+    gcCompletedStore(gc, 0u, memory_order_relaxed);
+    gcFenceSignaledStore(gc, true);
+    gcLastOkStore(gc, true);
     return gc;
 }
 
 ;;CONSTRUCTOR
-GraphicsCompute *GraphicsCompute_1(vthread lane)
+GraphicsCompute GraphicsCompute_1(vthread lane)
 {
     return GraphicsCompute_3(lane, nullptr, nullptr);
 }
@@ -248,74 +315,80 @@ fn GraphicsCompute_destroy(GraphicsCompute *self)
     if (!self)
         return;
 
-    (discard) GraphicsCompute_waitFence(self, 250u);
-    vfn gpuFn = gcVfnField(self);
-    gcSetVfnField(self, nullptr);
-    if (gpuFn)
-        vfn_destroy(gpuFn);
+    GraphicsCompute handle = *self;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
 
-    pthread_cond_destroy(gcFenceCondPtr(self));
-    pthread_mutex_destroy(gcFenceMutexPtr(self));
+    (discard) GraphicsCompute_waitFence(handle, 250u);
+    vfn gpuFn = gcVfnField(handle);
+    vfn emptyVfn;
+    emptyVfn.id = 0u;
+    emptyVfn.pointer = nullptr;
+    gcSetVfnField(handle, emptyVfn);
+    if (gpuFn.pointer && gpuFn.pointer != FREED)
+        vfn_destroy(&gpuFn);
 
-    SecureHandle selfHandle = gcSelfHandleField(self);
-    SecureMemoryArena *sa = Graphvex_secureArena();
-    if (sa && SecureHandle_isValid(selfHandle))
-        (discard) SecureMemoryArena_free(sa, selfHandle);
+    pthread_cond_destroy(gcFenceCondPtr(handle));
+    pthread_mutex_destroy(gcFenceMutexPtr(handle));
+
+    Object_free(*self);
 }
 
-vfn GraphicsCompute_vfn(GraphicsCompute *self)
+vfn GraphicsCompute_vfn(GraphicsCompute self)
 {
     return gcVfnField(self);
 }
 
-vthread GraphicsCompute_lane(const GraphicsCompute *self)
+vthread GraphicsCompute_lane(GraphicsCompute self)
 {
     return gcLaneField(self);
 }
 
-fn GraphicsCompute_setHostFn(GraphicsCompute *self, GraphicsComputeHostFn hostFn, any userdata)
+fn GraphicsCompute_setHostFn(GraphicsCompute self, GraphicsComputeHostFn hostFn, any userdata)
 {
     gcSetHostFields(self, hostFn, userdata);
 }
 
-u64 GraphicsCompute_execute(GraphicsCompute *self)
+u64 GraphicsCompute_execute(GraphicsCompute self)
 {
-    if (!self)
+    if (!self.pointer || self.pointer == FREED)
         return 0u;
 
     vthread lane = gcLaneField(self);
     vfn gpuFn = gcVfnField(self);
-    Graphics *g = vthread_graphics(lane);
-    if (!lane || !gpuFn || !g)
+    Graphics g = vthread_graphics(lane);
+    if (!lane.pointer || lane.pointer == FREED ||
+        !gpuFn.pointer || gpuFn.pointer == FREED ||
+        !g.pointer || g.pointer == FREED)
         return 0u;
 
     u32 count = vfn_commandCount(gpuFn);
     const GraphicsCommand *cmds = vfn_commands(gpuFn);
-    u64 ticket = atomic_fetch_add_explicit(gcSemaphoreAtomPtr(self), 1u, memory_order_acq_rel) + 1u;
+    u64 ticket = gcSemaphoreFetchAdd(self);
 
     pthread_mutex_t *mtx = gcFenceMutexPtr(self);
     pthread_mutex_lock(mtx);
-    atomic_store_explicit(gcFenceSignaledAtomPtr(self), false, memory_order_release);
+    gcFenceSignaledStore(self, false);
     pthread_mutex_unlock(mtx);
 
     any gpuLane = vthread_gpuLane(lane);
-    bool submitted = Graphics_submitOnLane(g, gpuLane, cmds, count, ticket, gcOnGpuCompleted, self);
+    bool submitted = Graphics_submitOnLane(g, gpuLane, cmds, count, ticket, gcOnGpuCompleted, self.pointer);
     vfn_reset(gpuFn);
 
     if (!submitted) {
-        gcOnGpuCompleted(self, false);
+        gcOnGpuCompleted(self.pointer, false);
         return 0u;
     }
 
     return ticket;
 }
 
-bool GraphicsCompute_waitFence(GraphicsCompute *self, u32 timeoutMs)
+bool GraphicsCompute_waitFence(GraphicsCompute self, u32 timeoutMs)
 {
-    if (!self)
+    if (!self.pointer || self.pointer == FREED)
         return false;
 
-    if (atomic_load_explicit(gcFenceSignaledAtomPtr(self), memory_order_acquire))
+    if (gcFenceSignaledLoad(self))
         return true;
 
     pthread_mutex_t *mtx = gcFenceMutexPtr(self);
@@ -329,55 +402,64 @@ bool GraphicsCompute_waitFence(GraphicsCompute *self, u32 timeoutMs)
     deadline.tv_sec += (timestamp) (totalNs / 1000000000ULL);
     deadline.tv_nsec = (i64) (totalNs % 1000000000ULL);
 
-    while (!atomic_load_explicit(gcFenceSignaledAtomPtr(self), memory_order_acquire)) {
+    while (!gcFenceSignaledLoad(self)) {
         i32 rc = pthread_cond_timedwait(cond, mtx, &deadline);
         if (rc == ETIMEDOUT)
             break;
     }
 
-    bool done = atomic_load_explicit(gcFenceSignaledAtomPtr(self), memory_order_acquire);
+    bool done = gcFenceSignaledLoad(self);
     pthread_mutex_unlock(mtx);
     return done;
 }
 
-bool GraphicsCompute_waitSemaphore(GraphicsCompute *consumer,
-                                   const GraphicsCompute *producer,
+bool GraphicsCompute_waitSemaphore(GraphicsCompute consumer,
+                                   GraphicsCompute producer,
                                    u64 semaphoreValue)
 {
-    if (!consumer || !producer || semaphoreValue == 0u)
+    if (!consumer.pointer || consumer.pointer == FREED ||
+        !producer.pointer || producer.pointer == FREED ||
+        semaphoreValue == 0u)
         return false;
 
     vthread cLane = gcLaneField(consumer);
     vthread pLane = gcLaneField(producer);
-    if (!cLane || !pLane)
+    if (!cLane.pointer || cLane.pointer == FREED ||
+        !pLane.pointer || pLane.pointer == FREED)
         return false;
 
     return vthread_wait(cLane, pLane, semaphoreValue);
 }
 
 ;;GETTER
-u64 GraphicsCompute_semaphore(const GraphicsCompute *self)
+u64 GraphicsCompute_semaphore(GraphicsCompute self)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return atomic_load_explicit(&(*self).semaphoreValue, memory_order_acquire);
+    return atomic_load_explicit(&(*x).semaphoreValue, memory_order_acquire);
 }
 
 ;;GETTER
-bool GraphicsCompute_isFenceSignaled(const GraphicsCompute *self)
+bool GraphicsCompute_isFenceSignaled(GraphicsCompute self)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return true;
 
-    return atomic_load_explicit(&(*self).fenceSignaled, memory_order_acquire);
+    return atomic_load_explicit(&(*x).fenceSignaled, memory_order_acquire);
 }
 
 ;;GETTER
-bool GraphicsCompute_lastOk(const GraphicsCompute *self)
+bool GraphicsCompute_lastOk(GraphicsCompute self)
 {
-    if (!self)
+    GraphicsComputeData *x = self.pointer;
+
+    if (!x || x == FREED)
         return false;
 
-    return atomic_load_explicit(&(*self).lastOk, memory_order_acquire);
+    return atomic_load_explicit(&(*x).lastOk, memory_order_acquire);
 }

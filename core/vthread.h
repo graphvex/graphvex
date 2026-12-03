@@ -27,13 +27,14 @@ typedef enum VThreadRole {
     VTHREAD_ROLE_DARLING    = 6u
 } VThreadRole;
 
-typedef struct VThreadState *vthread;
+;;CLASSNAME("vthread")
+CLASS(vthread);
 typedef fn (*VThreadTaskFn)(vthread self, any userdata);
 
-vthread vthread_2(Graphics *g, VThreadRole role);
-vthread vthread_3(Graphics *g, VThreadRole role, string name);
+vthread vthread_2(Graphics g, VThreadRole role);
+vthread vthread_3(Graphics g, VThreadRole role, string name);
 #define vthread(...) CONSTRUCTOR_DISPATCH(vthread, __VA_ARGS__)
-fn vthread_destroy(vthread vt);
+fn vthread_destroy(vthread *vt);
 
 bool vthread_submit(vthread vt, VThreadTaskFn taskFn, any userdata);
 bool vthread_flush(vthread vt, u32 timeoutMs);
@@ -42,7 +43,7 @@ u64 vthread_signal(vthread vt);
 bool vthread_wait(vthread consumer, vthread producer, u64 fenceValue);
 u64 vthread_fenceValue(vthread vt);
 
-Graphics *vthread_graphics(vthread vt);
+Graphics vthread_graphics(vthread vt);
 any vthread_gpuLane(vthread vt);
 VThreadRole vthread_role(vthread vt);
 string vthread_roleName(VThreadRole role);

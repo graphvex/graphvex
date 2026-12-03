@@ -2,7 +2,7 @@
 #define GRAPHVEX_CORE_GRAPHICS_COMPUTE_INTERNAL_H
 
 #include "core/graphics_compute.h"
-#include "sandcastles/nio/nio.h"
+#include "nio/graphvex_memory.h"
 #include <pthread.h>
 
 /**
@@ -18,9 +18,8 @@
  * _Atomic u64 completedValue     - highest semaphore value completed by GPU
  * _Atomic bool fenceSignaled     - true when latest submitted work completed
  * _Atomic bool lastOk            - true when latest submitted work succeeded
- * SecureHandle selfHandle        - sandcastles backing allocation handle
  */
-struct GraphicsCompute {
+struct GraphicsComputeData {
     vthread lane;
     vfn gpuFn;
     GraphicsComputeHostFn hostFn;
@@ -31,7 +30,6 @@ struct GraphicsCompute {
     _Atomic u64 completedValue;
     _Atomic bool fenceSignaled;
     _Atomic bool lastOk;
-    SecureHandle selfHandle;
 };
 
 #endif

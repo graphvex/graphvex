@@ -3,6 +3,7 @@
 
 #include "vex.h"
 #include "nio/mem.h"
+#include "re/type/re_type.h"
 #include "sandcastles/nio/nio.h"
 
 MemoryArena *Graphvex_arena();

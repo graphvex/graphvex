@@ -16,13 +16,12 @@
 #include "core/vthread.h"
 
 ;;CLASSNAME("vfn")
-
-typedef struct VFnState *vfn;
+CLASS(vfn);
 
 vfn vfn_1(vthread lane);
 vfn vfn_2(vthread lane, u32 initialCapacity);
 #define vfn(...) CONSTRUCTOR_DISPATCH(vfn, __VA_ARGS__)
-fn vfn_destroy(vfn self);
+fn vfn_destroy(vfn *self);
 
 fn vfn_reset(vfn self);
 fn vfn_setTarget(vfn self, Image *target);
@@ -46,7 +45,7 @@ bool vfn_drawMesh(vfn self, u32 shaderId,
                   u32 meshFlags);
 
 vthread vfn_lane(vfn self);
-Graphics *vfn_graphics(vfn self);
+Graphics vfn_graphics(vfn self);
 u32 vfn_commandCount(vfn self);
 const GraphicsCommand *vfn_commands(vfn self);
 

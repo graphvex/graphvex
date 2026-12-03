@@ -107,12 +107,12 @@ fn ImageIO_freeRgba8(u8 *pixels);
 bool ImageIO_writeRgba8(string dstPath, const u8 *pixels, u32 width, u32 height,
                         u32 strideBytes, ImageFormat fmt, const ImageWriteOptions *opts);
 
-GraphicsImage ImageIO_loadGraphicsImage(Graphics *g, ImageArena *arena,
+GraphicsImage ImageIO_loadGraphicsImage(Graphics g, ImageArena arena,
                                         string path, u32 maxDimension);
-bool ImageIO_saveGraphicsImage(Graphics *g, const GraphicsImage *img,
+bool ImageIO_saveGraphicsImage(Graphics g, const GraphicsImage *img,
                                string dstPath, ImageFormat fmt,
                                const ImageWriteOptions *opts);
-bool ImageIO_saveImage(Graphics *g, const Image *img,
+bool ImageIO_saveImage(Graphics g, const Image *img,
                        string dstPath, ImageFormat fmt,
                        const ImageWriteOptions *opts);
 

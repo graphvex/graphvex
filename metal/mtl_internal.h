@@ -180,7 +180,7 @@ typedef struct MtlPresentUniform {
  * u32 presentW / presentH / presentIndex            - triple-buffer extent and ring cursor
  * MtlBackingEntry backings[]                        - GraphicsBackingImage slot table
  * pthread_mutex_t backingLock                       - guards concurrent backing import/release
- * const ImagePool *auxPools[]                       - attached sibling domain pools
+ * ImagePool auxPools[]                              - attached sibling domain pool handles
  * u32 auxPoolCount                                  - attached sibling pool count
  * id<MTLCommandBuffer> pendingPresent               - last async present buffer
  * id<MTLLibrary> cachedLibraries[]                  - cached compiled MSL libraries
@@ -232,7 +232,7 @@ typedef struct MtlGraphicsContext {
     u32 presentIndex;
     MtlBackingEntry backings[MTL_MAX_BACKING_IMAGES];
     pthread_mutex_t backingLock;
-    const ImagePool *auxPools[GRAPHICS_MAX_AUX_POOLS];
+    ImagePool auxPools[GRAPHICS_MAX_AUX_POOLS];
     u32 auxPoolCount;
     id<MTLCommandBuffer> pendingPresent;
     id<MTLLibrary> cachedLibraries[MTL_MAX_CACHED_LIBS];

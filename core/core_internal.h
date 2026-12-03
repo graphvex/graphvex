@@ -11,8 +11,8 @@
 /**
  * Internal state for the unified Graphics command context.
  *
- * ImagePool *pool            - borrowed primary ImagePool
- * ImagePool *auxPools[]      - borrowed auxiliary domain pools (e.g. CompositorPool)
+ * ImagePool pool             - borrowed primary ImagePool handle
+ * ImagePool auxPools[]       - borrowed auxiliary domain pool handles
  * u32 auxPoolCount           - registered auxiliary pool count
  * GraphicsDriver driver      - active backend driver vtable
  * Image *target              - borrowed current render target Image
@@ -23,14 +23,13 @@
  * u32 shaderCount            - software shader counter
  * u32 swBackingNextSlot      - software backing slot counter
  * GraphicsCommand *commands  - owned command ring buffer
- * SecureHandle selfHandle    - sandcastles handle for Graphics
  * SecureHandle cmdHandle     - sandcastles handle for commands array
  * u32 commandCount           - queued command count
  * u32 commandCap             - allocated command capacity
  */
-struct Graphics {
-    ImagePool *pool;
-    const ImagePool *auxPools[GRAPHICS_MAX_AUX_POOLS];
+struct GraphicsData {
+    ImagePool pool;
+    ImagePool auxPools[GRAPHICS_MAX_AUX_POOLS];
     u32 auxPoolCount;
     GraphicsDriver driver;
     Image *target;
@@ -41,7 +40,6 @@ struct Graphics {
     u32 shaderCount;
     u32 swBackingNextSlot;
     GraphicsCommand *commands;
-    SecureHandle selfHandle;
     SecureHandle cmdHandle;
     u32 commandCount;
     u32 commandCap;

@@ -250,18 +250,21 @@ static fn mtlDestroyContext(any context)
  * @param slabBytes slab size in bytes (0 selects IMAGE_MEMORY_DEFAULT_SLAB_BYTES)
  * @return newly allocated ImagePool, or nullptr when Metal is unavailable
  */
-ImagePool *ImagePool_metal(bytes slabBytes)
+ImagePool ImagePool_metal(bytes slabBytes)
 {
+    ImagePool empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
     id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
     if (dev == nil) {
         THROW("MetalImagePool: no Metal device available");
-        return nullptr;
+        return empty;
     }
     id<MTLCommandQueue> queue = [dev newCommandQueue];
     if (queue == nil) {
         [dev release];
         THROW("MetalImagePool: failed to create command queue");
-        return nullptr;
+        return empty;
     }
     SecureMemoryArena *sa = Graphvex_secureArena();
     SecureHandle sh = SecureMemoryArena_alloc(sa, 0u, sizeof(MtlPoolContext));
@@ -275,7 +278,7 @@ ImagePool *ImagePool_metal(bytes slabBytes)
         [queue release];
         [dev release];
         THROW("MetalImagePool: failed to allocate context");
-        return nullptr;
+        return empty;
     }
     MtlPoolContext_setSelfHandle(ctx, sh);
     MtlPoolContext_setDevice(ctx, dev);
@@ -291,8 +294,8 @@ ImagePool *ImagePool_metal(bytes slabBytes)
     driver.copyHostToDevice = mtlCopyHostToDevice;
     driver.copyDeviceToHost = mtlCopyDeviceToHost;
     driver.destroyContext = mtlDestroyContext;
-    ImagePool *pool = ImagePool(&driver, slabBytes);
-    if (pool == nullptr)
+    ImagePool pool = ImagePool(&driver, slabBytes);
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         mtlDestroyContext(ctx);
 
     return pool;

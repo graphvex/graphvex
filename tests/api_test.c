@@ -31,12 +31,12 @@ static fn suite_core()
               "ColorRGBA unpacks monotonic R,G,B,A");
     api_check(COLOR_BLACK_RGBA == 0x000000FFu, "Opaque black is 0x000000FF");
 
-    ImagePool *pool = ImagePool_software(4u * 1024u * 1024u);
-    api_check(pool != nullptr, "ImagePool_software succeeds");
-    ImageArena *arena = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
-    api_check(arena != nullptr, "ImageArena succeeds");
-    Graphics *g = Graphics(pool);
-    api_check(g != nullptr, "Graphics succeeds");
+    ImagePool pool = ImagePool_software(4u * 1024u * 1024u);
+    api_check(pool.pointer != nullptr && pool.pointer != FREED, "ImagePool_software succeeds");
+    ImageArena arena = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
+    api_check(arena.pointer != nullptr && arena.pointer != FREED, "ImageArena succeeds");
+    Graphics g = Graphics(pool);
+    api_check(g.pointer != nullptr && g.pointer != FREED, "Graphics succeeds");
 
     GraphicsImage canvas = GraphicsImage(g, arena, 16u, 16u, PIXEL_FORMAT_RGBA8_UNORM);
     api_check(GraphicsImage_isValid(&canvas), "GraphicsImage produces valid vpointer image");
@@ -114,8 +114,8 @@ static fn suite_core()
               cropPx[2] == 0xAAu && cropPx[3] == 0xFFu,
               "Cropped copy pixel (0,0) matches canvas (4,4)");
 
-    ImagePool *auxPool = ImagePool_software(1024u * 1024u);
-    ImageArena *auxArena = ImageArena(auxPool, IMAGE_MEMORY_SHARED, 0u);
+    ImagePool auxPool = ImagePool_software(1024u * 1024u);
+    ImageArena auxArena = ImageArena(auxPool, IMAGE_MEMORY_SHARED, 0u);
     api_check(Graphics_attachPool(g, auxPool), "Graphics_attachPool registers sibling domain pool");
     GraphicsImage auxDst = GraphicsImage(g, auxArena, 8u, 8u, PIXEL_FORMAT_RGBA8_UNORM);
     api_check(Graphics_copyTo(g, &auxDst, 0, 0, GraphicsImage_imageConst(&cropCopy)),
@@ -125,8 +125,8 @@ static fn suite_core()
     api_check(auxPx != nullptr && auxPx[0] == 0xFFu && auxPx[2] == 0xAAu,
               "Cross-pool copy matches source pixel");
     Graphics_detachPool(g, auxPool);
-    ImageArena_destroy(auxArena);
-    ImagePool_destroy(auxPool);
+    ImageArena_destroy(&auxArena);
+    ImagePool_destroy(&auxPool);
 
     GraphicsImage dst = GraphicsImage(g, arena, 16u, 16u, PIXEL_FORMAT_RGBA8_UNORM);
     Graphics_setTarget(g, GraphicsImage_image(&dst));
@@ -189,18 +189,18 @@ static fn suite_core()
     api_check(sptr != nullptr && sptr[0] == 0u && sptr[63] == 0u,
               "SecureMemoryArena scrubs payload to zero on free");
 
-    Graphics_destroy(g);
-    ImageArena_destroy(arena);
-    ImagePool_destroy(pool);
+    Graphics_destroy(&g);
+    ImageArena_destroy(&arena);
+    ImagePool_destroy(&pool);
 }
 
-static fn vio_testPool(ImagePool *pool, string label)
+static fn vio_testPool(ImagePool pool, string label)
 {
-    assert(pool != nullptr);
+    assert(pool.pointer != nullptr && pool.pointer != FREED);
     print("[vio_test] backend=", ImagePool_driverName(pool), " uma=", ImageMemory_isUma(pool) ? "true" : "false", " slabBytes=", ImagePool_slabBytes(pool));
 
-    ImageArena *shared = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
-    assert(shared != nullptr);
+    ImageArena shared = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
+    assert(shared.pointer != nullptr && shared.pointer != FREED);
 
     vpointer a = ImageArena_alloc(shared, 1024u, 256u);
     vpointer b = ImageArena_alloc(shared, 512u, 64u);
@@ -245,15 +245,15 @@ static fn vio_testPool(ImagePool *pool, string label)
     vpointer d = ImageArena_alloc(shared, 256u, 256u);
     assert(d == a);
 
-    ImageArena *capped = ImageArena(pool, IMAGE_MEMORY_SHARED, 512u);
-    assert(capped != nullptr);
+    ImageArena capped = ImageArena(pool, IMAGE_MEMORY_SHARED, 512u);
+    assert(capped.pointer != nullptr && capped.pointer != FREED);
     assert(ImageArena_alloc(capped, 512u, 32u) != 0u);
     assert(ImageArena_alloc(capped, 32u, 32u) == 0u);
     assert(ImageArena_exhaustionCount(capped) == 1u);
-    ImageArena_destroy(capped);
+    ImageArena_destroy(&capped);
 
-    ImageArena *priv = ImageArena(pool, IMAGE_MEMORY_PRIVATE, 0u);
-    assert(priv != nullptr);
+    ImageArena priv = ImageArena(pool, IMAGE_MEMORY_PRIVATE, 0u);
+    assert(priv.pointer != nullptr && priv.pointer != FREED);
     vpointer pv = ImageArena_alloc(priv, 1024u, 256u);
     assert(pv != 0u);
     assert(ImageMemory_toPointer(pool, pv) == 0u);
@@ -270,7 +270,7 @@ static fn vio_testPool(ImagePool *pool, string label)
     for (u32 i = 0u; i < 32u; ++i)
         assert(privOut[i] == (0x12340000u | i));
 
-    ImageArena_destroy(priv);
+    ImageArena_destroy(&priv);
 
     assert(IMAGE_MEMORY_DEFAULT_SLAB_BYTES == 1024u * 1024u);
     vpointer big = ImageArena_alloc(shared, 256u * 1024u, 256u);
@@ -282,8 +282,8 @@ static fn vio_testPool(ImagePool *pool, string label)
     vpointer smallAfter = ImageArena_alloc(shared, 4096u, 256u);
     assert(smallAfter != 0u);
 
-    Graphics *gPurge = Graphics(pool);
-    assert(gPurge != nullptr);
+    Graphics gPurge = Graphics(pool);
+    assert(gPurge.pointer != nullptr && gPurge.pointer != FREED);
     Graphics_setSurfacePurgeable(gPurge, true);
     Graphics_setSurfacePurgeable(gPurge, false);
 
@@ -307,23 +307,23 @@ static fn vio_testPool(ImagePool *pool, string label)
 
     GraphicsBackingImage_destroy(&bNv12);
     GraphicsBackingImage_destroy(&bRgba);
-    Graphics_destroy(gPurge);
+    Graphics_destroy(&gPurge);
 
-    ImageArena_destroy(shared);
+    ImageArena_destroy(&shared);
     print("[vio_test] ", label, ": PASS");
 }
 
 static fn suite_vio()
 {
-    ImagePool *sw = ImagePool_software(64u * 1024u);
+    ImagePool sw = ImagePool_software(64u * 1024u);
     vio_testPool(sw, "software-uma");
-    ImagePool_destroy(sw);
+    ImagePool_destroy(&sw);
 
 #if defined(VEX_PLATFORM_APPLE)
-    ImagePool *mtl = ImagePool_metal(64u * 1024u);
-    if (mtl != nullptr) {
+    ImagePool mtl = ImagePool_metal(64u * 1024u);
+    if (mtl.pointer != nullptr && mtl.pointer != FREED) {
         vio_testPool(mtl, "metal");
-        ImagePool_destroy(mtl);
+        ImagePool_destroy(&mtl);
     } else {
         puts("[vio_test] metal: SKIP (no Metal device exposed in this sandbox)");
     }

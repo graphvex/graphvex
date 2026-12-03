@@ -100,7 +100,7 @@ id<MTLSharedEvent> MtlVThreadLane_event(const MtlVThreadLane *l)
     return laneEvent(l);
 }
 
-any VThreadLane_open(Graphics *g, string name)
+any VThreadLane_open(Graphics g, string name)
 {
     (discard) g;
     SecureMemoryArena *arena = Graphvex_secureArena();

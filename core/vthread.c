@@ -53,7 +53,7 @@
  */
 
 #if !defined(VEX_PLATFORM_APPLE)
-any VThreadLane_open(Graphics *g, string name)
+any VThreadLane_open(Graphics g, string name)
 {
     (discard) g;
     (discard) name;
@@ -99,171 +99,315 @@ static fn vtCopyName(utf8 *dst, bytes cap, string src)
 }
 
 ;;GETTER
-static Graphics *vtGraphicsRaw(vthread vt)
+static Graphics vtGraphicsRaw(vthread vt)
 {
-    return (*vt).graphics;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED) {
+        Graphics empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).graphics;
 }
 
 ;;SETTER
-static fn vtSetGraphics(vthread vt, Graphics *g)
+static fn vtSetGraphics(vthread vt, Graphics g)
 {
-    (*vt).graphics = g;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).graphics = g;
 }
 
 ;;GETTER
 static any vtGpuLaneRaw(vthread vt)
 {
-    return (*vt).gpuLane;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).gpuLane;
 }
 
 ;;SETTER
 static fn vtSetGpuLane(vthread vt, any lane)
 {
-    (*vt).gpuLane = lane;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).gpuLane = lane;
 }
 
 ;;GETTER
 static thread *vtWorkerPtr(vthread vt)
 {
-    return &(*vt).worker;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).worker;
 }
 
 ;;GETTER
 static pthread_mutex_t *vtMutexPtr(vthread vt)
 {
-    return &(*vt).mutex;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).mutex;
 }
 
 ;;GETTER
 static pthread_cond_t *vtWakeCondPtr(vthread vt)
 {
-    return &(*vt).wakeCond;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).wakeCond;
 }
 
 ;;GETTER
 static pthread_cond_t *vtDrainCondPtr(vthread vt)
 {
-    return &(*vt).drainCond;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).drainCond;
 }
 
 ;;GETTER
 static u32 vtHeadRaw(vthread vt)
 {
-    return (*vt).head;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).head;
 }
 
 ;;SETTER
 static fn vtSetHead(vthread vt, u32 head)
 {
-    (*vt).head = head;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).head = head;
 }
 
 ;;GETTER
 static u32 vtTailRaw(vthread vt)
 {
-    return (*vt).tail;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).tail;
 }
 
 ;;SETTER
 static fn vtSetTail(vthread vt, u32 tail)
 {
-    (*vt).tail = tail;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).tail = tail;
 }
 
 ;;GETTER
 static u32 vtCountRaw(vthread vt)
 {
-    return (*vt).count;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).count;
 }
 
 ;;SETTER
 static fn vtSetCount(vthread vt, u32 count)
 {
-    (*vt).count = count;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).count = count;
 }
 
 ;;GETTER
 static u32 vtInFlightRaw(vthread vt)
 {
-    return (*vt).inFlight;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).inFlight;
 }
 
 ;;SETTER
 static fn vtSetInFlight(vthread vt, u32 inFlight)
 {
-    (*vt).inFlight = inFlight;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).inFlight = inFlight;
 }
 
 ;;GETTER
-static _Atomic u64 *vtFencePtr(vthread vt)
+static u64 vtFenceLoad(vthread vt)
 {
-    return &(*vt).fenceValue;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return atomic_load_explicit(&(*x).fenceValue, memory_order_acquire);
+}
+
+;;GETTER
+static fn vtFenceStore(vthread vt, u64 value)
+{
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    atomic_store_explicit(&(*x).fenceValue, value, memory_order_release);
+}
+
+;;GETTER
+static u64 vtFenceFetchAdd(vthread vt)
+{
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return atomic_fetch_add_explicit(&(*x).fenceValue, 1u, memory_order_acq_rel) + 1u;
 }
 
 ;;GETTER
 static VThreadRole vtRoleRaw(vthread vt)
 {
-    return (*vt).role;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return VTHREAD_ROLE_NONE;
+
+    return (*x).role;
 }
 
 ;;SETTER
 static fn vtSetRole(vthread vt, VThreadRole role)
 {
-    (*vt).role = role;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).role = role;
 }
 
 ;;GETTER
 static utf8 *vtNameMut(vthread vt)
 {
-    return (*vt).name;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).name;
 }
 
 ;;GETTER
 static string vtNameRaw(vthread vt)
 {
-    return (string) (*vt).name;
-}
+    vthreadData *x = vt.pointer;
 
-;;GETTER
-static SecureHandle vtSelfHandleRaw(vthread vt)
-{
-    return (*vt).selfHandle;
-}
+    if (!x || x == FREED)
+        return "";
 
-;;SETTER
-static fn vtSetSelfHandle(vthread vt, SecureHandle h)
-{
-    (*vt).selfHandle = h;
+    return (string) (*x).name;
 }
 
 ;;GETTER
 static bool vtRunningRaw(vthread vt)
 {
-    return (*vt).running;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return false;
+
+    return (*x).running;
 }
 
 ;;SETTER
 static fn vtSetRunning(vthread vt, bool running)
 {
-    (*vt).running = running;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).running = running;
 }
 
 ;;GETTER
 static bool vtStopRequestedRaw(vthread vt)
 {
-    return (*vt).stopRequested;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return false;
+
+    return (*x).stopRequested;
 }
 
 ;;SETTER
 static fn vtSetStopRequested(vthread vt, bool stop)
 {
-    (*vt).stopRequested = stop;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).stopRequested = stop;
 }
 
 ;;GETTER
 static VThreadTask *vtQueueMut(vthread vt)
 {
-    return (*vt).queue;
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).queue;
 }
 
 ;;SETTER
@@ -282,7 +426,16 @@ static fn vtWriteTask(vthread vt, u32 idx, VThreadTaskFn taskFn, any userdata)
 ;;GETTER
 static VThreadTask vtReadTask(vthread vt, u32 idx)
 {
-    return (*vt).queue[idx];
+    vthreadData *x = vt.pointer;
+
+    if (!x || x == FREED) {
+        VThreadTask empty;
+        empty.taskFn = nullptr;
+        empty.userdata = nullptr;
+        return empty;
+    }
+
+    return (*x).queue[idx];
 }
 
 ;;GETTER
@@ -312,9 +465,12 @@ string vthread_roleName(VThreadRole role)
 
 static any vthreadWorkerMain(any arg)
 {
-    vthread vt = (vthread) arg;
-    if (!vt)
+    if (!arg)
         return nullptr;
+
+    vthread vt;
+    vt.id = TYPE_BYTE_ARRAY;
+    vt.pointer = (vthreadData*) arg;
 
     ThreadRegistry_setTagSelf((u32) vtRoleRaw(vt) + 100u);
 
@@ -354,19 +510,20 @@ static any vthreadWorkerMain(any arg)
 }
 
 ;;CONSTRUCTOR
-vthread vthread_3(Graphics *g, VThreadRole role, string name)
+vthread vthread_3(Graphics g, VThreadRole role, string name)
 {
-    SecureMemoryArena *arena = Graphvex_secureArena();
-    if (!arena)
-        return nullptr;
+    vthread empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
 
-    SecureHandle handle = SecureMemoryArena_alloc(arena, 0u, sizeof(struct VThreadState));
-    vthread vt = (vthread) SecureMemoryArena_resolve(arena, handle);
-    if (!vt)
-        return nullptr;
+    vthreadData *data = (vthreadData*) Memory_alloc(TYPE_BYTE_ARRAY, Graphvex_arena(), sizeof(vthreadData));
+    if (!data)
+        return empty;
 
-    memset(vt, 0, sizeof(struct VThreadState));
-    vtSetSelfHandle(vt, handle);
+    memset(data, 0, sizeof(vthreadData));
+    vthread vt;
+    vt.id = TYPE_BYTE_ARRAY;
+    vt.pointer = data;
     vtSetGraphics(vt, g);
     vtSetRole(vt, role);
     string label = (name && name[0] != '\0') ? name : vthread_roleName(role);
@@ -375,64 +532,65 @@ vthread vthread_3(Graphics *g, VThreadRole role, string name)
     pthread_mutex_init(vtMutexPtr(vt), nullptr);
     pthread_cond_init(vtWakeCondPtr(vt), nullptr);
     pthread_cond_init(vtDrainCondPtr(vt), nullptr);
-    atomic_store_explicit(vtFencePtr(vt), 0u, memory_order_release);
+    vtFenceStore(vt, 0u);
 
     any lane = VThreadLane_open(g, vtNameRaw(vt));
     vtSetGpuLane(vt, lane);
     vtSetRunning(vt, true);
 
-    if (pthread_create(vtWorkerPtr(vt), nullptr, vthreadWorkerMain, vt) != 0) {
+    if (pthread_create(vtWorkerPtr(vt), nullptr, vthreadWorkerMain, data) != 0) {
         vtSetRunning(vt, false);
         VThreadLane_destroy(lane);
         vtSetGpuLane(vt, nullptr);
         pthread_cond_destroy(vtDrainCondPtr(vt));
         pthread_cond_destroy(vtWakeCondPtr(vt));
         pthread_mutex_destroy(vtMutexPtr(vt));
-        SecureMemoryArena_free(arena, handle);
-        return nullptr;
+        Object_free(vt);
+        return empty;
     }
 
     return vt;
 }
 
 ;;CONSTRUCTOR
-vthread vthread_2(Graphics *g, VThreadRole role)
+vthread vthread_2(Graphics g, VThreadRole role)
 {
     return vthread_3(g, role, vthread_roleName(role));
 }
 
 ;;DECONSTRUCT
-fn vthread_destroy(vthread vt)
+fn vthread_destroy(vthread *vt)
 {
     if (!vt)
         return;
 
-    pthread_mutex_lock(vtMutexPtr(vt));
-    bool wasRunning = vtRunningRaw(vt);
-    vtSetStopRequested(vt, true);
-    pthread_cond_broadcast(vtWakeCondPtr(vt));
-    pthread_cond_broadcast(vtDrainCondPtr(vt));
-    pthread_mutex_unlock(vtMutexPtr(vt));
+    vthread handle = *vt;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+
+    pthread_mutex_lock(vtMutexPtr(handle));
+    bool wasRunning = vtRunningRaw(handle);
+    vtSetStopRequested(handle, true);
+    pthread_cond_broadcast(vtWakeCondPtr(handle));
+    pthread_cond_broadcast(vtDrainCondPtr(handle));
+    pthread_mutex_unlock(vtMutexPtr(handle));
 
     if (wasRunning)
-        pthread_join(*vtWorkerPtr(vt), nullptr);
+        pthread_join(*vtWorkerPtr(handle), nullptr);
 
-    vtSetRunning(vt, false);
-    VThreadLane_destroy(vtGpuLaneRaw(vt));
-    vtSetGpuLane(vt, nullptr);
-    pthread_cond_destroy(vtDrainCondPtr(vt));
-    pthread_cond_destroy(vtWakeCondPtr(vt));
-    pthread_mutex_destroy(vtMutexPtr(vt));
+    vtSetRunning(handle, false);
+    VThreadLane_destroy(vtGpuLaneRaw(handle));
+    vtSetGpuLane(handle, nullptr);
+    pthread_cond_destroy(vtDrainCondPtr(handle));
+    pthread_cond_destroy(vtWakeCondPtr(handle));
+    pthread_mutex_destroy(vtMutexPtr(handle));
 
-    SecureHandle handle = vtSelfHandleRaw(vt);
-    SecureMemoryArena *arena = Graphvex_secureArena();
-    if (arena)
-        SecureMemoryArena_free(arena, handle);
+    Object_free(*vt);
 }
 
 bool vthread_submit(vthread vt, VThreadTaskFn taskFn, any userdata)
 {
-    if (!vt || !taskFn)
+    if (!vt.pointer || vt.pointer == FREED || !taskFn)
         return false;
 
     pthread_mutex_lock(vtMutexPtr(vt));
@@ -452,7 +610,7 @@ bool vthread_submit(vthread vt, VThreadTaskFn taskFn, any userdata)
 
 bool vthread_flush(vthread vt, u32 timeoutMs)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return false;
 
     u32 clamped = timeoutMs == 0u ? 100u : timeoutMs;
@@ -481,17 +639,18 @@ bool vthread_flush(vthread vt, u32 timeoutMs)
 
 u64 vthread_signal(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return 0u;
 
-    u64 nextVal = atomic_fetch_add_explicit(vtFencePtr(vt), 1u, memory_order_acq_rel) + 1u;
+    u64 nextVal = vtFenceFetchAdd(vt);
     (discard) VThreadLane_signal(vtGpuLaneRaw(vt), nextVal);
     return nextVal;
 }
 
 bool vthread_wait(vthread consumer, vthread producer, u64 fenceValue)
 {
-    if (!consumer || !producer)
+    if (!consumer.pointer || consumer.pointer == FREED ||
+        !producer.pointer || producer.pointer == FREED)
         return false;
 
     if (fenceValue == 0u)
@@ -502,23 +661,27 @@ bool vthread_wait(vthread consumer, vthread producer, u64 fenceValue)
     if (cLane && pLane)
         return VThreadLane_wait(cLane, pLane, fenceValue);
 
-    return atomic_load_explicit(vtFencePtr(producer), memory_order_acquire) >= fenceValue;
+    return vtFenceLoad(producer) >= fenceValue;
 }
 
 ;;GETTER
 u64 vthread_fenceValue(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return 0u;
 
-    return atomic_load_explicit(vtFencePtr(vt), memory_order_acquire);
+    return vtFenceLoad(vt);
 }
 
 ;;GETTER
-Graphics *vthread_graphics(vthread vt)
+Graphics vthread_graphics(vthread vt)
 {
-    if (!vt)
-        return nullptr;
+    if (!vt.pointer || vt.pointer == FREED) {
+        Graphics empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return vtGraphicsRaw(vt);
 }
@@ -526,7 +689,7 @@ Graphics *vthread_graphics(vthread vt)
 ;;GETTER
 any vthread_gpuLane(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return nullptr;
 
     return vtGpuLaneRaw(vt);
@@ -535,7 +698,7 @@ any vthread_gpuLane(vthread vt)
 ;;GETTER
 VThreadRole vthread_role(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return VTHREAD_ROLE_NONE;
 
     return vtRoleRaw(vt);
@@ -544,7 +707,7 @@ VThreadRole vthread_role(vthread vt)
 ;;GETTER
 string vthread_name(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return "";
 
     return vtNameRaw(vt);
@@ -553,7 +716,7 @@ string vthread_name(vthread vt)
 ;;GETTER
 bool vthread_isRunning(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return false;
 
     return vtRunningRaw(vt);
@@ -562,7 +725,7 @@ bool vthread_isRunning(vthread vt)
 ;;GETTER
 bool vthread_hasGpuLane(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return false;
 
     return vtGpuLaneRaw(vt) != nullptr;
@@ -571,7 +734,7 @@ bool vthread_hasGpuLane(vthread vt)
 ;;GETTER
 u32 vthread_pendingCount(vthread vt)
 {
-    if (!vt)
+    if (!vt.pointer || vt.pointer == FREED)
         return 0u;
 
     pthread_mutex_t *mtx = vtMutexPtr(vt);

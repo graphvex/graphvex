@@ -55,7 +55,8 @@ typedef struct Image {
 
 _Static_assert(sizeof(Image) == 32, "Image obeys 32-byte floor");
 
-typedef struct Graphics Graphics;
+;;CLASSNAME("Graphics")
+CLASS(Graphics);
 
 ;;CLASSNAME("GraphicsImage")
 ;;INHERITS(Image)
@@ -89,19 +90,17 @@ _Static_assert(sizeof(GraphicsImage) == 64, "GraphicsImage obeys 32-byte multipl
  * datamosh video decoders.
  *
  * Image base         - embedded Image consumer currency at offset 0
- * Graphics *graphics - borrowed Graphics context owning the driver backing slot
+ * Graphics graphics  - borrowed Graphics context handle owning the driver backing slot
  * any nativeBacking  - opaque OS hardware surface handle (e.g. IOSurfaceRef)
  * u32 planeCount     - number of hardware planes (1 for RGBA/BGRA, 2 for NV12)
  * u32 backingSlot    - 1-based driver backing table slot (0 when unimported)
- * u64 _pad           - padding to 64 bytes
  */
 typedef struct GraphicsBackingImage {
     Image base;
-    Graphics *graphics;
+    Graphics graphics;
     any nativeBacking;
     u32 planeCount;
     u32 backingSlot;
-    u64 _pad;
 } GraphicsBackingImage;
 
 _Static_assert(offsetof(GraphicsBackingImage, base) == 0, "GraphicsBackingImage must inherit Image at offset 0");
@@ -141,7 +140,7 @@ const GraphicsBackingImage *Image_asBackingConst(const Image *self);
 
 GraphicsImage GraphicsImage_0();
 GraphicsImage GraphicsImage_3(u32 width, u32 height, PixelFormat format);
-GraphicsImage GraphicsImage_5(Graphics *g, ImageArena *arena,
+GraphicsImage GraphicsImage_5(Graphics g, ImageArena arena,
                               u32 width, u32 height, PixelFormat format);
 #define GraphicsImage(...) CONSTRUCTOR_DISPATCH(GraphicsImage, __VA_ARGS__)
 
@@ -167,8 +166,8 @@ fn GraphicsImage_fitRect(const GraphicsImage *self, f32 dstX, f32 dstY, f32 dstW
                          f32 *outX, f32 *outY, f32 *outW, f32 *outH);
 
 GraphicsBackingImage GraphicsBackingImage_0();
-GraphicsBackingImage GraphicsBackingImage_4(Graphics *g, u32 width, u32 height, PixelFormat format);
-GraphicsBackingImage GraphicsBackingImage_5(Graphics *g, any nativeBacking,
+GraphicsBackingImage GraphicsBackingImage_4(Graphics g, u32 width, u32 height, PixelFormat format);
+GraphicsBackingImage GraphicsBackingImage_5(Graphics g, any nativeBacking,
                                             u32 width, u32 height, PixelFormat format);
 #define GraphicsBackingImage(...) CONSTRUCTOR_DISPATCH(GraphicsBackingImage, __VA_ARGS__)
 
@@ -181,7 +180,7 @@ Image *GraphicsBackingImage_image(GraphicsBackingImage *self);
 ;;GETTER
 const Image *GraphicsBackingImage_imageConst(const GraphicsBackingImage *self);
 ;;GETTER
-Graphics *GraphicsBackingImage_graphics(const GraphicsBackingImage *self);
+Graphics GraphicsBackingImage_graphics(const GraphicsBackingImage *self);
 ;;GETTER
 any GraphicsBackingImage_nativeBacking(const GraphicsBackingImage *self);
 ;;GETTER

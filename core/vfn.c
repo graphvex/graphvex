@@ -54,157 +54,173 @@
  */
 
 ;;GETTER
-static vthread vfnLaneField(const struct VFnState *s)
+static vthread vfnLaneField(vfn self)
 {
-    if (!s)
-        return nullptr;
+    vfnData *x = self.pointer;
 
-    return (*s).lane;
+    if (!x || x == FREED) {
+        vthread empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).lane;
 }
 
 ;;SETTER
-static fn vfnSetLaneField(struct VFnState *s, vthread lane)
+static fn vfnSetLaneField(vfn self, vthread lane)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).lane = lane;
+    (*x).lane = lane;
 }
 
 ;;GETTER
-static Image *vfnTargetField(const struct VFnState *s)
+static Image *vfnTargetField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return (*s).target;
+    return (*x).target;
 }
 
 ;;SETTER
-static fn vfnSetTargetField(struct VFnState *s, Image *target)
+static fn vfnSetTargetField(vfn self, Image *target)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).target = target;
+    (*x).target = target;
 }
 
 ;;GETTER
-static GraphicsRect vfnScissorField(const struct VFnState *s)
+static GraphicsRect vfnScissorField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return GraphicsRect_0();
 
-    return (*s).scissor;
+    return (*x).scissor;
 }
 
 ;;GETTER
-static bool vfnScissorActiveField(const struct VFnState *s)
+static bool vfnScissorActiveField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return false;
 
-    return (*s).scissorActive;
+    return (*x).scissorActive;
 }
 
 ;;SETTER
-static fn vfnSetScissorFields(struct VFnState *s, GraphicsRect r, bool active)
+static fn vfnSetScissorFields(vfn self, GraphicsRect r, bool active)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).scissor = r;
-    (*s).scissorActive = active;
+    (*x).scissor = r;
+    (*x).scissorActive = active;
 }
 
 ;;GETTER
-static GraphicsCommand *vfnCommandsField(const struct VFnState *s)
+static GraphicsCommand *vfnCommandsField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return (*s).commands;
+    return (*x).commands;
 }
 
 ;;SETTER
-static fn vfnSetCommandsField(struct VFnState *s, GraphicsCommand *cmds)
+static fn vfnSetCommandsField(vfn self, GraphicsCommand *cmds)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).commands = cmds;
+    (*x).commands = cmds;
 }
 
 ;;GETTER
-static u32 vfnCountField(const struct VFnState *s)
+static u32 vfnCountField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*s).commandCount;
+    return (*x).commandCount;
 }
 
 ;;SETTER
-static fn vfnSetCountField(struct VFnState *s, u32 count)
+static fn vfnSetCountField(vfn self, u32 count)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).commandCount = count;
+    (*x).commandCount = count;
 }
 
 ;;GETTER
-static u32 vfnCapField(const struct VFnState *s)
+static u32 vfnCapField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*s).commandCap;
+    return (*x).commandCap;
 }
 
 ;;SETTER
-static fn vfnSetCapField(struct VFnState *s, u32 cap)
+static fn vfnSetCapField(vfn self, u32 cap)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).commandCap = cap;
+    (*x).commandCap = cap;
 }
 
 ;;GETTER
-static SecureHandle vfnSelfHandleField(const struct VFnState *s)
+static SecureHandle vfnCmdHandleField(vfn self)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return SecureHandle_zero();
 
-    return (*s).selfHandle;
+    return (*x).cmdHandle;
 }
 
 ;;SETTER
-static fn vfnSetSelfHandleField(struct VFnState *s, SecureHandle h)
+static fn vfnSetCmdHandleField(vfn self, SecureHandle h)
 {
-    if (!s)
+    vfnData *x = self.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*s).selfHandle = h;
-}
-
-;;GETTER
-static SecureHandle vfnCmdHandleField(const struct VFnState *s)
-{
-    if (!s)
-        return SecureHandle_zero();
-
-    return (*s).cmdHandle;
-}
-
-;;SETTER
-static fn vfnSetCmdHandleField(struct VFnState *s, SecureHandle h)
-{
-    if (!s)
-        return;
-
-    (*s).cmdHandle = h;
+    (*x).cmdHandle = h;
 }
 
 static GraphicsCommand *vfnAllocCommands(u32 cap, SecureHandle *outHandle)
@@ -264,7 +280,7 @@ static GraphicsCommandKind vfnCmdKind(const GraphicsCommand *cmd)
 
 static bool vfnPushCommand(vfn self, const GraphicsCommand *cmd)
 {
-    if (!self || !cmd || vfnCmdKind(cmd) == GRAPHICS_CMD_NONE)
+    if (!self.pointer || self.pointer == FREED || !cmd || vfnCmdKind(cmd) == GRAPHICS_CMD_NONE)
         return false;
 
     u32 count = vfnCountField(self);
@@ -316,41 +332,37 @@ static fn vfnFillSource(GraphicsCommand *cmd, const Image *source)
 ;;CONSTRUCTOR
 vfn vfn_2(vthread lane, u32 initialCapacity)
 {
-    if (!lane)
-        return nullptr;
+    vfn empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (!lane.pointer || lane.pointer == FREED)
+        return empty;
 
     u32 cap = initialCapacity > 0u ? initialCapacity : VFN_DEFAULT_CMD_CAP;
-    SecureMemoryArena *sa = Graphvex_secureArena();
-    if (!sa)
-        return nullptr;
+    vfnData *data = (vfnData*) Memory_alloc(TYPE_BYTE_ARRAY, Graphvex_arena(), sizeof(vfnData));
+    if (!data)
+        return empty;
 
-    SecureHandle selfHandle = SecureMemoryArena_alloc(sa, 0u, sizeof(struct VFnState));
-    if (!SecureHandle_isValid(selfHandle))
-        return nullptr;
-
-    struct VFnState *s = (struct VFnState*) SecureMemoryArena_resolve(sa, selfHandle);
-    if (!s) {
-        (discard) SecureMemoryArena_free(sa, selfHandle);
-        return nullptr;
-    }
-    memset(s, 0, sizeof(struct VFnState));
-    vfnSetSelfHandleField(s, selfHandle);
+    memset(data, 0, sizeof(vfnData));
+    vfn self;
+    self.id = TYPE_BYTE_ARRAY;
+    self.pointer = data;
 
     SecureHandle cmdHandle = SecureHandle_zero();
     GraphicsCommand *cmds = vfnAllocCommands(cap, &cmdHandle);
     if (!cmds) {
-        (discard) SecureMemoryArena_free(sa, selfHandle);
-        return nullptr;
+        Object_free(self);
+        return empty;
     }
 
-    vfnSetLaneField(s, lane);
-    vfnSetTargetField(s, nullptr);
-    vfnSetScissorFields(s, GraphicsRect_0(), false);
-    vfnSetCommandsField(s, cmds);
-    vfnSetCmdHandleField(s, cmdHandle);
-    vfnSetCountField(s, 0u);
-    vfnSetCapField(s, cap);
-    return s;
+    vfnSetLaneField(self, lane);
+    vfnSetTargetField(self, nullptr);
+    vfnSetScissorFields(self, GraphicsRect_0(), false);
+    vfnSetCommandsField(self, cmds);
+    vfnSetCmdHandleField(self, cmdHandle);
+    vfnSetCountField(self, 0u);
+    vfnSetCapField(self, cap);
+    return self;
 }
 
 ;;CONSTRUCTOR
@@ -360,24 +372,26 @@ vfn vfn_1(vthread lane)
 }
 
 ;;DECONSTRUCT
-fn vfn_destroy(vfn self)
+fn vfn_destroy(vfn *self)
 {
     if (!self)
         return;
 
-    SecureHandle cmdHandle = vfnCmdHandleField(self);
-    SecureHandle selfHandle = vfnSelfHandleField(self);
+    vfn handle = *self;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+
+    SecureHandle cmdHandle = vfnCmdHandleField(handle);
     SecureMemoryArena *sa = Graphvex_secureArena();
     if (sa && SecureHandle_isValid(cmdHandle))
         (discard) SecureMemoryArena_free(sa, cmdHandle);
 
-    if (sa && SecureHandle_isValid(selfHandle))
-        (discard) SecureMemoryArena_free(sa, selfHandle);
+    Object_free(*self);
 }
 
 fn vfn_reset(vfn self)
 {
-    if (!self)
+    if (!self.pointer || self.pointer == FREED)
         return;
 
     vfnSetCountField(self, 0u);
@@ -408,7 +422,7 @@ fn vfn_resetScissor(vfn self)
 bool vfn_clear(vfn self, u32 colorRGBA)
 {
     Image *target = vfnTargetField(self);
-    if (!self || !Image_isValid(target))
+    if (!self.pointer || self.pointer == FREED || !Image_isValid(target))
         return false;
 
     GraphicsCommand cmd;
@@ -422,7 +436,7 @@ bool vfn_clear(vfn self, u32 colorRGBA)
 
 bool vfn_copy(vfn self, GraphicsImage *dst, i32 dstX, i32 dstY, const Image *src)
 {
-    if (!self || !GraphicsImage_isValid(dst) || !Image_isValid(src))
+    if (!self.pointer || self.pointer == FREED || !GraphicsImage_isValid(dst) || !Image_isValid(src))
         return false;
 
     GraphicsCommand cmd;
@@ -440,7 +454,8 @@ bool vfn_dispatch(vfn self, u32 shaderId, const Image *source,
                   u32 gridX, u32 gridY, u32 gridZ,
                   vpointer uniformAddr, bytes uniformBytes)
 {
-    if (!self || shaderId == 0u || gridX == 0u || gridY == 0u || gridZ == 0u)
+    if (!self.pointer || self.pointer == FREED ||
+        shaderId == 0u || gridX == 0u || gridY == 0u || gridZ == 0u)
         return false;
 
     GraphicsCommand cmd;
@@ -467,7 +482,8 @@ bool vfn_draw(vfn self, u32 shaderId, const Image *source,
               vpointer vertexAddr, vpointer indexAddr, u32 count,
               vpointer uniformAddr, bytes uniformBytes)
 {
-    if (!self || shaderId == 0u || vertexAddr == 0u || count == 0u)
+    if (!self.pointer || self.pointer == FREED ||
+        shaderId == 0u || vertexAddr == 0u || count == 0u)
         return false;
 
     GraphicsCommand cmd;
@@ -498,7 +514,8 @@ bool vfn_drawMesh(vfn self, u32 shaderId,
                   u32 meshFlags)
 {
     Image *target = vfnTargetField(self);
-    if (!self || shaderId == 0u || vertexAddr == 0u || !Image_isValid(target))
+    if (!self.pointer || self.pointer == FREED ||
+        shaderId == 0u || vertexAddr == 0u || !Image_isValid(target))
         return false;
 
     if (vertexCount == 0u && indexCount == 0u)
@@ -527,7 +544,7 @@ vthread vfn_lane(vfn self)
     return vfnLaneField(self);
 }
 
-Graphics *vfn_graphics(vfn self)
+Graphics vfn_graphics(vfn self)
 {
     return vthread_graphics(vfnLaneField(self));
 }

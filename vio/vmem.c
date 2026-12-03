@@ -29,7 +29,7 @@
  * ============================================================================
  */
 
-pointer ImageMemory_toPointer(const ImagePool *pool, vpointer addr)
+pointer ImageMemory_toPointer(ImagePool pool, vpointer addr)
 {
     ImageSlabInfo info;
     memset(&info, 0, sizeof(ImageSlabInfo));
@@ -43,7 +43,7 @@ pointer ImageMemory_toPointer(const ImagePool *pool, vpointer addr)
     return info.cpuBase + (pointer) offset;
 }
 
-any ImageMemory_map(const ImagePool *pool, vpointer addr)
+any ImageMemory_map(ImagePool pool, vpointer addr)
 {
     pointer cpu = ImageMemory_toPointer(pool, addr);
     if (cpu == 0u)
@@ -52,7 +52,7 @@ any ImageMemory_map(const ImagePool *pool, vpointer addr)
     return (any) cpu;
 }
 
-vpointer ImageMemory_fromPointer(const ImagePool *pool, pointer cpuAddr)
+vpointer ImageMemory_fromPointer(ImagePool pool, pointer cpuAddr)
 {
     ImageSlabInfo info;
     memset(&info, 0, sizeof(ImageSlabInfo));
@@ -63,9 +63,9 @@ vpointer ImageMemory_fromPointer(const ImagePool *pool, pointer cpuAddr)
     return info.gpuBase + (vpointer) offset;
 }
 
-bool ImageMemory_write(const ImagePool *pool, vpointer dst, const_any src, bytes length)
+bool ImageMemory_write(ImagePool pool, vpointer dst, const_any src, bytes length)
 {
-    if (pool == nullptr || dst == 0u || src == nullptr || length == 0u)
+    if (pool.pointer == nullptr || pool.pointer == FREED || dst == 0u || src == nullptr || length == 0u)
         return false;
 
     ImageSlabInfo info;
@@ -85,9 +85,9 @@ bool ImageMemory_write(const ImagePool *pool, vpointer dst, const_any src, bytes
     return driver.copyHostToDevice(driver.context, &info, offset, src, length);
 }
 
-bool ImageMemory_read(const ImagePool *pool, any dst, vpointer src, bytes length)
+bool ImageMemory_read(ImagePool pool, any dst, vpointer src, bytes length)
 {
-    if (pool == nullptr || dst == nullptr || src == 0u || length == 0u)
+    if (pool.pointer == nullptr || pool.pointer == FREED || dst == nullptr || src == 0u || length == 0u)
         return false;
 
     ImageSlabInfo info;
@@ -107,7 +107,7 @@ bool ImageMemory_read(const ImagePool *pool, any dst, vpointer src, bytes length
     return driver.copyDeviceToHost(driver.context, dst, &info, offset, length);
 }
 
-bool ImageMemory_contains(const ImagePool *pool, vpointer addr, bytes length)
+bool ImageMemory_contains(ImagePool pool, vpointer addr, bytes length)
 {
     if (length == 0u)
         length = 1u;
@@ -115,7 +115,7 @@ bool ImageMemory_contains(const ImagePool *pool, vpointer addr, bytes length)
     return ImagePool_findByGpu(pool, addr, length, nullptr, nullptr);
 }
 
-bool ImageMemory_isUma(const ImagePool *pool)
+bool ImageMemory_isUma(ImagePool pool)
 {
     return ImagePool_isUma(pool);
 }

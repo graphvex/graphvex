@@ -486,10 +486,14 @@ const Image *GraphicsBackingImage_imageConst(const GraphicsBackingImage *self)
 }
 
 ;;GETTER
-Graphics *GraphicsBackingImage_graphics(const GraphicsBackingImage *self)
+Graphics GraphicsBackingImage_graphics(const GraphicsBackingImage *self)
 {
-    if (!self)
-        return nullptr;
+    if (!self) {
+        Graphics empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return (*self).graphics;
 }
@@ -550,9 +554,10 @@ bool GraphicsBackingImage_isValid(const GraphicsBackingImage *self)
     if (!Image_isBacking(base) || !Image_isValid(base))
         return false;
 
+    Graphics g = GraphicsBackingImage_graphics(self);
     return GraphicsBackingImage_backingSlot(self) != 0u ||
            GraphicsBackingImage_nativeBacking(self) != nullptr ||
-           GraphicsBackingImage_graphics(self) != nullptr;
+           (g.pointer != nullptr && g.pointer != FREED);
 }
 
 bool GraphicsBackingImage_isPurgeable(const GraphicsBackingImage *self)
@@ -561,305 +566,357 @@ bool GraphicsBackingImage_isPurgeable(const GraphicsBackingImage *self)
 }
 
 ;;GETTER
-static ImagePool *Graphics_getPool(const Graphics *g)
+static ImagePool Graphics_getPool(Graphics g)
 {
-    if (!g)
-        return nullptr;
+    GraphicsData *x = g.pointer;
 
-    return (*g).pool;
+    if (!x || x == FREED) {
+        ImagePool empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).pool;
 }
 
 ;;SETTER
-static fn Graphics_setPool(Graphics *g, ImagePool *pool)
+static fn Graphics_setPool(Graphics g, ImagePool pool)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).pool = pool;
+    (*x).pool = pool;
 }
 
 ;;GETTER
-static u32 Graphics_getAuxPoolCount(const Graphics *g)
+static u32 Graphics_getAuxPoolCount(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*g).auxPoolCount;
+    return (*x).auxPoolCount;
 }
 
 ;;SETTER
-static fn Graphics_setAuxPoolCount(Graphics *g, u32 count)
+static fn Graphics_setAuxPoolCount(Graphics g, u32 count)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).auxPoolCount = count;
+    (*x).auxPoolCount = count;
 }
 
 ;;GETTER
-static const ImagePool *Graphics_getAuxPoolAt(const Graphics *g, u32 idx)
+static ImagePool Graphics_getAuxPoolAt(Graphics g, u32 idx)
 {
-    if (!g || idx >= GRAPHICS_MAX_AUX_POOLS)
-        return nullptr;
+    GraphicsData *x = g.pointer;
 
-    return (*g).auxPools[idx];
-}
-
-;;SETTER
-static fn Graphics_setAuxPoolAt(Graphics *g, u32 idx, const ImagePool *pool)
-{
-    if (!g || idx >= GRAPHICS_MAX_AUX_POOLS)
-        return;
-
-    (*g).auxPools[idx] = pool;
-}
-
-;;GETTER
-static GraphicsDriver Graphics_getDriver(const Graphics *g)
-{
-    GraphicsDriver empty;
-    memset(&empty, 0, sizeof(GraphicsDriver));
-    if (!g)
+    if (!x || x == FREED || idx >= GRAPHICS_MAX_AUX_POOLS) {
+        ImagePool empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
         return empty;
+    }
 
-    return (*g).driver;
+    return (*x).auxPools[idx];
 }
 
 ;;SETTER
-static fn Graphics_setDriver(Graphics *g, GraphicsDriver driver)
+static fn Graphics_setAuxPoolAt(Graphics g, u32 idx, ImagePool pool)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED || idx >= GRAPHICS_MAX_AUX_POOLS)
         return;
 
-    (*g).driver = driver;
+    (*x).auxPools[idx] = pool;
 }
 
 ;;GETTER
-static Image *Graphics_getTarget(const Graphics *g)
+static GraphicsDriver Graphics_getDriver(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED) {
+        GraphicsDriver empty;
+        memset(&empty, 0, sizeof(GraphicsDriver));
+        return empty;
+    }
+
+    return (*x).driver;
+}
+
+;;SETTER
+static fn Graphics_setDriver(Graphics g, GraphicsDriver driver)
+{
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).driver = driver;
+}
+
+;;GETTER
+static Image *Graphics_getTarget(Graphics g)
+{
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return (*g).target;
+    return (*x).target;
 }
 
 ;;SETTER
-static fn Graphics_setTargetInternal(Graphics *g, Image *target)
+static fn Graphics_setTargetInternal(Graphics g, Image *target)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).target = target;
+    (*x).target = target;
 }
 
 ;;GETTER
-static GraphicsRect Graphics_getScissor(const Graphics *g)
+static GraphicsRect Graphics_getScissor(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return GraphicsRect_0();
 
-    return (*g).scissor;
+    return (*x).scissor;
 }
 
 ;;SETTER
-static fn Graphics_setScissorInternal(Graphics *g, GraphicsRect rect)
+static fn Graphics_setScissorInternal(Graphics g, GraphicsRect rect)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).scissor = rect;
+    (*x).scissor = rect;
 }
 
 ;;GETTER
-static bool Graphics_getScissorActive(const Graphics *g)
+static bool Graphics_getScissorActive(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return false;
 
-    return (*g).scissorActive;
+    return (*x).scissorActive;
 }
 
 ;;SETTER
-static fn Graphics_setScissorActive(Graphics *g, bool active)
+static fn Graphics_setScissorActive(Graphics g, bool active)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).scissorActive = active;
+    (*x).scissorActive = active;
 }
 
 ;;GETTER
-static u64 Graphics_getFrameIndex(const Graphics *g)
+static u64 Graphics_getFrameIndex(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*g).frameIndex;
+    return (*x).frameIndex;
 }
 
 ;;SETTER
-static fn Graphics_setFrameIndex(Graphics *g, u64 idx)
+static fn Graphics_setFrameIndex(Graphics g, u64 idx)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).frameIndex = idx;
+    (*x).frameIndex = idx;
 }
 
 ;;GETTER
-static u32 Graphics_getBindlessNextSlot(const Graphics *g)
+static u32 Graphics_getBindlessNextSlot(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return 1u;
 
-    return (*g).bindlessNextSlot;
+    return (*x).bindlessNextSlot;
 }
 
 ;;SETTER
-static fn Graphics_setBindlessNextSlot(Graphics *g, u32 next)
+static fn Graphics_setBindlessNextSlot(Graphics g, u32 next)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).bindlessNextSlot = next;
+    (*x).bindlessNextSlot = next;
 }
 
 ;;GETTER
-static u32 Graphics_getShaderCount(const Graphics *g)
+static u32 Graphics_getShaderCount(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*g).shaderCount;
+    return (*x).shaderCount;
 }
 
 ;;SETTER
-static fn Graphics_setShaderCount(Graphics *g, u32 count)
+static fn Graphics_setShaderCount(Graphics g, u32 count)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).shaderCount = count;
+    (*x).shaderCount = count;
 }
 
 ;;SETTER
-static fn Graphics_setSwBackingNextSlot(Graphics *g, u32 next)
+static fn Graphics_setSwBackingNextSlot(Graphics g, u32 next)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).swBackingNextSlot = next;
+    (*x).swBackingNextSlot = next;
 }
 
 ;;GETTER
-static GraphicsCommand *Graphics_getCommands(const Graphics *g)
+static GraphicsCommand *Graphics_getCommands(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return (*g).commands;
+    return (*x).commands;
 }
 
 ;;SETTER
-static fn Graphics_setCommands(Graphics *g, GraphicsCommand *cmds)
+static fn Graphics_setCommands(Graphics g, GraphicsCommand *cmds)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).commands = cmds;
+    (*x).commands = cmds;
 }
 
 ;;GETTER
-static u32 Graphics_getCommandCount(const Graphics *g)
+static u32 Graphics_getCommandCount(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*g).commandCount;
+    return (*x).commandCount;
 }
 
 ;;SETTER
-static fn Graphics_setCommandCount(Graphics *g, u32 count)
+static fn Graphics_setCommandCount(Graphics g, u32 count)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).commandCount = count;
+    (*x).commandCount = count;
 }
 
 ;;GETTER
-static u32 Graphics_getCommandCap(const Graphics *g)
+static u32 Graphics_getCommandCap(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return 0u;
 
-    return (*g).commandCap;
+    return (*x).commandCap;
 }
 
 ;;SETTER
-static fn Graphics_setCommandCap(Graphics *g, u32 cap)
+static fn Graphics_setCommandCap(Graphics g, u32 cap)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).commandCap = cap;
+    (*x).commandCap = cap;
 }
 
 ;;GETTER
-static SecureHandle Graphics_getSelfHandle(const Graphics *g)
+static SecureHandle Graphics_getCmdHandle(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return SecureHandle_zero();
 
-    return (*g).selfHandle;
+    return (*x).cmdHandle;
 }
 
 ;;SETTER
-static fn Graphics_setSelfHandle(Graphics *g, SecureHandle h)
+static fn Graphics_setCmdHandle(Graphics g, SecureHandle h)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*g).selfHandle = h;
+    (*x).cmdHandle = h;
 }
 
-;;GETTER
-static SecureHandle Graphics_getCmdHandle(const Graphics *g)
+static ImagePool swResolvePool(Graphics g, ImagePool primary,
+                               vpointer addr, bytes len)
 {
-    if (!g)
-        return SecureHandle_zero();
-
-    return (*g).cmdHandle;
-}
-
-;;SETTER
-static fn Graphics_setCmdHandle(Graphics *g, SecureHandle h)
-{
-    if (!g)
-        return;
-
-    (*g).cmdHandle = h;
-}
-
-static const ImagePool *swResolvePool(const Graphics *g, const ImagePool *primary,
-                                      vpointer addr, bytes len)
-{
-    if (primary && ImageMemory_contains(primary, addr, len))
+    if (primary.pointer != nullptr && primary.pointer != FREED && ImageMemory_contains(primary, addr, len))
         return primary;
 
-    if (!g)
-        return nullptr;
+    ImagePool empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (g.pointer == nullptr || g.pointer == FREED)
+        return empty;
 
     u32 nAux = Graphics_getAuxPoolCount(g);
     for (u32 i = 0u; i < nAux; i++) {
-        const ImagePool *aux = Graphics_getAuxPoolAt(g, i);
-        if (aux && ImageMemory_contains(aux, addr, len))
+        ImagePool aux = Graphics_getAuxPoolAt(g, i);
+        if (aux.pointer != nullptr && aux.pointer != FREED && ImageMemory_contains(aux, addr, len))
             return aux;
     }
-    return nullptr;
+    return empty;
 }
 
-static bool swExecClear(const Graphics *g, const ImagePool *pool, GraphicsCommand cmd)
+static bool swExecClear(Graphics g, ImagePool pool, GraphicsCommand cmd)
 {
     Image dst = cmd.target;
     if (!Image_isGraphics(&dst) || !Image_isValid(&dst) || cmd.targetData == 0u)
@@ -876,8 +933,8 @@ static bool swExecClear(const Graphics *g, const ImagePool *pool, GraphicsComman
     if (GraphicsRect_isEmpty(clip))
         return true;
 
-    const ImagePool *dstPool = swResolvePool(g, pool, cmd.targetData, Image_byteSize(&dst));
-    if (!dstPool)
+    ImagePool dstPool = swResolvePool(g, pool, cmd.targetData, Image_byteSize(&dst));
+    if (dstPool.pointer == nullptr || dstPool.pointer == FREED)
         return false;
 
     u8 px[4];
@@ -900,7 +957,7 @@ static bool swExecClear(const Graphics *g, const ImagePool *pool, GraphicsComman
     return true;
 }
 
-static bool swExecCopy(const Graphics *g, const ImagePool *pool, GraphicsCommand cmd)
+static bool swExecCopy(Graphics g, ImagePool pool, GraphicsCommand cmd)
 {
     Image dst = cmd.target;
     Image src = cmd.source;
@@ -931,9 +988,10 @@ static bool swExecCopy(const Graphics *g, const ImagePool *pool, GraphicsCommand
     if (GraphicsRect_isEmpty(clip))
         return true;
 
-    const ImagePool *dstPool = swResolvePool(g, pool, cmd.targetData, Image_byteSize(&dst));
-    const ImagePool *srcPool = swResolvePool(g, pool, cmd.sourceData, Image_byteSize(&src));
-    if (!dstPool || !srcPool)
+    ImagePool dstPool = swResolvePool(g, pool, cmd.targetData, Image_byteSize(&dst));
+    ImagePool srcPool = swResolvePool(g, pool, cmd.sourceData, Image_byteSize(&src));
+    if (dstPool.pointer == nullptr || dstPool.pointer == FREED ||
+        srcPool.pointer == nullptr || srcPool.pointer == FREED)
         return false;
 
     u32 copyCols = GraphicsRect_width(clip);
@@ -974,13 +1032,15 @@ static bool swExecCopy(const Graphics *g, const ImagePool *pool, GraphicsCommand
     return true;
 }
 
-static bool swSubmitCommands(any context, const ImagePool *pool,
+static bool swSubmitCommands(any context, ImagePool pool,
                              const GraphicsCommand *cmds, u32 count)
 {
-    if (!pool)
+    if (pool.pointer == nullptr || pool.pointer == FREED)
         return false;
 
-    const Graphics *g = (const Graphics*) context;
+    Graphics g;
+    g.id = TYPE_BYTE_ARRAY;
+    g.pointer = (GraphicsData*) context;
     for (u32 i = 0u; i < count; i++) {
         GraphicsCommand c = cmds[i];
         switch (c.kind) {
@@ -1003,18 +1063,18 @@ static bool swSubmitCommands(any context, const ImagePool *pool,
     return true;
 }
 
-static bool swPresentImage([[maybe_unused]] any context, const ImagePool *pool,
+static bool swPresentImage([[maybe_unused]] any context, ImagePool pool,
                            [[maybe_unused]] any nativeSurface, const Image *image)
 {
-    return pool != nullptr && Image_isValid(image);
+    return pool.pointer != nullptr && pool.pointer != FREED && Image_isValid(image);
 }
 
-static GraphicsDriver swDefaultDriver(Graphics *g)
+static GraphicsDriver swDefaultDriver(Graphics g)
 {
     GraphicsDriver d;
     memset(&d, 0, sizeof(GraphicsDriver));
     d.name = "software-uma";
-    d.context = g;
+    d.context = g.pointer;
     d.submitCommands = swSubmitCommands;
     d.presentImage = swPresentImage;
     return d;
@@ -1040,29 +1100,28 @@ static fn Graphics_commands_destroy(SecureHandle cmdHandle)
         (discard) SecureMemoryArena_free(Graphvex_secureArena(), cmdHandle);
 }
 
-static Graphics *Graphics_init(ImagePool *pool, const GraphicsDriver *driver)
+static Graphics Graphics_init(ImagePool pool, const GraphicsDriver *driver)
 {
-    if (!pool)
-        return nullptr;
+    Graphics empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (pool.pointer == nullptr || pool.pointer == FREED)
+        return empty;
 
-    SecureMemoryArena *sa = Graphvex_secureArena();
-    SecureHandle selfHandle = SecureMemoryArena_alloc(sa, 0u, sizeof(Graphics));
-    if (!SecureHandle_isValid(selfHandle))
-        return nullptr;
+    GraphicsData *data = (GraphicsData*) Memory_alloc(TYPE_BYTE_ARRAY, Graphvex_arena(), sizeof(GraphicsData));
+    if (!data)
+        return empty;
 
-    Graphics *g = (Graphics*) SecureMemoryArena_resolve(sa, selfHandle);
-    if (!g) {
-        (discard) SecureMemoryArena_free(sa, selfHandle);
-        return nullptr;
-    }
-    memset(g, 0, sizeof(Graphics));
-    Graphics_setSelfHandle(g, selfHandle);
+    memset(data, 0, sizeof(GraphicsData));
+    Graphics g;
+    g.id = TYPE_BYTE_ARRAY;
+    g.pointer = data;
 
     SecureHandle cmdHandle = SecureHandle_zero();
     GraphicsCommand *cmds = Graphics_initCommandBuffer(GRAPHICS_DEFAULT_CMD_CAP, &cmdHandle);
     if (!cmds) {
-        Graphics_destroy(g);
-        return nullptr;
+        Graphics_destroy(&g);
+        return empty;
     }
 
     Graphics_setPool(g, pool);
@@ -1082,13 +1141,13 @@ static Graphics *Graphics_init(ImagePool *pool, const GraphicsDriver *driver)
 }
 
 ;;CONSTRUCTOR
-Graphics *Graphics_2(ImagePool *pool, const GraphicsDriver *driver)
+Graphics Graphics_2(ImagePool pool, const GraphicsDriver *driver)
 {
     return Graphics_init(pool, driver);
 }
 
 #if defined(VEX_PLATFORM_APPLE)
-Graphics *Graphics_metal(ImagePool *pool);
+Graphics Graphics_metal(ImagePool pool);
 
 static bool isMetalPoolName(string name)
 {
@@ -1098,11 +1157,11 @@ static bool isMetalPoolName(string name)
 #endif
 
 ;;CONSTRUCTOR
-Graphics *Graphics_1(ImagePool *pool)
+Graphics Graphics_1(ImagePool pool)
 {
     Graphics_latchBackend();
 #if defined(VEX_PLATFORM_APPLE)
-    if (pool && isMetalPoolName(ImagePool_driverName(pool)))
+    if (pool.pointer != nullptr && pool.pointer != FREED && isMetalPoolName(ImagePool_driverName(pool)))
         return Graphics_metal(pool);
 #endif
     return Graphics_init(pool, nullptr);
@@ -1114,40 +1173,46 @@ fn Graphics_destroy(Graphics *g)
     if (!g)
         return;
 
-    SecureHandle selfHandle = Graphics_getSelfHandle(g);
-    GraphicsDriver d = Graphics_getDriver(g);
+    Graphics handle = *g;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+
+    GraphicsDriver d = Graphics_getDriver(handle);
     if (d.destroyContext)
         d.destroyContext(d.context);
 
-    Graphics_commands_destroy(Graphics_getCmdHandle(g));
-    if (SecureHandle_isValid(selfHandle))
-        (discard) SecureMemoryArena_free(Graphvex_secureArena(), selfHandle);
+    Graphics_commands_destroy(Graphics_getCmdHandle(handle));
+    Object_free(*g);
 }
 
-ImagePool *Graphics_pool(const Graphics *g)
+ImagePool Graphics_pool(Graphics g)
 {
     return Graphics_getPool(g);
 }
 
-const ImagePool *Graphics_resolvePool(const Graphics *g, vpointer addr, bytes sizeBytes)
+ImagePool Graphics_resolvePool(Graphics g, vpointer addr, bytes sizeBytes)
 {
-    if (!g || addr == 0u)
-        return nullptr;
+    ImagePool empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (g.pointer == nullptr || g.pointer == FREED || addr == 0u)
+        return empty;
 
     return swResolvePool(g, Graphics_getPool(g), addr, sizeBytes);
 }
 
-bool Graphics_attachPool(Graphics *g, const ImagePool *auxPool)
+bool Graphics_attachPool(Graphics g, ImagePool auxPool)
 {
-    if (!g || !auxPool)
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        auxPool.pointer == nullptr || auxPool.pointer == FREED)
         return false;
 
-    if (auxPool == Graphics_getPool(g))
+    if (auxPool.pointer == Graphics_getPool(g).pointer)
         return true;
 
     u32 count = Graphics_getAuxPoolCount(g);
     for (u32 i = 0u; i < count; i++) {
-        if (Graphics_getAuxPoolAt(g, i) == auxPool)
+        if (Graphics_getAuxPoolAt(g, i).pointer == auxPool.pointer)
             return true;
     }
     if (count >= GRAPHICS_MAX_AUX_POOLS)
@@ -1163,18 +1228,22 @@ bool Graphics_attachPool(Graphics *g, const ImagePool *auxPool)
     return true;
 }
 
-fn Graphics_detachPool(Graphics *g, const ImagePool *auxPool)
+fn Graphics_detachPool(Graphics g, ImagePool auxPool)
 {
-    if (!g || !auxPool)
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        auxPool.pointer == nullptr || auxPool.pointer == FREED)
         return;
 
     u32 count = Graphics_getAuxPoolCount(g);
     for (u32 i = 0u; i < count; i++) {
-        if (Graphics_getAuxPoolAt(g, i) == auxPool) {
+        if (Graphics_getAuxPoolAt(g, i).pointer == auxPool.pointer) {
             for (u32 j = i; j + 1u < count; j++)
                 Graphics_setAuxPoolAt(g, j, Graphics_getAuxPoolAt(g, j + 1u));
 
-            Graphics_setAuxPoolAt(g, count - 1u, nullptr);
+            ImagePool empty;
+            empty.id = 0u;
+            empty.pointer = nullptr;
+            Graphics_setAuxPoolAt(g, count - 1u, empty);
             Graphics_setAuxPoolCount(g, count - 1u);
             GraphicsDriver d = Graphics_getDriver(g);
             if (d.detachPool)
@@ -1184,47 +1253,51 @@ fn Graphics_detachPool(Graphics *g, const ImagePool *auxPool)
     }
 }
 
-string Graphics_driverName(const Graphics *g)
+string Graphics_driverName(Graphics g)
 {
     GraphicsDriver d = Graphics_getDriver(g);
     return d.name ? d.name : "unknown";
 }
 
-u64 Graphics_frameIndex(const Graphics *g)
+u64 Graphics_frameIndex(Graphics g)
 {
     return Graphics_getFrameIndex(g);
 }
 
-u32 Graphics_pendingCount(const Graphics *g)
+u32 Graphics_pendingCount(Graphics g)
 {
     return Graphics_getCommandCount(g);
 }
 
-u32 Graphics_bindlessCount(const Graphics *g)
+u32 Graphics_bindlessCount(Graphics g)
 {
     u32 next = Graphics_getBindlessNextSlot(g);
     return next > 1u ? next - 1u : 0u;
 }
 
 ;;GETTER
-static u32 *Graphics_bindlessNextSlotPtr(Graphics *g)
+static u32 *Graphics_bindlessNextSlotPtr(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return &(*g).bindlessNextSlot;
+    return &(*x).bindlessNextSlot;
 }
 
 ;;GETTER
-static u32 *Graphics_swBackingNextSlotPtr(Graphics *g)
+static u32 *Graphics_swBackingNextSlotPtr(Graphics g)
 {
-    if (!g)
+    GraphicsData *x = g.pointer;
+
+    if (!x || x == FREED)
         return nullptr;
 
-    return &(*g).swBackingNextSlot;
+    return &(*x).swBackingNextSlot;
 }
 
-static u32 Graphics_nextBindlessSlot(Graphics *g)
+static u32 Graphics_nextBindlessSlot(Graphics g)
 {
     u32 *ptr = Graphics_bindlessNextSlotPtr(g);
     if (!ptr)
@@ -1233,7 +1306,7 @@ static u32 Graphics_nextBindlessSlot(Graphics *g)
     return __atomic_fetch_add(ptr, 1u, __ATOMIC_RELAXED);
 }
 
-static u32 Graphics_nextSwBackingSlot(Graphics *g)
+static u32 Graphics_nextSwBackingSlot(Graphics g)
 {
     u32 *ptr = Graphics_swBackingNextSlotPtr(g);
     if (!ptr)
@@ -1242,7 +1315,7 @@ static u32 Graphics_nextSwBackingSlot(Graphics *g)
     return __atomic_add_fetch(ptr, 1u, __ATOMIC_RELAXED);
 }
 
-static u32 gfxAllocBindlessSlot(Graphics *g)
+static u32 gfxAllocBindlessSlot(Graphics g)
 {
     return Graphics_nextBindlessSlot(g);
 }
@@ -1281,11 +1354,13 @@ GraphicsImage GraphicsImage_3(u32 width, u32 height, PixelFormat format)
 }
 
 ;;CONSTRUCTOR
-GraphicsImage GraphicsImage_5(Graphics *g, ImageArena *arena,
+GraphicsImage GraphicsImage_5(Graphics g, ImageArena arena,
                               u32 width, u32 height, PixelFormat format)
 {
     GraphicsImage empty = GraphicsImage_0();
-    if (!g || !arena || width == 0u || height == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        arena.pointer == nullptr || arena.pointer == FREED ||
+        width == 0u || height == 0u)
         return empty;
 
     u32 bpp = PixelFormat_bytesPerPixel(format);
@@ -1328,10 +1403,10 @@ GraphicsBackingImage GraphicsBackingImage_0()
 }
 
 ;;CONSTRUCTOR
-GraphicsBackingImage GraphicsBackingImage_4(Graphics *g, u32 width, u32 height, PixelFormat format)
+GraphicsBackingImage GraphicsBackingImage_4(Graphics g, u32 width, u32 height, PixelFormat format)
 {
     GraphicsBackingImage empty = GraphicsBackingImage_0();
-    if (!g || width == 0u || height == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED || width == 0u || height == 0u)
         return empty;
 
     u32 bpp = PixelFormat_bytesPerPixel(format);
@@ -1369,11 +1444,11 @@ GraphicsBackingImage GraphicsBackingImage_4(Graphics *g, u32 width, u32 height, 
 }
 
 ;;CONSTRUCTOR
-GraphicsBackingImage GraphicsBackingImage_5(Graphics *g, any nativeBacking,
+GraphicsBackingImage GraphicsBackingImage_5(Graphics g, any nativeBacking,
                                             u32 width, u32 height, PixelFormat format)
 {
     GraphicsBackingImage empty = GraphicsBackingImage_0();
-    if (!g || !nativeBacking || width == 0u || height == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED || !nativeBacking || width == 0u || height == 0u)
         return empty;
 
     u32 bpp = PixelFormat_bytesPerPixel(format);
@@ -1415,9 +1490,9 @@ fn GraphicsBackingImage_destroy(GraphicsBackingImage *self)
     if (!self)
         return;
 
-    Graphics *g = GraphicsBackingImage_graphics(self);
+    Graphics g = GraphicsBackingImage_graphics(self);
     u32 slot = GraphicsBackingImage_backingSlot(self);
-    if (g && slot != 0u) {
+    if (g.pointer != nullptr && g.pointer != FREED && slot != 0u) {
         GraphicsDriver d = Graphics_getDriver(g);
         if (d.releaseBacking)
             d.releaseBacking(d.context, slot);
@@ -1430,9 +1505,9 @@ bool GraphicsBackingImage_setPurgeable(GraphicsBackingImage *self, bool purgeabl
     if (!GraphicsBackingImage_isValid(self))
         return false;
 
-    Graphics *g = GraphicsBackingImage_graphics(self);
+    Graphics g = GraphicsBackingImage_graphics(self);
     u32 slot = GraphicsBackingImage_backingSlot(self);
-    if (g && slot != 0u) {
+    if (g.pointer != nullptr && g.pointer != FREED && slot != 0u) {
         GraphicsDriver d = Graphics_getDriver(g);
         if (d.setBackingPurgeable && !d.setBackingPurgeable(d.context, slot, purgeable))
             return false;
@@ -1454,9 +1529,9 @@ bool GraphicsBackingImage_isInUse(const GraphicsBackingImage *self)
     if (!GraphicsBackingImage_isValid(self))
         return false;
 
-    Graphics *g = GraphicsBackingImage_graphics(self);
+    Graphics g = GraphicsBackingImage_graphics(self);
     u32 slot = GraphicsBackingImage_backingSlot(self);
-    if (!g || slot == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED || slot == 0u)
         return false;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1534,10 +1609,12 @@ GraphicsImage Graphics_crop(const GraphicsImage *src, i32 x0, i32 y0, i32 x1, i3
     return view;
 }
 
-GraphicsImage Graphics_copy_3(Graphics *g, ImageArena *arena, const Image *src)
+GraphicsImage Graphics_copy_3(Graphics g, ImageArena arena, const Image *src)
 {
     GraphicsImage empty = GraphicsImage_0();
-    if (!g || !arena || !Image_isValid(src))
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        arena.pointer == nullptr || arena.pointer == FREED ||
+        !Image_isValid(src))
         return empty;
 
     GraphicsImage dst = GraphicsImage(
@@ -1562,7 +1639,7 @@ GraphicsImage Graphics_copy_3(Graphics *g, ImageArena *arena, const Image *src)
     return dst;
 }
 
-GraphicsImage Graphics_copy_7(Graphics *g, ImageArena *arena, const GraphicsImage *src,
+GraphicsImage Graphics_copy_7(Graphics g, ImageArena arena, const GraphicsImage *src,
                               i32 x0, i32 y0, i32 x1, i32 y1)
 {
     GraphicsImage view = Graphics_crop(src, x0, y0, x1, y1);
@@ -1572,10 +1649,11 @@ GraphicsImage Graphics_copy_7(Graphics *g, ImageArena *arena, const GraphicsImag
     return Graphics_copy_3(g, arena, GraphicsImage_imageConst(&view));
 }
 
-bool Graphics_copyTo(Graphics *g, GraphicsImage *dst, i32 dstX, i32 dstY,
+bool Graphics_copyTo(Graphics g, GraphicsImage *dst, i32 dstX, i32 dstY,
                      const Image *src)
 {
-    if (!g || !GraphicsImage_isValid(dst) || !Image_isValid(src))
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        !GraphicsImage_isValid(dst) || !Image_isValid(src))
         return false;
 
     GraphicsCommand cmd;
@@ -1589,36 +1667,36 @@ bool Graphics_copyTo(Graphics *g, GraphicsImage *dst, i32 dstX, i32 dstY,
     return Graphics_command(g, &cmd);
 }
 
-fn Graphics_setTarget(Graphics *g, Image *target)
+fn Graphics_setTarget(Graphics g, Image *target)
 {
     Graphics_setTargetInternal(g, target);
 }
 
-Image *Graphics_target(const Graphics *g)
+Image *Graphics_target(Graphics g)
 {
     return Graphics_getTarget(g);
 }
 
-fn Graphics_setScissor(Graphics *g, i32 x0, i32 y0, i32 x1, i32 y1)
+fn Graphics_setScissor(Graphics g, i32 x0, i32 y0, i32 x1, i32 y1)
 {
     Graphics_setScissorInternal(g, GraphicsRect_4(x0, y0, x1, y1));
     Graphics_setScissorActive(g, true);
 }
 
-fn Graphics_resetScissor(Graphics *g)
+fn Graphics_resetScissor(Graphics g)
 {
     Graphics_setScissorInternal(g, GraphicsRect_0());
     Graphics_setScissorActive(g, false);
 }
 
-GraphicsRect Graphics_scissor(const Graphics *g)
+GraphicsRect Graphics_scissor(Graphics g)
 {
     return Graphics_getScissor(g);
 }
 
-u32 Graphics_registerShader(Graphics *g, string name, u32 stage)
+u32 Graphics_registerShader(Graphics g, string name, u32 stage)
 {
-    if (!g || !name || name[0] == '\0')
+    if (g.pointer == nullptr || g.pointer == FREED || !name || name[0] == '\0')
         return 0u;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1634,9 +1712,10 @@ u32 Graphics_registerShader(Graphics *g, string name, u32 stage)
     return id;
 }
 
-u32 Graphics_registerCompute(Graphics *g, string path, string entryName)
+u32 Graphics_registerCompute(Graphics g, string path, string entryName)
 {
-    if (!g || !path || path[0] == '\0' || !entryName || entryName[0] == '\0')
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        !path || path[0] == '\0' || !entryName || entryName[0] == '\0')
         return 0u;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1652,9 +1731,10 @@ u32 Graphics_registerCompute(Graphics *g, string path, string entryName)
     return id;
 }
 
-u32 Graphics_registerRender(Graphics *g, string path, string entryPair)
+u32 Graphics_registerRender(Graphics g, string path, string entryPair)
 {
-    if (!g || !path || path[0] == '\0' || !entryPair || entryPair[0] == '\0')
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        !path || path[0] == '\0' || !entryPair || entryPair[0] == '\0')
         return 0u;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1670,9 +1750,10 @@ u32 Graphics_registerRender(Graphics *g, string path, string entryPair)
     return id;
 }
 
-u32 Graphics_registerMeshRender(Graphics *g, string path, string entryPair)
+u32 Graphics_registerMeshRender(Graphics g, string path, string entryPair)
 {
-    if (!g || !path || path[0] == '\0' || !entryPair || entryPair[0] == '\0')
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        !path || path[0] == '\0' || !entryPair || entryPair[0] == '\0')
         return 0u;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1688,7 +1769,7 @@ u32 Graphics_registerMeshRender(Graphics *g, string path, string entryPair)
     return id;
 }
 
-static bool gfxEnsureCommandCapacity(Graphics *g, u32 needed)
+static bool gfxEnsureCommandCapacity(Graphics g, u32 needed)
 {
     u32 cap = Graphics_getCommandCap(g);
     if (needed <= cap)
@@ -1716,9 +1797,9 @@ static bool gfxEnsureCommandCapacity(Graphics *g, u32 needed)
     return true;
 }
 
-bool Graphics_command(Graphics *g, const GraphicsCommand *cmd)
+bool Graphics_command(Graphics g, const GraphicsCommand *cmd)
 {
-    if (!g || !cmd)
+    if (g.pointer == nullptr || g.pointer == FREED || !cmd)
         return false;
 
     GraphicsCommand value = *cmd;
@@ -1735,10 +1816,10 @@ bool Graphics_command(Graphics *g, const GraphicsCommand *cmd)
     return true;
 }
 
-bool Graphics_clear(Graphics *g, u32 colorRGBA)
+bool Graphics_clear(Graphics g, u32 colorRGBA)
 {
     Image *target = Graphics_getTarget(g);
-    if (!g || !Image_isValid(target))
+    if (g.pointer == nullptr || g.pointer == FREED || !Image_isValid(target))
         return false;
 
     GraphicsCommand cmd;
@@ -1750,11 +1831,12 @@ bool Graphics_clear(Graphics *g, u32 colorRGBA)
     return Graphics_command(g, &cmd);
 }
 
-bool Graphics_dispatchWithSource(Graphics *g, u32 shaderId, const Image *source,
+bool Graphics_dispatchWithSource(Graphics g, u32 shaderId, const Image *source,
                                  u32 gridX, u32 gridY, u32 gridZ,
                                  vpointer uniformAddr, bytes uniformBytes)
 {
-    if (!g || shaderId == 0u || gridX == 0u || gridY == 0u || gridZ == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        shaderId == 0u || gridX == 0u || gridY == 0u || gridZ == 0u)
         return false;
 
     GraphicsCommand cmd;
@@ -1777,18 +1859,19 @@ bool Graphics_dispatchWithSource(Graphics *g, u32 shaderId, const Image *source,
     return Graphics_command(g, &cmd);
 }
 
-bool Graphics_dispatch(Graphics *g, u32 shaderId, u32 gridX, u32 gridY, u32 gridZ,
+bool Graphics_dispatch(Graphics g, u32 shaderId, u32 gridX, u32 gridY, u32 gridZ,
                        vpointer uniformAddr, bytes uniformBytes)
 {
     return Graphics_dispatchWithSource(g, shaderId, nullptr, gridX, gridY, gridZ,
                                        uniformAddr, uniformBytes);
 }
 
-bool Graphics_drawWithSource(Graphics *g, u32 shaderId, const Image *source,
+bool Graphics_drawWithSource(Graphics g, u32 shaderId, const Image *source,
                              vpointer vertexAddr, vpointer indexAddr,
                              u32 count, vpointer uniformAddr, bytes uniformBytes)
 {
-    if (!g || shaderId == 0u || vertexAddr == 0u || count == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        shaderId == 0u || vertexAddr == 0u || count == 0u)
         return false;
 
     GraphicsCommand cmd;
@@ -1811,16 +1894,16 @@ bool Graphics_drawWithSource(Graphics *g, u32 shaderId, const Image *source,
     return Graphics_command(g, &cmd);
 }
 
-bool Graphics_draw(Graphics *g, u32 shaderId, vpointer vertexAddr, vpointer indexAddr,
+bool Graphics_draw(Graphics g, u32 shaderId, vpointer vertexAddr, vpointer indexAddr,
                    u32 count, vpointer uniformAddr, bytes uniformBytes)
 {
     return Graphics_drawWithSource(g, shaderId, nullptr, vertexAddr, indexAddr,
                                    count, uniformAddr, uniformBytes);
 }
 
-bool Graphics_submit(Graphics *g)
+bool Graphics_submit(Graphics g)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return false;
 
     u32 count = Graphics_getCommandCount(g);
@@ -1836,12 +1919,12 @@ bool Graphics_submit(Graphics *g)
     return ok;
 }
 
-bool Graphics_submitOnLane(Graphics *g, any gpuLane,
+bool Graphics_submitOnLane(Graphics g, any gpuLane,
                            const GraphicsCommand *cmds, u32 count,
                            u64 signalValue,
                            fn (*onCompleted)(any ud, bool ok), any completedUd)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return false;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1867,9 +1950,9 @@ bool Graphics_submitOnLane(Graphics *g, any gpuLane,
     return ok;
 }
 
-fn Graphics_discard(Graphics *g)
+fn Graphics_discard(Graphics g)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     Graphics_setCommandCount(g, 0u);
@@ -1878,19 +1961,20 @@ fn Graphics_discard(Graphics *g)
     Graphics_setScissorActive(g, false);
 }
 
-bool Graphics_supportsDirectSurface(const Graphics *g)
+bool Graphics_supportsDirectSurface(Graphics g)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return false;
 
     return Graphics_getDriver(g).submitToSurface != nullptr;
 }
 
-bool Graphics_submitToSurface(Graphics *g, any nativeSurface,
+bool Graphics_submitToSurface(Graphics g, any nativeSurface,
                               u32 viewportW, u32 viewportH,
                               u32 surfaceW, u32 surfaceH, bool sync)
 {
-    if (!g || nativeSurface == nullptr || viewportW == 0u || viewportH == 0u)
+    if (g.pointer == nullptr || g.pointer == FREED ||
+        nativeSurface == nullptr || viewportW == 0u || viewportH == 0u)
         return false;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1910,9 +1994,9 @@ bool Graphics_submitToSurface(Graphics *g, any nativeSurface,
     return ok;
 }
 
-fn Graphics_setSyncPresent(Graphics *g, bool sync)
+fn Graphics_setSyncPresent(Graphics g, bool sync)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1920,9 +2004,9 @@ fn Graphics_setSyncPresent(Graphics *g, bool sync)
         d.setSyncPresent(d.context, sync);
 }
 
-fn Graphics_setSurfacePurgeable(Graphics *g, bool purgeable)
+fn Graphics_setSurfacePurgeable(Graphics g, bool purgeable)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1930,9 +2014,9 @@ fn Graphics_setSurfacePurgeable(Graphics *g, bool purgeable)
         d.setSurfacePurgeable(d.context, purgeable);
 }
 
-fn Graphics_setSurfaceOpaque(Graphics *g, bool opaque)
+fn Graphics_setSurfaceOpaque(Graphics g, bool opaque)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1940,9 +2024,9 @@ fn Graphics_setSurfaceOpaque(Graphics *g, bool opaque)
         d.setSurfaceOpaque(d.context, opaque);
 }
 
-fn Graphics_setSurfaceScale(Graphics *g, f32 scale)
+fn Graphics_setSurfaceScale(Graphics g, f32 scale)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1950,9 +2034,9 @@ fn Graphics_setSurfaceScale(Graphics *g, f32 scale)
         d.setSurfaceScale(d.context, scale);
 }
 
-fn Graphics_setSurfaceLiveResize(Graphics *g, bool liveResize)
+fn Graphics_setSurfaceLiveResize(Graphics g, bool liveResize)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1960,9 +2044,9 @@ fn Graphics_setSurfaceLiveResize(Graphics *g, bool liveResize)
         d.setSurfaceLiveResize(d.context, liveResize);
 }
 
-fn Graphics_setSurfaceHDR(Graphics *g, bool enabled, f32 headroom)
+fn Graphics_setSurfaceHDR(Graphics g, bool enabled, f32 headroom)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return;
 
     GraphicsDriver d = Graphics_getDriver(g);
@@ -1970,9 +2054,9 @@ fn Graphics_setSurfaceHDR(Graphics *g, bool enabled, f32 headroom)
         d.setSurfaceHDR(d.context, enabled, headroom);
 }
 
-bool Graphics_present(Graphics *g, any nativeSurface, const Image *image)
+bool Graphics_present(Graphics g, any nativeSurface, const Image *image)
 {
-    if (!g || !Image_isValid(image))
+    if (g.pointer == nullptr || g.pointer == FREED || !Image_isValid(image))
         return false;
 
     if (Graphics_getCommandCount(g) > 0u) {
@@ -1986,9 +2070,9 @@ bool Graphics_present(Graphics *g, any nativeSurface, const Image *image)
     return d.presentImage(d.context, Graphics_getPool(g), nativeSurface, image);
 }
 
-bool Graphics_presentSync(Graphics *g, any nativeSurface, const Image *image)
+bool Graphics_presentSync(Graphics g, any nativeSurface, const Image *image)
 {
-    if (!g)
+    if (g.pointer == nullptr || g.pointer == FREED)
         return false;
 
     Graphics_setSyncPresent(g, true);

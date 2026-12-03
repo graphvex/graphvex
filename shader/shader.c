@@ -200,8 +200,8 @@ ShaderBytes Shader_loadFile(string path) {
         return out;
 #endif
 
-    File *f = File_open(resolved, FILE_MODE_READ);
-    if (!f)
+    File f = File_open(resolved, FILE_MODE_READ);
+    if (!f.pointer || f.pointer == FREED)
         return out;
     i64 sz = File_size(f);
     if (sz <= 0) {

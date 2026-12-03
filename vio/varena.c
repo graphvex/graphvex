@@ -51,7 +51,7 @@ static bytes alignUp(bytes value, bytes alignment)
     return (value + mask) & ~mask;
 }
 
-static fn recordArenaExhaustion(ImageArena *arena, bytes requested)
+static fn recordArenaExhaustion(ImageArena arena, bytes requested)
 {
     if (ImageArena_exhaustionCountField(arena) != UINT64_MAX)
         ImageArena_setExhaustionCountField(arena, ImageArena_exhaustionCountField(arena) + 1u);
@@ -62,7 +62,7 @@ static fn recordArenaExhaustion(ImageArena *arena, bytes requested)
     }
 }
 
-static bool trackLiveBlock(ImageArena *arena, vpointer addr, bytes length)
+static bool trackLiveBlock(ImageArena arena, vpointer addr, bytes length)
 {
     ImageLiveBlock *node = MemoryArena_alloc(Graphvex_arena(), 0, sizeof *node);
     if (node == nullptr)
@@ -75,7 +75,7 @@ static bool trackLiveBlock(ImageArena *arena, vpointer addr, bytes length)
     return true;
 }
 
-static fn clearBookkeeping(ImageArena *arena)
+static fn clearBookkeeping(ImageArena arena)
 {
     ImageFreeBlock *f = ImageArena_freeHead(arena);
     while (f != nullptr) {
@@ -96,23 +96,29 @@ static fn clearBookkeeping(ImageArena *arena)
 ;;CONSTRUCTOR
 /**
  * Constructs a virtual ImageArena carved from pool.
- * @param pool     parent ImagePool
+ * @param pool     parent ImagePool handle
  * @param domain   memory domain (shared, private, staging)
  * @param maxBytes optional hard byte cap (0 = unbounded)
- * @return owned ImageArena pointer, or nullptr on failure
+ * @return owned ImageArena handle, or zeroed handle on failure
  */
-ImageArena *ImageArena_3(ImagePool *pool, ImageMemoryDomain domain, bytes maxBytes)
+ImageArena ImageArena_3(ImagePool pool, ImageMemoryDomain domain, bytes maxBytes)
 {
-    if (pool == nullptr) {
+    ImageArena empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    if (pool.pointer == nullptr || pool.pointer == FREED) {
         THROW("ImageArena: rejected null ImagePool");
-        return nullptr;
+        return empty;
     }
-    ImageArena *arena = MemoryArena_alloc(Graphvex_arena(), 0, sizeof *arena);
-    if (arena == nullptr) {
+    ImageArenaData *data = (ImageArenaData*) Memory_alloc(TYPE_BYTE_ARRAY, Graphvex_arena(), sizeof(ImageArenaData));
+    if (data == nullptr) {
         THROW("ImageArena: failed to allocate arena metadata");
-        return nullptr;
+        return empty;
     }
-    memset(arena, 0, sizeof *arena);
+    memset(data, 0, sizeof(ImageArenaData));
+    ImageArena arena;
+    arena.id = TYPE_BYTE_ARRAY;
+    arena.pointer = data;
     ImageArena_setPoolField(arena, pool);
     ImageArena_setDomainField(arena, domain);
     ImageArena_setMaxBytesField(arena, maxBytes);
@@ -125,19 +131,23 @@ fn ImageArena_destroy(ImageArena *arena)
     if (arena == nullptr)
         return;
 
-    SpinLock_lock(ImageArena_lockPtr(arena));
-    clearBookkeeping(arena);
-    ImagePool *pool = ImageArena_poolField(arena);
-    ImageArena_setUsedBytesField(arena, 0u);
-    ImageArena_setCapacityBytesField(arena, 0u);
-    SpinLock_unlock(ImageArena_lockPtr(arena));
-    ImagePool_releaseArenaSlabs(pool, arena);
-    MemoryArena_free(Graphvex_arena(), arena);
+    ImageArena a = *arena;
+    if (a.pointer == nullptr || a.pointer == FREED)
+        return;
+
+    SpinLock_lock(ImageArena_lockPtr(a));
+    clearBookkeeping(a);
+    ImagePool pool = ImageArena_poolField(a);
+    ImageArena_setUsedBytesField(a, 0u);
+    ImageArena_setCapacityBytesField(a, 0u);
+    SpinLock_unlock(ImageArena_lockPtr(a));
+    ImagePool_releaseArenaSlabs(pool, a);
+    Object_free(*arena);
 }
 
-vpointer ImageArena_alloc(ImageArena *arena, bytes numBytes, bytes alignment)
+vpointer ImageArena_alloc(ImageArena arena, bytes numBytes, bytes alignment)
 {
-    if (arena == nullptr || numBytes == 0u)
+    if (arena.pointer == nullptr || arena.pointer == FREED || numBytes == 0u)
         return 0u;
 
     bytes align = alignment == 0u ? IMAGE_MEMORY_DEFAULT_ALIGN : alignment;
@@ -183,12 +193,12 @@ vpointer ImageArena_alloc(ImageArena *arena, bytes numBytes, bytes alignment)
         prev = curr;
         curr = ImageFreeBlock_next(curr);
     }
-    ImagePool *pool = ImageArena_poolField(arena);
+    ImagePool pool = ImageArena_poolField(arena);
     SpinLock_lock(ImagePool_lockPtr(pool));
     ImageSlabRecord *slabs = ImagePool_slabs(pool);
     bytes slabCount = ImagePool_slabCountField(pool);
     for (bytes i = 0u; i < slabCount; ++i) {
-        if (slabs[i].inUse && slabs[i].owner == arena) {
+        if (slabs[i].inUse && slabs[i].owner.pointer == arena.pointer) {
             vpointer base = slabs[i].info.gpuBase;
             vpointer aligned = (vpointer) alignUp((bytes) (base + slabs[i].cursor), align);
             if (aligned >= base) {
@@ -244,9 +254,9 @@ vpointer ImageArena_alloc(ImageArena *arena, bytes numBytes, bytes alignment)
     return aligned;
 }
 
-fn ImageArena_free(ImageArena *arena, vpointer addr)
+fn ImageArena_free(ImageArena arena, vpointer addr)
 {
-    if (arena == nullptr || addr == 0u)
+    if (arena.pointer == nullptr || arena.pointer == FREED || addr == 0u)
         return;
 
     SpinLock_lock(ImageArena_lockPtr(arena));
@@ -280,15 +290,15 @@ fn ImageArena_free(ImageArena *arena, vpointer addr)
     SpinLock_unlock(ImageArena_lockPtr(arena));
 }
 
-fn ImageArena_reset(ImageArena *arena)
+fn ImageArena_reset(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return;
 
     SpinLock_lock(ImageArena_lockPtr(arena));
     clearBookkeeping(arena);
     ImageArena_setUsedBytesField(arena, 0u);
-    ImagePool *pool = ImageArena_poolField(arena);
+    ImagePool pool = ImageArena_poolField(arena);
     SpinLock_unlock(ImageArena_lockPtr(arena));
     bytes remCap = ImagePool_resetArenaSlabs(pool, arena, false);
     SpinLock_lock(ImageArena_lockPtr(arena));
@@ -296,15 +306,15 @@ fn ImageArena_reset(ImageArena *arena)
     SpinLock_unlock(ImageArena_lockPtr(arena));
 }
 
-fn ImageArena_trim(ImageArena *arena)
+fn ImageArena_trim(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return;
 
     SpinLock_lock(ImageArena_lockPtr(arena));
     clearBookkeeping(arena);
     ImageArena_setUsedBytesField(arena, 0u);
-    ImagePool *pool = ImageArena_poolField(arena);
+    ImagePool pool = ImageArena_poolField(arena);
     SpinLock_unlock(ImageArena_lockPtr(arena));
     bytes remCap = ImagePool_resetArenaSlabs(pool, arena, true);
     SpinLock_lock(ImageArena_lockPtr(arena));
@@ -312,49 +322,53 @@ fn ImageArena_trim(ImageArena *arena)
     SpinLock_unlock(ImageArena_lockPtr(arena));
 }
 
-ImagePool *ImageArena_pool(const ImageArena *arena)
+ImagePool ImageArena_pool(ImageArena arena)
 {
-    if (arena == nullptr)
-        return nullptr;
+    if (arena.pointer == nullptr || arena.pointer == FREED) {
+        ImagePool empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return ImageArena_poolField(arena);
 }
 
-ImageMemoryDomain ImageArena_domain(const ImageArena *arena)
+ImageMemoryDomain ImageArena_domain(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return IMAGE_MEMORY_SHARED;
 
     return ImageArena_domainField(arena);
 }
 
-bytes ImageArena_usedBytes(const ImageArena *arena)
+bytes ImageArena_usedBytes(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return 0u;
 
     return ImageArena_usedBytesField(arena);
 }
 
-bytes ImageArena_capacity(const ImageArena *arena)
+bytes ImageArena_capacity(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return 0u;
 
     return ImageArena_capacityBytesField(arena);
 }
 
-bytes ImageArena_maxBytes(const ImageArena *arena)
+bytes ImageArena_maxBytes(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return 0u;
 
     return ImageArena_maxBytesField(arena);
 }
 
-u64 ImageArena_exhaustionCount(const ImageArena *arena)
+u64 ImageArena_exhaustionCount(ImageArena arena)
 {
-    if (arena == nullptr)
+    if (arena.pointer == nullptr || arena.pointer == FREED)
         return 0u;
 
     return ImageArena_exhaustionCountField(arena);

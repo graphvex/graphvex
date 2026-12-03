@@ -78,7 +78,7 @@ static u32 gaEdgeRandU32(u64 *state)
  * @param colorM  color_val state index (0..3)
  * @return true when all invariants hold
  */
-static bool gaEdgeRunVector(ImagePool *pool, ImageArena *arena, Graphics *g,
+static bool gaEdgeRunVector(ImagePool pool, ImageArena arena, Graphics g,
                             u8 arenaM, u8 imgM, u8 bufM, u8 rectM, u8 colorM)
 {
     MemoryArena *cpuArena = Graphvex_arena();
@@ -220,13 +220,19 @@ static bool gaEdgeTestPoisonSweeps()
     if(Image_asBackingConst(nullptr) != nullptr)
         return false;
 
-    if(ImageMemory_map(nullptr, 0u) != nullptr)
+    ImagePool zeroPool;
+    zeroPool.id = 0u;
+    zeroPool.pointer = nullptr;
+    if(ImageMemory_map(zeroPool, 0u) != nullptr)
         return false;
 
-    if(ImageMemory_contains(nullptr, 0u, 16u))
+    if(ImageMemory_contains(zeroPool, 0u, 16u))
         return false;
 
-    if(Graphics_submit(nullptr))
+    Graphics zeroG;
+    zeroG.id = 0u;
+    zeroG.pointer = nullptr;
+    if(Graphics_submit(zeroG))
         return false;
 
     return true;
@@ -370,17 +376,17 @@ bool GraphvexApiEdgeExhaust_runAll(u64 seed)
         return false;
     }
 
-    ImagePool *pool = ImagePool_software(4u * 1024u * 1024u);
-    if(!pool)
+    ImagePool pool = ImagePool_software(4u * 1024u * 1024u);
+    if(!pool.pointer || pool.pointer == FREED)
         return false;
 
-    ImageArena *arena = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
-    Graphics *g = Graphics(pool);
-    if(!arena || !g)
+    ImageArena arena = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
+    Graphics g = Graphics(pool);
+    if(!arena.pointer || arena.pointer == FREED || !g.pointer || g.pointer == FREED)
     {
-        Graphics_destroy(g);
-        ImageArena_destroy(arena);
-        ImagePool_destroy(pool);
+        Graphics_destroy(&g);
+        ImageArena_destroy(&arena);
+        ImagePool_destroy(&pool);
         return false;
     }
 
@@ -432,9 +438,9 @@ bool GraphvexApiEdgeExhaust_runAll(u64 seed)
         }
     }
 
-    Graphics_destroy(g);
-    ImageArena_destroy(arena);
-    ImagePool_destroy(pool);
+    Graphics_destroy(&g);
+    ImageArena_destroy(&arena);
+    ImagePool_destroy(&pool);
 
     return ok;
 }

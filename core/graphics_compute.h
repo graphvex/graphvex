@@ -15,27 +15,26 @@
 #include "core/vfn.h"
 
 ;;CLASSNAME("GraphicsCompute")
+CLASS(GraphicsCompute);
+typedef fn (*GraphicsComputeHostFn)(GraphicsCompute self, bool ok, any userdata);
 
-typedef struct GraphicsCompute GraphicsCompute;
-typedef fn (*GraphicsComputeHostFn)(GraphicsCompute *self, bool ok, any userdata);
-
-GraphicsCompute *GraphicsCompute_1(vthread lane);
-GraphicsCompute *GraphicsCompute_3(vthread lane, GraphicsComputeHostFn hostFn, any userdata);
+GraphicsCompute GraphicsCompute_1(vthread lane);
+GraphicsCompute GraphicsCompute_3(vthread lane, GraphicsComputeHostFn hostFn, any userdata);
 #define GraphicsCompute(...) CONSTRUCTOR_DISPATCH(GraphicsCompute, __VA_ARGS__)
 fn GraphicsCompute_destroy(GraphicsCompute *self);
 
-vfn GraphicsCompute_vfn(GraphicsCompute *self);
-vthread GraphicsCompute_lane(const GraphicsCompute *self);
-fn GraphicsCompute_setHostFn(GraphicsCompute *self, GraphicsComputeHostFn hostFn, any userdata);
+vfn GraphicsCompute_vfn(GraphicsCompute self);
+vthread GraphicsCompute_lane(GraphicsCompute self);
+fn GraphicsCompute_setHostFn(GraphicsCompute self, GraphicsComputeHostFn hostFn, any userdata);
 
-u64 GraphicsCompute_execute(GraphicsCompute *self);
-bool GraphicsCompute_waitFence(GraphicsCompute *self, u32 timeoutMs);
-bool GraphicsCompute_waitSemaphore(GraphicsCompute *consumer,
-                                   const GraphicsCompute *producer,
+u64 GraphicsCompute_execute(GraphicsCompute self);
+bool GraphicsCompute_waitFence(GraphicsCompute self, u32 timeoutMs);
+bool GraphicsCompute_waitSemaphore(GraphicsCompute consumer,
+                                   GraphicsCompute producer,
                                    u64 semaphoreValue);
 
-u64 GraphicsCompute_semaphore(const GraphicsCompute *self);
-bool GraphicsCompute_isFenceSignaled(const GraphicsCompute *self);
-bool GraphicsCompute_lastOk(const GraphicsCompute *self);
+u64 GraphicsCompute_semaphore(GraphicsCompute self);
+bool GraphicsCompute_isFenceSignaled(GraphicsCompute self);
+bool GraphicsCompute_lastOk(GraphicsCompute self);
 
 #endif

@@ -63,11 +63,11 @@ _Static_assert(offsetof(Surface, base) == 0, "Surface must inherit GraphicsBacki
 _Static_assert(sizeof(Surface) == 96, "Surface obeys 32-byte multiple (96B)");
 
 Surface Surface_0();
-Surface Surface_4(Graphics *g, any nativeSurface, u32 width, u32 height);
-Surface Surface_5(Graphics *g, any nativeSurface, u32 width, u32 height, PixelFormat format);
+Surface Surface_4(Graphics g, any nativeSurface, u32 width, u32 height);
+Surface Surface_5(Graphics g, any nativeSurface, u32 width, u32 height, PixelFormat format);
 #define Surface(...) CONSTRUCTOR_DISPATCH(Surface, __VA_ARGS__)
 
-bool Surface_initInPlace(Surface *self, Graphics *g, any nativeSurface,
+bool Surface_initInPlace(Surface *self, Graphics g, any nativeSurface,
                          u32 width, u32 height, PixelFormat format);
 fn Surface_deinit(Surface *self);
 
@@ -75,7 +75,7 @@ GraphicsBackingImage *Surface_backing(Surface *self);
 const GraphicsBackingImage *Surface_backingConst(const Surface *self);
 Image *Surface_image(Surface *self);
 const Image *Surface_imageConst(const Surface *self);
-Graphics *Surface_graphics(const Surface *self);
+Graphics Surface_graphics(const Surface *self);
 any Surface_nativeSurface(const Surface *self);
 u32 Surface_width(const Surface *self);
 u32 Surface_height(const Surface *self);

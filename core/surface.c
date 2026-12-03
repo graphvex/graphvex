@@ -95,7 +95,7 @@ const Image *Surface_imageConst(const Surface *self)
     return GraphicsBackingImage_imageConst(&(*self).base);
 }
 
-Graphics *Surface_graphics(const Surface *self)
+Graphics Surface_graphics(const Surface *self)
 {
     return GraphicsBackingImage_graphics(Surface_backingConst(self));
 }
@@ -183,9 +183,9 @@ static fn Surface_setActiveSlotField(Surface *self, u32 slot)
 }
 
 ;;SETTER
-static bool Surface_setBaseBackingFields(Surface *self, Graphics *g, u32 width, u32 height, PixelFormat format)
+static bool Surface_setBaseBackingFields(Surface *self, Graphics g, u32 width, u32 height, PixelFormat format)
 {
-    if (!self || !g)
+    if (!self || g.pointer == nullptr || g.pointer == FREED)
         return false;
 
     u32 bpp = PixelFormat_bytesPerPixel(format);
@@ -212,10 +212,10 @@ static bool Surface_setBaseBackingFields(Surface *self, Graphics *g, u32 width, 
     return true;
 }
 
-bool Surface_initInPlace(Surface *self, Graphics *g, any nativeSurface,
+bool Surface_initInPlace(Surface *self, Graphics g, any nativeSurface,
                          u32 width, u32 height, PixelFormat format)
 {
-    if (!self || !g)
+    if (!self || g.pointer == nullptr || g.pointer == FREED)
         return false;
 
     memset(self, 0, sizeof(Surface));
@@ -241,13 +241,13 @@ Surface Surface_0()
 }
 
 ;;CONSTRUCTOR
-Surface Surface_4(Graphics *g, any nativeSurface, u32 width, u32 height)
+Surface Surface_4(Graphics g, any nativeSurface, u32 width, u32 height)
 {
     return Surface_5(g, nativeSurface, width, height, PIXEL_FORMAT_RGBA8_UNORM);
 }
 
 ;;CONSTRUCTOR
-Surface Surface_5(Graphics *g, any nativeSurface, u32 width, u32 height, PixelFormat format)
+Surface Surface_5(Graphics g, any nativeSurface, u32 width, u32 height, PixelFormat format)
 {
     Surface s = Surface_0();
     if (!Surface_initInPlace(&s, g, nativeSurface, width, height, format))
@@ -281,7 +281,8 @@ bool Surface_isValid(const Surface *self)
     if (!self)
         return false;
 
-    return Surface_graphics(self) != nullptr &&
+    Graphics g = Surface_graphics(self);
+    return g.pointer != nullptr && g.pointer != FREED &&
            GraphicsBackingImage_isValid(Surface_backingConst(self));
 }
 
@@ -344,7 +345,7 @@ bool Surface_resize(Surface *self, u32 viewportW, u32 viewportH,
     if (!self || viewportW == 0u || viewportH == 0u)
         return false;
 
-    Graphics *g = Surface_graphics(self);
+    Graphics g = Surface_graphics(self);
     PixelFormat fmt = Image_format(Surface_imageConst(self));
     if (!Surface_setBaseBackingFields(self, g, viewportW, viewportH, fmt))
         return false;
@@ -368,7 +369,7 @@ bool Surface_clear(Surface *self, u32 clearRGBA)
     if (!Surface_isValid(self))
         return false;
 
-    Graphics *g = Surface_graphics(self);
+    Graphics g = Surface_graphics(self);
     Graphics_setTarget(g, Surface_image(self));
     return Graphics_clear(g, clearRGBA);
 }
@@ -383,8 +384,8 @@ fn Surface_setPurgeable(Surface *self, bool purgeable)
     if (!self)
         return;
 
-    Graphics *g = Surface_graphics(self);
-    if (g)
+    Graphics g = Surface_graphics(self);
+    if (g.pointer != nullptr && g.pointer != FREED)
         Graphics_setSurfacePurgeable(g, purgeable);
 
     u32 flags = Surface_flagsField(self);
@@ -401,8 +402,8 @@ fn Surface_setOpaque(Surface *self, bool opaque)
     if (!self)
         return;
 
-    Graphics *g = Surface_graphics(self);
-    if (g)
+    Graphics g = Surface_graphics(self);
+    if (g.pointer != nullptr && g.pointer != FREED)
         Graphics_setSurfaceOpaque(g, opaque);
 
     u32 flags = Surface_flagsField(self);
@@ -419,8 +420,8 @@ fn Surface_setScale(Surface *self, f32 scale)
     if (!self)
         return;
 
-    Graphics *g = Surface_graphics(self);
-    if (g)
+    Graphics g = Surface_graphics(self);
+    if (g.pointer != nullptr && g.pointer != FREED)
         Graphics_setSurfaceScale(g, scale);
 }
 
@@ -429,8 +430,8 @@ fn Surface_setLiveResize(Surface *self, bool liveResize)
     if (!self)
         return;
 
-    Graphics *g = Surface_graphics(self);
-    if (g)
+    Graphics g = Surface_graphics(self);
+    if (g.pointer != nullptr && g.pointer != FREED)
         Graphics_setSurfaceLiveResize(g, liveResize);
 }
 
@@ -439,8 +440,8 @@ fn Surface_setHDR(Surface *self, bool enabled, f32 headroom)
     if (!self)
         return;
 
-    Graphics *g = Surface_graphics(self);
-    if (g)
+    Graphics g = Surface_graphics(self);
+    if (g.pointer != nullptr && g.pointer != FREED)
         Graphics_setSurfaceHDR(g, enabled, headroom);
 
     u32 flags = Surface_flagsField(self);
@@ -457,7 +458,7 @@ bool Surface_present(Surface *self, bool sync)
     if (!Surface_isValid(self) || !Surface_isAttached(self))
         return false;
 
-    Graphics *g = Surface_graphics(self);
+    Graphics g = Surface_graphics(self);
     u32 vw = Surface_width(self);
     u32 vh = Surface_height(self);
     u32 bw = Surface_backingWidth(self);
@@ -480,7 +481,7 @@ bool Surface_presentImage(Surface *self, const Image *image, bool sync)
     if (!Surface_isValid(self) || !Surface_isAttached(self) || !Image_isValid(image))
         return false;
 
-    Graphics *g = Surface_graphics(self);
+    Graphics g = Surface_graphics(self);
     any nativeSurf = Surface_nativeSurface(self);
     bool ok = sync
         ? Graphics_presentSync(g, nativeSurf, image)

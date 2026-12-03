@@ -9,7 +9,7 @@
  * Per-slab ownership and bump cursor record inside an ImagePool.
  *
  * ImageSlabInfo info - driver slab metadata
- * ImageArena *owner  - current owning arena (nullptr when free)
+ * ImageArena owner   - current owning arena handle (pointer nullptr when free)
  * bytes cursor       - bump offset within slab
  * bytes liveBytes    - live allocated bytes in slab
  * u32 idleResets     - consecutive resets without allocations
@@ -18,7 +18,7 @@
  */
 typedef struct ImageSlabRecord {
     ImageSlabInfo info;
-    ImageArena *owner;
+    ImageArena owner;
     bytes cursor;
     bytes liveBytes;
     u32 idleResets;
@@ -64,7 +64,7 @@ typedef struct ImageLiveBlock {
  * u64 exhaustionCount     - total slab allocation refusals
  * bool exhaustionReported - one-shot THROW guard
  */
-struct ImagePool {
+struct ImagePoolData {
     ImagePoolDriver driver;
     SpinLock lock;
     bytes slabBytes;
@@ -78,7 +78,7 @@ struct ImagePool {
 /**
  * Internal state for ImageArena.
  *
- * ImagePool *pool         - parent ImagePool
+ * ImagePool pool         - parent ImagePool handle
  * ImageMemoryDomain domain - residency domain
  * SpinLock lock           - protects arena lists and counters
  * bytes maxBytes          - optional hard byte budget (0 = unbounded)
@@ -89,8 +89,8 @@ struct ImagePool {
  * u64 exhaustionCount     - total allocation refusals
  * bool exhaustionReported - one-shot THROW guard
  */
-struct ImageArena {
-    ImagePool *pool;
+struct ImageArenaData {
+    ImagePool pool;
     ImageMemoryDomain domain;
     SpinLock lock;
     bytes maxBytes;
@@ -103,207 +103,384 @@ struct ImageArena {
 };
 
 ;;GETTER
-static inline ImagePoolDriver ImagePool_driver(const ImagePool *p)
+static inline ImagePoolDriver ImagePool_driver(ImagePool p)
 {
-    return (*p).driver;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED) {
+        ImagePoolDriver empty;
+        memset(&empty, 0, sizeof(empty));
+        return empty;
+    }
+
+    return (*x).driver;
 }
 
 ;;SETTER
-static inline fn ImagePool_setDriver(ImagePool *p, ImagePoolDriver d)
+static inline fn ImagePool_setDriver(ImagePool p, ImagePoolDriver d)
 {
-    (*p).driver = d;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).driver = d;
 }
 
 ;;GETTER
-static inline SpinLock *ImagePool_lockPtr(ImagePool *p)
+static inline SpinLock *ImagePool_lockPtr(ImagePool p)
 {
-    return &(*p).lock;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).lock;
 }
 
 ;;GETTER
-static inline bytes ImagePool_slabBytesField(const ImagePool *p)
+static inline bytes ImagePool_slabBytesField(ImagePool p)
 {
-    return (*p).slabBytes;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).slabBytes;
 }
 
 ;;SETTER
-static inline fn ImagePool_setSlabBytesField(ImagePool *p, bytes n)
+static inline fn ImagePool_setSlabBytesField(ImagePool p, bytes n)
 {
-    (*p).slabBytes = n;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).slabBytes = n;
 }
 
 ;;GETTER
-static inline ImageSlabRecord *ImagePool_slabs(const ImagePool *p)
+static inline ImageSlabRecord *ImagePool_slabs(ImagePool p)
 {
-    return (*p).slabs;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).slabs;
 }
 
 ;;SETTER
-static inline fn ImagePool_setSlabs(ImagePool *p, ImageSlabRecord *s)
+static inline fn ImagePool_setSlabs(ImagePool p, ImageSlabRecord *s)
 {
-    (*p).slabs = s;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).slabs = s;
 }
 
 ;;GETTER
-static inline bytes ImagePool_slabCountField(const ImagePool *p)
+static inline bytes ImagePool_slabCountField(ImagePool p)
 {
-    return (*p).slabCount;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).slabCount;
 }
 
 ;;SETTER
-static inline fn ImagePool_setSlabCountField(ImagePool *p, bytes n)
+static inline fn ImagePool_setSlabCountField(ImagePool p, bytes n)
 {
-    (*p).slabCount = n;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).slabCount = n;
 }
 
 ;;GETTER
-static inline bytes ImagePool_slabCapacity(const ImagePool *p)
+static inline bytes ImagePool_slabCapacity(ImagePool p)
 {
-    return (*p).slabCapacity;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).slabCapacity;
 }
 
 ;;SETTER
-static inline fn ImagePool_setSlabCapacity(ImagePool *p, bytes n)
+static inline fn ImagePool_setSlabCapacity(ImagePool p, bytes n)
 {
-    (*p).slabCapacity = n;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).slabCapacity = n;
 }
 
 ;;GETTER
-static inline u64 ImagePool_exhaustionCountField(const ImagePool *p)
+static inline u64 ImagePool_exhaustionCountField(ImagePool p)
 {
-    return (*p).exhaustionCount;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).exhaustionCount;
 }
 
 ;;SETTER
-static inline fn ImagePool_setExhaustionCountField(ImagePool *p, u64 n)
+static inline fn ImagePool_setExhaustionCountField(ImagePool p, u64 n)
 {
-    (*p).exhaustionCount = n;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).exhaustionCount = n;
 }
 
 ;;GETTER
-static inline bool ImagePool_exhaustionReported(const ImagePool *p)
+static inline bool ImagePool_exhaustionReported(ImagePool p)
 {
-    return (*p).exhaustionReported;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return false;
+
+    return (*x).exhaustionReported;
 }
 
 ;;SETTER
-static inline fn ImagePool_setExhaustionReported(ImagePool *p, bool v)
+static inline fn ImagePool_setExhaustionReported(ImagePool p, bool v)
 {
-    (*p).exhaustionReported = v;
+    ImagePoolData *x = p.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).exhaustionReported = v;
 }
 
 ;;GETTER
-static inline ImagePool *ImageArena_poolField(const ImageArena *a)
+static inline ImagePool ImageArena_poolField(ImageArena a)
 {
-    return (*a).pool;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED) {
+        ImagePool empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).pool;
 }
 
 ;;SETTER
-static inline fn ImageArena_setPoolField(ImageArena *a, ImagePool *p)
+static inline fn ImageArena_setPoolField(ImageArena a, ImagePool p)
 {
-    (*a).pool = p;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).pool = p;
 }
 
 ;;GETTER
-static inline ImageMemoryDomain ImageArena_domainField(const ImageArena *a)
+static inline ImageMemoryDomain ImageArena_domainField(ImageArena a)
 {
-    return (*a).domain;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return IMAGE_MEMORY_SHARED;
+
+    return (*x).domain;
 }
 
 ;;SETTER
-static inline fn ImageArena_setDomainField(ImageArena *a, ImageMemoryDomain d)
+static inline fn ImageArena_setDomainField(ImageArena a, ImageMemoryDomain d)
 {
-    (*a).domain = d;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).domain = d;
 }
 
 ;;GETTER
-static inline SpinLock *ImageArena_lockPtr(ImageArena *a)
+static inline SpinLock *ImageArena_lockPtr(ImageArena a)
 {
-    return &(*a).lock;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return &(*x).lock;
 }
 
 ;;GETTER
-static inline bytes ImageArena_maxBytesField(const ImageArena *a)
+static inline bytes ImageArena_maxBytesField(ImageArena a)
 {
-    return (*a).maxBytes;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).maxBytes;
 }
 
 ;;SETTER
-static inline fn ImageArena_setMaxBytesField(ImageArena *a, bytes n)
+static inline fn ImageArena_setMaxBytesField(ImageArena a, bytes n)
 {
-    (*a).maxBytes = n;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).maxBytes = n;
 }
 
 ;;GETTER
-static inline bytes ImageArena_capacityBytesField(const ImageArena *a)
+static inline bytes ImageArena_capacityBytesField(ImageArena a)
 {
-    return (*a).capacityBytes;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).capacityBytes;
 }
 
 ;;SETTER
-static inline fn ImageArena_setCapacityBytesField(ImageArena *a, bytes n)
+static inline fn ImageArena_setCapacityBytesField(ImageArena a, bytes n)
 {
-    (*a).capacityBytes = n;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).capacityBytes = n;
 }
 
 ;;GETTER
-static inline bytes ImageArena_usedBytesField(const ImageArena *a)
+static inline bytes ImageArena_usedBytesField(ImageArena a)
 {
-    return (*a).usedBytes;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).usedBytes;
 }
 
 ;;SETTER
-static inline fn ImageArena_setUsedBytesField(ImageArena *a, bytes n)
+static inline fn ImageArena_setUsedBytesField(ImageArena a, bytes n)
 {
-    (*a).usedBytes = n;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).usedBytes = n;
 }
 
 ;;GETTER
-static inline ImageFreeBlock *ImageArena_freeHead(const ImageArena *a)
+static inline ImageFreeBlock *ImageArena_freeHead(ImageArena a)
 {
-    return (*a).freeHead;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).freeHead;
 }
 
 ;;SETTER
-static inline fn ImageArena_setFreeHead(ImageArena *a, ImageFreeBlock *n)
+static inline fn ImageArena_setFreeHead(ImageArena a, ImageFreeBlock *n)
 {
-    (*a).freeHead = n;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).freeHead = n;
 }
 
 ;;GETTER
-static inline ImageLiveBlock *ImageArena_liveHead(const ImageArena *a)
+static inline ImageLiveBlock *ImageArena_liveHead(ImageArena a)
 {
-    return (*a).liveHead;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).liveHead;
 }
 
 ;;SETTER
-static inline fn ImageArena_setLiveHead(ImageArena *a, ImageLiveBlock *n)
+static inline fn ImageArena_setLiveHead(ImageArena a, ImageLiveBlock *n)
 {
-    (*a).liveHead = n;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).liveHead = n;
 }
 
 ;;GETTER
-static inline u64 ImageArena_exhaustionCountField(const ImageArena *a)
+static inline u64 ImageArena_exhaustionCountField(ImageArena a)
 {
-    return (*a).exhaustionCount;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0;
+
+    return (*x).exhaustionCount;
 }
 
 ;;SETTER
-static inline fn ImageArena_setExhaustionCountField(ImageArena *a, u64 n)
+static inline fn ImageArena_setExhaustionCountField(ImageArena a, u64 n)
 {
-    (*a).exhaustionCount = n;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).exhaustionCount = n;
 }
 
 ;;GETTER
-static inline bool ImageArena_exhaustionReported(const ImageArena *a)
+static inline bool ImageArena_exhaustionReported(ImageArena a)
 {
-    return (*a).exhaustionReported;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return false;
+
+    return (*x).exhaustionReported;
 }
 
 ;;SETTER
-static inline fn ImageArena_setExhaustionReported(ImageArena *a, bool v)
+static inline fn ImageArena_setExhaustionReported(ImageArena a, bool v)
 {
-    (*a).exhaustionReported = v;
+    ImageArenaData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).exhaustionReported = v;
 }
 
 ;;GETTER
@@ -456,11 +633,11 @@ static inline bool ImagePoolDriver_hasAlloc(const ImagePoolDriver *d)
     return (*d).allocSlab != nullptr && (*d).freeSlab != nullptr;
 }
 
-ImageSlabRecord *ImagePool_acquireSlab(ImagePool *pool, ImageArena *owner, ImageMemoryDomain domain, bytes minBytes);
+ImageSlabRecord *ImagePool_acquireSlab(ImagePool pool, ImageArena owner, ImageMemoryDomain domain, bytes minBytes);
 fn ImagePool_prepareSlabForUse(ImageSlabRecord *slab);
-fn ImagePool_releaseArenaSlabs(ImagePool *pool, ImageArena *owner);
-bytes ImagePool_resetArenaSlabs(ImagePool *pool, ImageArena *owner, bool aggressive);
-bool ImagePool_findByGpu(const ImagePool *pool, vpointer addr, bytes length, ImageSlabInfo *outInfo, bytes *outOffset);
-bool ImagePool_findByCpu(const ImagePool *pool, pointer cpuAddr, ImageSlabInfo *outInfo, bytes *outOffset);
+fn ImagePool_releaseArenaSlabs(ImagePool pool, ImageArena owner);
+bytes ImagePool_resetArenaSlabs(ImagePool pool, ImageArena owner, bool aggressive);
+bool ImagePool_findByGpu(ImagePool pool, vpointer addr, bytes length, ImageSlabInfo *outInfo, bytes *outOffset);
+bool ImagePool_findByCpu(ImagePool pool, pointer cpuAddr, ImageSlabInfo *outInfo, bytes *outOffset);
 
 #endif
