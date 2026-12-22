@@ -1,0 +1,496 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.GraphicsSurface
+#import vex.graphics.PixelFormat
+#import vex.graphics.backing.BackingImage
+
+/**
+ * Unified 2D GPU image, render-target attachment, and sampleable texture backed by
+ * `vex.graphics.backing.BackingImage`.
+ *
+ * Use `GraphicsImage` for every 2D pixel buffer in Vex: offscreen render targets, MRT
+ * color/pick/normal attachments, sampleable textures, and GPU clear/scissor copies.
+ * Every live `GraphicsImage` is backed by one contiguous 2D pixel buffer and tracked in
+ * `BackingImage`'s single process-wide contiguous 1024-slot live table so the runtime
+ * always knows every live image in O(1).
+ *
+ * How it works: wraps an owned `BackingImage` (zero-copy `IOSurfaceRef` + shared
+ * `MTLTexture` with `usage = 7` on macOS, or Vulkan backing + texture on Vulkan) and
+ * exposes static bindless table helpers (`advanceFrame`, `resourceId`, `tableBuffer`,
+ * `bindlessSlotCount`), retiring the legacy `Texture` class.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates native OS/GPU memory (not
+ * `#hotcode`-safe). All metadata getters (`isOpen`, `hasIOSurface`, `width`, `height`,
+ * `strideBytes`, `byteSize`, `format`, `nativeHandle`, `ioSurfaceHandle`, `slotIndex`,
+ * `generation`, `bindlessSlot`, `backing`) are O(1) and `#hotcode`-safe. Always call
+ * `close(self)` before `deconstruct(img)`.
+ *
+ * Scope and Limitations:
+ * - Zero dimensions (`width == 0` or `height == 0`) or a closed `device` leaves the
+ *   image closed (`isOpen(img) == false`).
+ * - `upload` and `readback` require `pixels` / `outPixels` to have at least
+ *   `height * rowStrideBytes` bytes; `clear` expects a packed `0xRRGGBBAA` `u32`.
+ * - Contiguous live-image table holds up to 1024 concurrent tracked slots.
+ *
+ * Example:
+ * ```vex
+ * GraphicsImage img = GraphicsImage((u32) 64, (u32) 64, PixelFormat.RGBA8_UNORM);
+ * img.clear(PixelFormat.packRgba((u8) 10, (u8) 20, (u8) 30, (u8) 255));
+ * img.close();
+ * deconstruct(img);
+ * ```
+ *
+ * @field imgBacking owned `BackingImage` holding the native OS/GPU handles
+ * @see vex.graphics.GraphicsDevice
+ * @see vex.graphics.PixelFormat
+ * @see vex.graphics.backing.BackingImage
+ */
+class GraphicsImage {
+    struct {
+        BackingImage imgBacking
+    }
+
+    /**
+     * Returns the number of currently live `GraphicsImage` / `BackingImage` entries
+     * tracked in the contiguous process-wide image array.
+     *
+     * @return live image count
+     */
+    u32 liveCount() {
+        return BackingImage.liveCount();
+    }
+
+    /**
+     * Advances the deferred GPU texture retirement ring by one frame.
+     */
+    fn advanceFrame() {
+        BackingImage.advanceFrame();
+    }
+
+    /**
+     * Returns the 64-bit GPU resource ID stored at bindless `slot`.
+     *
+     * @param slot bindless slot index (`0` returns dummy white ID)
+     * @return 64-bit GPU resource ID
+     */
+    u64 resourceId(u32 slot) {
+        return BackingImage.resourceId(slot);
+    }
+
+    /**
+     * Returns the opaque GPU buffer handle backing the bindless resource ID table.
+     *
+     * @return opaque GPU buffer handle, or `0` in software-only mode
+     */
+    u64 tableBuffer() {
+        return BackingImage.tableBuffer();
+    }
+
+    /**
+     * Returns the number of currently active (non-dummy) bindless texture slots.
+     *
+     * @return active bindless slot count
+     */
+    u32 bindlessSlotCount() {
+        return BackingImage.slotCount();
+    }
+
+    /**
+     * Allocates a 2D RGBA8_UNORM GPU image on the process-wide shared GPU device.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     */
+    construct(u32 width, u32 height) {
+        self.imgBacking = BackingImage(width, height, PixelFormat.RGBA8_UNORM);
+    }
+
+    /**
+     * Allocates a 2D GPU image on the process-wide shared GPU device with an
+     * explicit `PixelFormat`.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     * @param format pixel format enum
+     */
+    construct(u32 width, u32 height, PixelFormat format) {
+        self.imgBacking = BackingImage(width, height, format);
+    }
+
+    /**
+     * Allocates a 2D GPU image on an explicit `GraphicsDevice`.
+     *
+     * @param device open `GraphicsDevice`
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     * @param format pixel format enum
+     */
+    construct(GraphicsDevice device, u32 width, u32 height, PixelFormat format) {
+        self.imgBacking = BackingImage(device, width, height, format);
+    }
+
+    /**
+     * Returns true when this image holds an active GPU texture allocation.
+     *
+     * @param self image instance
+     * @return true when allocated
+     */
+    #hotcode
+    bool isOpen(self) {
+        if (!self.imgBacking) return false;
+        return BackingImage.isOpen(self.imgBacking);
+    }
+
+    /**
+     * Returns true when this image owns a zero-copy `IOSurfaceRef` or Vulkan backing.
+     *
+     * @param self image instance
+     * @return true when OS-backed
+     */
+    #hotcode
+    bool hasIOSurface(self) {
+        if (!self.imgBacking) return false;
+        return BackingImage.hasIOSurface(self.imgBacking);
+    }
+
+    /**
+     * Returns the image width in pixels.
+     *
+     * @param self image instance
+     * @return width in pixels
+     */
+    #hotcode
+    u32 width(self) {
+        if (!self.imgBacking) return (u32) 0;
+        return BackingImage.width(self.imgBacking);
+    }
+
+    /**
+     * Returns the image height in pixels.
+     *
+     * @param self image instance
+     * @return height in pixels
+     */
+    #hotcode
+    u32 height(self) {
+        if (!self.imgBacking) return (u32) 0;
+        return BackingImage.height(self.imgBacking);
+    }
+
+    /**
+     * Returns the row stride in bytes (16-byte aligned when OS-backed).
+     *
+     * @param self image instance
+     * @return row stride in bytes
+     */
+    #hotcode
+    bytes strideBytes(self) {
+        if (!self.imgBacking) return (bytes) 0;
+        return BackingImage.strideBytes(self.imgBacking);
+    }
+
+    /**
+     * Returns the total contiguous byte footprint (`strideBytes * height`).
+     *
+     * @param self image instance
+     * @return total byte footprint
+     */
+    #hotcode
+    bytes byteSize(self) {
+        if (!self.imgBacking) return (bytes) 0;
+        return BackingImage.byteSize(self.imgBacking);
+    }
+
+    /**
+     * Returns the pixel format enum used to allocate this image.
+     *
+     * @param self image instance
+     * @return pixel format enum
+     */
+    #hotcode
+    PixelFormat format(self) {
+        if (!self.imgBacking) return PixelFormat.RGBA8_UNORM;
+        return BackingImage.format(self.imgBacking);
+    }
+
+    /**
+     * Returns the opaque native Metal or Vulkan texture handle.
+     *
+     * @param self image instance
+     * @return native texture handle, or 0 when closed
+     */
+    #hotcode
+    u64 nativeHandle(self) {
+        if (!self.imgBacking) return (u64) 0;
+        return BackingImage.textureHandle(self.imgBacking);
+    }
+
+    /**
+     * Returns the opaque native `IOSurfaceRef` or Vulkan backing handle.
+     *
+     * @param self image instance
+     * @return native backing handle, or 0 if none
+     */
+    #hotcode
+    u64 ioSurfaceHandle(self) {
+        if (!self.imgBacking) return (u64) 0;
+        return BackingImage.ioSurfaceHandle(self.imgBacking);
+    }
+
+    /**
+     * Returns the 1-based slot index in the contiguous live-image table (`0` when closed).
+     *
+     * @param self image instance
+     * @return 1-based slot index, or 0 when closed
+     */
+    #hotcode
+    u32 slotIndex(self) {
+        if (!self.imgBacking) return (u32) 0;
+        return BackingImage.slotIndex(self.imgBacking);
+    }
+
+    /**
+     * Returns the generation counter for this image's contiguous table slot.
+     *
+     * @param self image instance
+     * @return generation counter
+     */
+    #hotcode
+    u32 generation(self) {
+        if (!self.imgBacking) return (u32) 0;
+        return BackingImage.generation(self.imgBacking);
+    }
+
+    /**
+     * Returns the active bindless texture slot (`0` when not registered).
+     *
+     * @param self image instance
+     * @return bindless slot index
+     */
+    #hotcode
+    u32 bindlessSlot(self) {
+        if (!self.imgBacking) return (u32) 0;
+        return BackingImage.bindlessSlot(self.imgBacking);
+    }
+
+    /**
+     * Returns the underlying `BackingImage` handle.
+     *
+     * @param self image instance
+     * @return underlying `BackingImage`, or `null` when closed
+     */
+    #hotcode
+    BackingImage backing(self) {
+        return self.imgBacking;
+    }
+
+    /**
+     * Uploads CPU pixel bytes into this 2D GPU image.
+     *
+     * @param self           image instance
+     * @param pixels         source CPU pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return true on success
+     */
+    bool upload(self, u8[] pixels, bytes rowStrideBytes) {
+        if (!self.imgBacking) return false;
+        return BackingImage.upload(self.imgBacking, pixels, rowStrideBytes);
+    }
+
+    /**
+     * Reads back GPU pixels into a CPU byte slice.
+     *
+     * @param self           image instance
+     * @param outPixels      destination CPU pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return true on success
+     */
+    bool readback(self, u8[] outPixels, bytes rowStrideBytes) {
+        if (!self.imgBacking) return false;
+        return BackingImage.readback(self.imgBacking, outPixels, rowStrideBytes);
+    }
+
+    /**
+     * Clears the entire image on the GPU to a packed `0xRRGGBBAA` color.
+     *
+     * @param self image instance
+     * @param rgba packed `0xRRGGBBAA` clear color
+     * @return true on success
+     */
+    bool clear(self, u32 rgba) {
+        if (!self.imgBacking) return false;
+        return BackingImage.clear(self.imgBacking, rgba);
+    }
+
+    /**
+     * Copies a rectangular pixel region (`scissor`) from this image into `dst`.
+     *
+     * Clips automatically to both source and destination image bounds and uses
+     * zero-copy `IOSurface` row blitting on macOS when both images are OS-backed.
+     *
+     * @param self   source image
+     * @param dst    destination image
+     * @param srcX   source origin X in pixels
+     * @param srcY   source origin Y in pixels
+     * @param width  region width in pixels
+     * @param height region height in pixels
+     * @param dstX   destination origin X in pixels
+     * @param dstY   destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    bool scissor(self, GraphicsImage dst, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
+        if (!self.imgBacking || !dst || !dst.imgBacking) return false;
+        return BackingImage.scissor(self.imgBacking, dst.imgBacking, srcX, srcY, width, height, dstX, dstY);
+    }
+
+    /**
+     * Copies the rectangular region `srcRect` from this image into `dst` at `(dstX, dstY)`.
+     *
+     * @param self    source image
+     * @param dst     destination image
+     * @param srcRect source pixel rectangle (`x`, `y`, `w`, `h`)
+     * @param dstX    destination origin X in pixels
+     * @param dstY    destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    #overload
+    bool scissor(self, GraphicsImage dst, rect<u32> srcRect, u32 dstX, u32 dstY) {
+        if (!self.imgBacking || !dst || !dst.imgBacking) return false;
+        return BackingImage.scissor(self.imgBacking, dst.imgBacking, srcRect, dstX, dstY);
+    }
+
+    /**
+     * Copies the full overlapping pixel area of this image into `dst` at `(0, 0)`.
+     *
+     * @param self source image
+     * @param dst  destination image
+     * @return true when pixels were copied
+     */
+    #overload
+    bool scissor(self, GraphicsImage dst) {
+        if (!self.imgBacking || !dst || !dst.imgBacking) return false;
+        return BackingImage.scissor(self.imgBacking, dst.imgBacking);
+    }
+
+    /**
+     * Copies a rectangular pixel region (`scissor`) from this image directly into
+     * the active back buffer of `dstSurface`.
+     *
+     * @param self       source image
+     * @param dstSurface destination `GraphicsSurface`
+     * @param srcX       source origin X in pixels
+     * @param srcY       source origin Y in pixels
+     * @param width      region width in pixels
+     * @param height     region height in pixels
+     * @param dstX       destination origin X in pixels
+     * @param dstY       destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    bool scissorToSurface(self, GraphicsSurface dstSurface, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
+        if (!self.imgBacking || !dstSurface) return false;
+        BackingImage dstBack = GraphicsSurface.backImage(dstSurface);
+        if (!dstBack) return false;
+        return BackingImage.scissor(self.imgBacking, dstBack, srcX, srcY, width, height, dstX, dstY);
+    }
+
+    /**
+     * Copies `srcRect` from this image directly into the active back buffer of
+     * `dstSurface` at `(dstX, dstY)`.
+     *
+     * @param self       source image
+     * @param dstSurface destination `GraphicsSurface`
+     * @param srcRect    source pixel rectangle (`x`, `y`, `w`, `h`)
+     * @param dstX       destination origin X in pixels
+     * @param dstY       destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    #overload
+    bool scissorToSurface(self, GraphicsSurface dstSurface, rect<u32> srcRect, u32 dstX, u32 dstY) {
+        if (!self.imgBacking || !dstSurface) return false;
+        BackingImage dstBack = GraphicsSurface.backImage(dstSurface);
+        if (!dstBack) return false;
+        return BackingImage.scissor(self.imgBacking, dstBack, srcRect, dstX, dstY);
+    }
+
+    /**
+     * Copies the full overlapping pixel area of this image into the active back
+     * buffer of `dstSurface` at `(0, 0)`.
+     *
+     * @param self       source image
+     * @param dstSurface destination `GraphicsSurface`
+     * @return true when pixels were copied
+     */
+    #overload
+    bool scissorToSurface(self, GraphicsSurface dstSurface) {
+        if (!self.imgBacking || !dstSurface) return false;
+        BackingImage dstBack = GraphicsSurface.backImage(dstSurface);
+        if (!dstBack) return false;
+        return BackingImage.scissor(self.imgBacking, dstBack);
+    }
+
+    /**
+     * Zero-copy registers or refreshes this image in the runtime bindless table.
+     *
+     * @param self image instance
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerBindless(self) {
+        if (!self.imgBacking) return (u32) 0;
+        return BackingImage.registerBindless(self.imgBacking);
+    }
+
+    /**
+     * Swaps this image into an existing bindless slot (`slot > 0`).
+     *
+     * @param self image instance
+     * @param slot target bindless slot (> 0)
+     * @return true on success
+     */
+    bool swapIntoBindlessSlot(self, u32 slot) {
+        if (!self.imgBacking) return false;
+        return BackingImage.swapIntoBindlessSlot(self.imgBacking, slot);
+    }
+
+    /**
+     * Unregisters this image from the runtime bindless table idempotently.
+     *
+     * @param self image instance
+     */
+    fn unregisterBindless(self) {
+        if (self.imgBacking) BackingImage.unregisterBindless(self.imgBacking);
+    }
+
+    /**
+     * Releases the underlying `BackingImage` and its contiguous table slot idempotently.
+     *
+     * Call before `deconstruct(img)`.
+     *
+     * @param self image instance
+     */
+    fn close(self) {
+        if (self.imgBacking) {
+            BackingImage.close(self.imgBacking);
+            deconstruct(self.imgBacking);
+            self.imgBacking = null;
+        }
+    }
+}

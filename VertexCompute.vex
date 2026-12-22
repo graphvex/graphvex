@@ -1,0 +1,210 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.lang.String
+#import vex.re.Hash
+
+/**
+ * First-class GPU vertex shader stage passed to `GraphicsRenderer.setVertexCompute(...)`.
+ *
+ * Use `VertexCompute` to wrap a `#discrete` vertex function (`VertexCompute.fromDiscrete(fn)`)
+ * or raw Metal Shading Language / SPIR-V vertex shader source (`VertexCompute(mslSource, entryName)`)
+ * once and bind it to the static `GraphicsRenderer` pipeline. One `VertexCompute` stage can
+ * feed any number of independent `FragmentCompute` targets in a single MRT render pass.
+ *
+ * How it works:
+ * - Stores the vertex shader source (`mslSrc`), entry point name (`entry`), optional Vulkan
+ *   SPIR-V path (`vkSpv`), and a deterministic FNV-1a 64-bit hash (`hash`) so
+ *   `GraphicsRenderer` can look up compiled `MTLRenderPipelineState` objects in its
+ *   lock-protected PSO cache in O(1) without recompiling per frame.
+ * - `VertexCompute.fromDiscrete(fn)` is lowered at compile time by `vexc` into
+ *   `VertexCompute.fromCompiled(mslSource, mslEntry, spvPath, vkEntry)` with automatic
+ *   `vec3<f32>` -> `float4(pos, 1.0f)` promotion and `[[flat]]` interpolation on integer,
+ *   bool, and enum stage outputs.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Lightweight value-owning descriptor (no native GPU object allocated here -- the compiled
+ * PSO is owned and cached by `GraphicsRenderer`). All metadata getters (`isOpen`, `mslSource`,
+ * `entryName`, `spvPath`, `sourceHash`) are O(1) and `#hotcode`-safe. Call `close(self)`
+ * before `deconstruct(vc)`.
+ *
+ * Scope and Limitations:
+ * - Requires non-null `mslSource` (or `spvPath`) and non-null `entryName`; invalid inputs
+ *   leave the stage closed (`isOpen(vc) == false`).
+ * - Actual pipeline compilation happens lazily inside `GraphicsRenderer.render(...)` and is
+ *   cached by `(vertexHash, fragmentHashes, attachmentFormats, blendModes)`.
+ *
+ * Example:
+ * ```vex
+ * VertexCompute vert = VertexCompute.fromDiscrete(MyShader::vertexMain);
+ * GraphicsRenderer.setVertexCompute(vert);
+ * vert.close();
+ * deconstruct(vert);
+ * ```
+ *
+ * @field open    true when this vertex stage holds valid shader metadata
+ * @field mslSrc  Metal Shading Language vertex shader source
+ * @field entry   vertex shader entry point function name
+ * @field vkSpv   optional path to compiled Vulkan SPIR-V vertex module
+ * @field vkEntry optional Vulkan entry point name
+ * @field hash    64-bit FNV-1a fingerprint of source + entry for PSO cache keying
+ * @see vex.graphics.FragmentCompute
+ * @see vex.graphics.GraphicsRenderer
+ */
+class VertexCompute {
+    struct {
+        bool open,
+        string mslSrc,
+        string entry,
+        string vkSpv,
+        string vkEntry,
+        u64 hash
+    }
+
+    /**
+     * Constructs a `VertexCompute` stage from Metal Shading Language source and entry name.
+     *
+     * @param mslSource Metal Shading Language source containing the vertex function
+     * @param entryName vertex function entry point name
+     */
+    construct(string mslSource, string entryName) {
+        self.open = false;
+        self.mslSrc = "";
+        self.entry = "";
+        self.vkSpv = "";
+        self.vkEntry = "";
+        self.hash = 0;
+        if (String.isEmpty(mslSource) || String.isEmpty(entryName)) return;
+        self.open = true;
+        self.mslSrc = mslSource;
+        self.entry = entryName;
+        self.vkEntry = entryName;
+        self.hash = Hash.mix64(Hash.stringFnv1a(mslSource) ^ Hash.stringFnv1a(entryName));
+    }
+
+    /**
+     * Builds a `VertexCompute` stage from compiler-generated Metal MSL and Vulkan SPIR-V
+     * artifacts for a `#discrete` vertex function.
+     *
+     * @param mslSource compiler-generated Metal Shading Language vertex source
+     * @param mslEntry  Metal vertex entry point name
+     * @param spvPath   path to compiler-generated Vulkan SPIR-V vertex module
+     * @param vkEntry   Vulkan vertex entry point name
+     * @return configured `VertexCompute` stage
+     */
+    VertexCompute fromCompiled(string mslSource, string mslEntry, string spvPath, string vkEntry) {
+        VertexCompute vc = VertexCompute(mslSource, mslEntry);
+        if (spvPath) vc.vkSpv = spvPath;
+        if (vkEntry) vc.vkEntry = vkEntry;
+        return vc;
+    }
+
+    /**
+     * Compiles a `#discrete` Vex vertex function directly into a `VertexCompute` stage
+     * at build time.
+     *
+     * @param kernel `#discrete` vertex method reference (`Class::method`)
+     * @return compiled `VertexCompute` stage
+     */
+    #intrinsic
+    VertexCompute fromDiscrete(any kernel);
+
+    /**
+     * Returns true when this vertex stage holds valid shader source and entry metadata.
+     *
+     * @param self vertex stage instance
+     * @return true when ready
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.open;
+    }
+
+    /**
+     * Returns the Metal Shading Language source for this vertex stage.
+     *
+     * @param self vertex stage instance
+     * @return MSL source string
+     */
+    #hotcode
+    string mslSource(self) {
+        return self.mslSrc;
+    }
+
+    /**
+     * Returns the Metal vertex function entry point name.
+     *
+     * @param self vertex stage instance
+     * @return entry point name
+     */
+    #hotcode
+    string entryName(self) {
+        return self.entry;
+    }
+
+    /**
+     * Returns the optional Vulkan SPIR-V file path for this vertex stage.
+     *
+     * @param self vertex stage instance
+     * @return SPIR-V path string (empty if none)
+     */
+    #hotcode
+    string spvPath(self) {
+        return self.vkSpv;
+    }
+
+    /**
+     * Returns the Vulkan vertex entry point name.
+     *
+     * @param self vertex stage instance
+     * @return Vulkan entry point name
+     */
+    #hotcode
+    string vulkanEntryName(self) {
+        return self.vkEntry;
+    }
+
+    /**
+     * Returns the 64-bit FNV-1a cache key hash for this vertex stage.
+     *
+     * @param self vertex stage instance
+     * @return 64-bit fingerprint
+     */
+    #hotcode
+    u64 sourceHash(self) {
+        return self.hash;
+    }
+
+    /**
+     * Clears this vertex stage descriptor idempotently.
+     *
+     * Call before `deconstruct(vc)`.
+     *
+     * @param self vertex stage instance
+     */
+    fn close(self) {
+        self.open = false;
+        self.mslSrc = "";
+        self.entry = "";
+        self.vkSpv = "";
+        self.vkEntry = "";
+        self.hash = 0;
+    }
+}

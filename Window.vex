@@ -1,0 +1,408 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.lang.ObjC
+
+
+/**
+ * Native macOS desktop window backed by a plain `CALayer` (zero `CAMetalLayer`,
+ * zero private `MTLDevice` or `MTLCommandQueue`), authored in pure Vex over
+ * `vex.lang.ObjC`.
+ *
+ * Use `Window` paired with `GraphicsSurface` inside `Frame` to present raw
+ * ping-pong `IOSurface` frames with exact pixel geometry and synchronous resize
+ * commits.
+ *
+ * How it works: `construct` initializes `NSApplication`, allocates a titled
+ * resizable `NSWindow` (`styleMask = 15`), attaches a plain `CALayer` configured
+ * with `kCAGravityTopLeft`, exact `backingScaleFactor`, `opaque = YES`, and
+ * disabled implicit CoreAnimation actions onto `contentView`. `poll()` drains up
+ * to 256 pending `NSEvent` messages per call and records `didResize` whenever
+ * logical bounds or Retina scale change so `Frame` / `GraphicsSurface` can
+ * reallocate and flush synchronously on every resize step.
+ *
+ * Memory, Ownership & `#hotcode`: owns retained Objective-C handles (`nsWindow`,
+ * `layer`). All GPU device/queue ownership lives in the process-wide
+ * `GraphicsDevice.shared()` singleton, never inside `Window`. `width`, `height`,
+ * `pixelWidth`, `pixelHeight`, `scale`, `isOpen`, `didResize`, `layerHandle`,
+ * `contentViewHandle`, and `nsWindowHandle` are O(1) `#hotcode`-safe getters.
+ * Always call `Window.close(win)` before `deconstruct(win)`; `close(self)` is
+ * idempotent.
+ *
+ * Scope and Limitations:
+ * - macOS-only (`NSApplication`, `NSWindow`, `CALayer`); fails silently on
+ *   non-Apple hosts or headless sessions without an AppKit display server,
+ *   leaving `isOpen == false`.
+ * - `poll()` drains at most 256 events per call; heavy event bursts span
+ *   multiple ticks.
+ * - Single-threaded main-thread AppKit contract; must be constructed and polled
+ *   on the main UI thread.
+ *
+ * Example:
+ * ```vex
+ * Window win = Window("Darling", (u32) 960, (u32) 600);
+ * GraphicsSurface surf = GraphicsSurface(Window.layerHandle(win), Window.width(win), Window.height(win), Window.scale(win));
+ * while (Window.poll(win)) {
+ *     if (Window.didResize(win)) {
+ *         GraphicsSurface.resize(surf, Window.width(win), Window.height(win), Window.scale(win));
+ *     }
+ * }
+ * GraphicsSurface.close(surf);
+ * deconstruct(surf);
+ * Window.close(win);
+ * deconstruct(win);
+ * ```
+ *
+ * @field nsApp           borrowed `NSApplication` shared instance handle
+ * @field nsWindow        retained `NSWindow` handle (`0` after `close`)
+ * @field contentView     borrowed `NSView` content view handle
+ * @field layer           retained plain `CALayer` handle (never `CAMetalLayer`)
+ * @field logicalW        current logical width in points
+ * @field logicalH        current logical height in points
+ * @field backingScale    current display backing scale factor
+ * @field open            true while the window remains open and visible
+ * @field resizedThisTick true when `poll()` observed a bounds or scale change
+ * @see vex.graphics.GraphicsSurface
+ * @see vex.lang.ObjC
+ */
+class Window {
+    struct {
+        u64  nsApp;
+        u64  nsWindow;
+        u64  contentView;
+        u64  layer;
+        u32  logicalW;
+        u32  logicalH;
+        f64  backingScale;
+        bool open;
+        bool resizedThisTick;
+    }
+
+    /**
+     * Creates and displays a titled, resizable native macOS window backed by
+     * a plain `CALayer` configured for zero-stretch raw `IOSurface` presentation.
+     *
+     * @param title  window title bar UTF-8 string
+     * @param width  initial logical width in points (clamped to >= 1)
+     * @param height initial logical height in points (clamped to >= 1)
+     */
+    construct(string title, u32 width, u32 height) {
+        u32 w = width > (u32) 0 ? width : (u32) 640;
+        u32 h = height > (u32) 0 ? height : (u32) 480;
+        self.nsApp = (u64) 0;
+        self.nsWindow = (u64) 0;
+        self.contentView = (u64) 0;
+        self.layer = (u64) 0;
+        self.logicalW = w;
+        self.logicalH = h;
+        self.backingScale = 1.0d;
+        self.open = false;
+        self.resizedThisTick = false;
+
+        u64 pool = ObjC.poolPush();
+
+        u64 clsApp = ObjC.getClass("NSApplication");
+        u64 app = ObjC.send0(clsApp, ObjC.sel("sharedApplication"));
+        if (app == (u64) 0) {
+            ObjC.poolPop(pool);
+            return;
+        }
+        ObjC.sendBool1(app, ObjC.sel("setActivationPolicy:"), (u64) 0);
+
+        u64 clsWin = ObjC.getClass("NSWindow");
+        u64 allocWin = ObjC.send0(clsWin, ObjC.sel("alloc"));
+        u64 styleMask = (u64) 15;
+        u64 backingBuffered = (u64) 2;
+        u64 win = ObjC.sendInitRect(
+            allocWin,
+            ObjC.sel("initWithContentRect:styleMask:backing:defer:"),
+            100.0d, 100.0d, (f64) w, (f64) h,
+            styleMask, backingBuffered, (u64) 0
+        );
+        if (win == (u64) 0) {
+            ObjC.poolPop(pool);
+            return;
+        }
+
+        ObjC.send1(win, ObjC.sel("setReleasedWhenClosed:"), (u64) 0);
+        u64 nsTitle = ObjC.nsString(title);
+        ObjC.send1(win, ObjC.sel("setTitle:"), nsTitle);
+
+        f64 scale = ObjC.sendF64(win, ObjC.sel("backingScaleFactor"));
+        if (scale <= 0.0d) scale = 1.0d;
+
+        u64 view = ObjC.send0(win, ObjC.sel("contentView"));
+
+        u64 clsLayer = ObjC.getClass("CALayer");
+        u64 rawLayer = ObjC.send0(clsLayer, ObjC.sel("layer"));
+        u64 plainLayer = ObjC.retain(rawLayer);
+        if (plainLayer != (u64) 0) {
+            ObjC.send1(plainLayer, ObjC.sel("setContentsGravity:"), ObjC.nsString("topLeft"));
+            ObjC.sendSetF64(plainLayer, ObjC.sel("setContentsScale:"), scale);
+            ObjC.send1(plainLayer, ObjC.sel("setOpaque:"), (u64) 1);
+            u64 clsDict = ObjC.getClass("NSMutableDictionary");
+            u64 clsNull = ObjC.getClass("NSNull");
+            if (clsDict != (u64) 0 && clsNull != (u64) 0) {
+                u64 nsNull = ObjC.send0(clsNull, ObjC.sel("null"));
+                u64 actions = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), (u64) 3);
+                u64 selSet = ObjC.sel("setObject:forKey:");
+                ObjC.send2(actions, selSet, nsNull, ObjC.nsString("contents"));
+                ObjC.send2(actions, selSet, nsNull, ObjC.nsString("bounds"));
+                ObjC.send2(actions, selSet, nsNull, ObjC.nsString("position"));
+                ObjC.send1(plainLayer, ObjC.sel("setActions:"), actions);
+            }
+            if (view != (u64) 0) {
+                ObjC.send1(view, ObjC.sel("setLayer:"), plainLayer);
+                ObjC.send1(view, ObjC.sel("setWantsLayer:"), (u64) 1);
+            }
+        }
+
+        ObjC.send0(win, ObjC.sel("center"));
+        ObjC.send1(win, ObjC.sel("makeKeyAndOrderFront:"), (u64) 0);
+        ObjC.send1(app, ObjC.sel("activateIgnoringOtherApps:"), (u64) 1);
+        ObjC.send0(app, ObjC.sel("finishLaunching"));
+
+        self.nsApp = app;
+        self.nsWindow = win;
+        self.contentView = view;
+        self.layer = plainLayer;
+        self.backingScale = scale;
+        self.open = true;
+        self.resizedThisTick = false;
+
+        ObjC.poolPop(pool);
+    }
+
+    /**
+     * Pumps all pending AppKit events without blocking and refreshes the
+     * window's open state, logical dimensions, Retina scale, and `didResize` flag.
+     *
+     * @param self window instance handle
+     * @return `true` while the window remains open, `false` once closed
+     */
+    bool poll(self) {
+        self.resizedThisTick = false;
+        if (!self.open || self.nsApp == (u64) 0 || self.nsWindow == (u64) 0) {
+            return false;
+        }
+        u64 pool = ObjC.poolPush();
+        u64 mode = ObjC.nsString("kCFRunLoopDefaultMode");
+        u64 selNext = ObjC.sel("nextEventMatchingMask:untilDate:inMode:dequeue:");
+        u64 selSend = ObjC.sel("sendEvent:");
+        u64 maskAny = (u64) -1;
+
+        u32 drained = (u32) 0;
+        while (drained < (u32) 256) {
+            u64 ev = ObjC.send4(self.nsApp, selNext, maskAny, (u64) 0, mode, (u64) 1);
+            if (ev == (u64) 0) break;
+            ObjC.send1(self.nsApp, selSend, ev);
+            drained = drained + (u32) 1;
+        }
+        ObjC.send0(self.nsApp, ObjC.sel("updateWindows"));
+
+        bool visible = ObjC.sendBool0(self.nsWindow, ObjC.sel("isVisible"));
+        if (!visible) {
+            self.open = false;
+            ObjC.poolPop(pool);
+            return false;
+        }
+
+        if (self.contentView != (u64) 0) {
+            vec4<f64> bounds = ObjC.sendRect(self.contentView, ObjC.sel("bounds"));
+            f64 scale = ObjC.sendF64(self.nsWindow, ObjC.sel("backingScaleFactor"));
+            if (scale <= 0.0d) scale = 1.0d;
+            u32 bw = bounds.z > 1.0d ? (u32) bounds.z : (u32) 1;
+            u32 bh = bounds.w > 1.0d ? (u32) bounds.w : (u32) 1;
+            f64 scaleDiff = scale - self.backingScale;
+            bool scaleChanged = scaleDiff > 0.001d || scaleDiff < -0.001d;
+            if (bw != self.logicalW || bh != self.logicalH || scaleChanged) {
+                self.logicalW = bw;
+                self.logicalH = bh;
+                self.backingScale = scale;
+                self.resizedThisTick = true;
+                if (self.layer != (u64) 0) {
+                    ObjC.sendSetF64(self.layer, ObjC.sel("setContentsScale:"), scale);
+                }
+            }
+        }
+
+        ObjC.poolPop(pool);
+        return self.open;
+    }
+
+    /**
+     * Updates the window title bar text.
+     *
+     * @param self  window instance handle
+     * @param title new UTF-8 title string
+     */
+    fn setTitle(self, string title) {
+        if (!self.open || self.nsWindow == (u64) 0) return;
+        u64 pool = ObjC.poolPush();
+        u64 nsTitle = ObjC.nsString(title);
+        ObjC.send1(self.nsWindow, ObjC.sel("setTitle:"), nsTitle);
+        ObjC.poolPop(pool);
+    }
+
+    /**
+     * Returns the current logical content width in points.
+     *
+     * @param self window instance handle
+     * @return logical width in points
+     */
+    #hotcode
+    #getter
+    u32 width(self) {
+        return self.logicalW;
+    }
+
+    /**
+     * Returns the current logical content height in points.
+     *
+     * @param self window instance handle
+     * @return logical height in points
+     */
+    #hotcode
+    #getter
+    u32 height(self) {
+        return self.logicalH;
+    }
+
+    /**
+     * Returns the current physical pixel width (`round(width * scale)`).
+     *
+     * @param self window instance handle
+     * @return physical width in pixels
+     */
+    #hotcode
+    #getter
+    u32 pixelWidth(self) {
+        f64 raw = (f64) self.logicalW * self.backingScale + 0.5d;
+        return raw >= 1.0d ? (u32) raw : (u32) 1;
+    }
+
+    /**
+     * Returns the current physical pixel height (`round(height * scale)`).
+     *
+     * @param self window instance handle
+     * @return physical height in pixels
+     */
+    #hotcode
+    #getter
+    u32 pixelHeight(self) {
+        f64 raw = (f64) self.logicalH * self.backingScale + 0.5d;
+        return raw >= 1.0d ? (u32) raw : (u32) 1;
+    }
+
+    /**
+     * Returns the current backing scale factor (e.g. `2.0d` on Retina displays).
+     *
+     * @param self window instance handle
+     * @return display backing scale factor
+     */
+    #hotcode
+    #getter
+    f64 scale(self) {
+        return self.backingScale;
+    }
+
+    /**
+     * Returns whether the native window is currently open.
+     *
+     * @param self window instance handle
+     * @return `true` if open, `false` if closed
+     */
+    #hotcode
+    #getter
+    bool isOpen(self) {
+        return self.open;
+    }
+
+    /**
+     * Returns true when the most recent `poll()` detected a size or scale change.
+     *
+     * @param self window instance handle
+     * @return `true` if resized on the last poll tick
+     */
+    #hotcode
+    #getter
+    bool didResize(self) {
+        return self.resizedThisTick;
+    }
+
+    /**
+     * Returns the raw plain `CALayer` pointer handle for `GraphicsSurface`.
+     *
+     * @param self window instance handle
+     * @return opaque `CALayer*` handle as `u64`
+     */
+    #hotcode
+    #getter
+    u64 layerHandle(self) {
+        return self.layer;
+    }
+
+    /**
+     * Returns the borrowed `NSView` content view pointer handle.
+     *
+     * @param self window instance handle
+     * @return opaque `NSView*` handle as `u64`
+     */
+    #hotcode
+    #getter
+    u64 contentViewHandle(self) {
+        return self.contentView;
+    }
+
+    /**
+     * Returns the retained `NSWindow` pointer handle.
+     *
+     * @param self window instance handle
+     * @return opaque `NSWindow*` handle as `u64`
+     */
+    #hotcode
+    #getter
+    u64 nsWindowHandle(self) {
+        return self.nsWindow;
+    }
+
+    /**
+     * Closes the native window and releases all retained Objective-C handles.
+     * Safe to call more than once.
+     *
+     * @param self window instance handle
+     */
+    fn close(self) {
+        self.open = false;
+        self.resizedThisTick = false;
+        u64 pool = ObjC.poolPush();
+        if (self.nsWindow != (u64) 0) {
+            ObjC.send0(self.nsWindow, ObjC.sel("close"));
+            ObjC.release(self.nsWindow);
+            self.nsWindow = (u64) 0;
+        }
+        if (self.layer != (u64) 0) {
+            ObjC.release(self.layer);
+            self.layer = (u64) 0;
+        }
+        self.contentView = (u64) 0;
+        ObjC.poolPop(pool);
+    }
+}

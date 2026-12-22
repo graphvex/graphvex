@@ -1,0 +1,403 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.lang.Math
+
+/**
+ * Standard named Crayola palette and color-space conversion utilities for the
+ * built-in `color` (16-byte linear RGBA) and `rgba8` (4-byte packed `0xRRGGBBAA`)
+ * primitives.
+ *
+ * Use `Color` for named color constants, channel clamping (`clamp01`), packing
+ * between `color` and `rgba8`, converting from HSV / CMYK / OKLCH, linear
+ * interpolation (`lerp`), and Rec. 709 `luminance`.
+ *
+ * How it works: exposes `#final color` palette constants initialized from
+ * `0xRRGGBBAA` hex literals alongside stateless `#hotcode` pure functions.
+ * `fromHSV`, `fromCMYK`, `fromOKLCH`, and `lerp` clamp output channels into
+ * `[0.0f, 1.0f]` via `Color.clamp01`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class -- zero runtime
+ * allocations (`#hotcode`-safe across every method). Never instantiated or
+ * deconstructed.
+ *
+ * Scope and Limitations:
+ * - `rgba`, `rgb`, `fromHSV`, `fromCMYK`, `fromOKLCH`, and `lerp` clamp all
+ *   output channels to `[0.0f, 1.0f]` -- out-of-gamut HDR or wide-gamut OKLCH
+ *   colors are clipped to sRGB `[0, 1]`.
+ * - `rgba8` and `fromRgba8` convert directly via cast between 16-byte `color`
+ *   and 4-byte `0xRRGGBBAA` `rgba8`.
+ * - `luminance(c)` assumes linear RGB channels (`0.2126*r + 0.7152*g + 0.0722*b`).
+ *
+ * Example:
+ * ```vex
+ * #import vex.graphics.Color
+ *
+ * color c = Color.fromHSV(210.0f, 0.8f, 0.9f, 1.0f);
+ * rgba8 px = Color.rgba8(Color.cerulean);
+ * color mixed = Color.lerp(Color.scarlet, Color.white, 0.5f);
+ * ```
+ *
+ * @see vex.primitive.Primitive
+ * @see vex.graphics.PixelFormat
+ */
+class Color {
+
+    #final color transparent = TRANSPARENT = 0x00000000;
+    #final color white = WHITE = 0xFFFFFFFF;
+    #final color black = BLACK = 0x000000FF;
+    #final color red = RED = 0xEE204DFF;
+    #final color green = GREEN = 0x1CAC78FF;
+    #final color blue = BLUE = 0x1F75FEFF;
+    #final color yellow = YELLOW = 0xFCE883FF;
+    #final color orange = ORANGE = 0xFF7538FF;
+    #final color purple = PURPLE = 0x926EAEFF;
+    #final color cyan = CYAN = 0x00FFFFFF;
+    #final color magenta = MAGENTA = 0xF664AFFF;
+    #final color gray = GRAY = 0x95918CFF;
+    #final color silver = SILVER = 0xCDC5C2FF;
+
+    #final color almond = 0xEFDECDFF;
+    #final color antiqueBrass = 0xCD9575FF;
+    #final color apricot = 0xFDD9B5FF;
+    #final color aquamarine = 0x78DBE2FF;
+    #final color asparagus = 0x87A96BFF;
+    #final color atomicTangerine = 0xFFA474FF;
+    #final color bananaMania = 0xFAE7B5FF;
+    #final color beaver = 0x9F8170FF;
+    #final color bittersweet = 0xFD7C6EFF;
+    #final color blizzardBlue = 0xACE5EEFF;
+    #final color blueBell = 0xA2A2D0FF;
+    #final color blueGray = 0x6699CCFF;
+    #final color blueGreen = 0x0D98BAFF;
+    #final color blueViolet = 0x7366BDFF;
+    #final color blush = 0xDE5D83FF;
+    #final color brickRed = 0xCB4154FF;
+    #final color brown = 0xB4674DFF;
+    #final color burntOrange = 0xFF7F49FF;
+    #final color burntSienna = 0xEA7E5DFF;
+    #final color cadetBlue = 0xB0B7C6FF;
+    #final color canary = 0xFFFF99FF;
+    #final color caribbeanGreen = 0x1CD3A2FF;
+    #final color carnationPink = 0xFFAACCFF;
+    #final color cerise = 0xDD4492FF;
+    #final color cerulean = 0x1DACD6FF;
+    #final color chestnut = 0xBC5D58FF;
+    #final color copper = 0xDD9475FF;
+    #final color cornflower = 0x9ACEEBFF;
+    #final color cottonCandy = 0xFFBCD9FF;
+    #final color cranberry = 0xDB5079FF;
+    #final color crimson = 0xDC143CFF;
+    #final color dandelion = 0xFDDB6DFF;
+    #final color denim = 0x2B6CC4FF;
+    #final color desertSand = 0xEFCDB8FF;
+    #final color eggplant = 0x6E5160FF;
+    #final color electricLime = 0xCEFF1DFF;
+    #final color fern = 0x71BC78FF;
+    #final color forestGreen = 0x6DAE81FF;
+    #final color fuchsia = 0xC364C5FF;
+    #final color fuzzyWuzzy = 0xCC6666FF;
+    #final color gold = 0xE7C697FF;
+    #final color goldenrod = 0xFCD975FF;
+    #final color grannySmithApple = 0xA8E4A0FF;
+    #final color greenBlue = 0x1164B4FF;
+    #final color greenYellow = 0xF0E891FF;
+    #final color hotMagenta = 0xFF1DCEFF;
+    #final color inchworm = 0xB2EC5DFF;
+    #final color indigo = 0x5D76CBFF;
+    #final color jazzberryJam = 0xCA3767FF;
+    #final color jungleGreen = 0x3BB08FFF;
+    #final color laserLemon = 0xFEFE22FF;
+    #final color lavender = 0xFCB4D5FF;
+    #final color lemonYellow = 0xFFF44FFF;
+    #final color macaroniAndCheese = 0xFFBD88FF;
+    #final color magicMint = 0xAAF0D1FF;
+    #final color mahogany = 0xCD4A4CFF;
+    #final color maize = 0xEDD19CFF;
+    #final color manatee = 0x979AAAFF;
+    #final color mangoTango = 0xFF8243FF;
+    #final color maroon = 0xC8385AFF;
+    #final color mauvelous = 0xEF98AAFF;
+    #final color melon = 0xFDBCB4FF;
+    #final color midnightBlue = 0x1A4876FF;
+    #final color mountainMeadow = 0x30BA8FFF;
+    #final color mulberry = 0xC54B8CFF;
+    #final color navyBlue = 0x1974D2FF;
+    #final color neonCarrot = 0xFFA343FF;
+    #final color oliveGreen = 0xBAB86CFF;
+    #final color orangeRed = 0xFF2B2BFF;
+    #final color orangeYellow = 0xF8D568FF;
+    #final color orchid = 0xE6A8D7FF;
+    #final color outerSpace = 0x414A4CFF;
+    #final color outrageousOrange = 0xFF6E4AFF;
+    #final color pacificBlue = 0x1CA9C9FF;
+    #final color peach = 0xFFCFABFF;
+    #final color periwinkle = 0xC5D0E6FF;
+    #final color piggyPink = 0xFDDDE6FF;
+    #final color pineGreen = 0x158078FF;
+    #final color pinkFlamingo = 0xFC74FDFF;
+    #final color pinkSherbert = 0xF78FA7FF;
+    #final color plum = 0x8E4585FF;
+    #final color purpleHeart = 0x7442C8FF;
+    #final color purpleMountainsMajesty = 0x9D81BAFF;
+    #final color purplePizzazz = 0xFE4EDAFF;
+    #final color radicalRed = 0xFF496CFF;
+    #final color rawSienna = 0xD68A59FF;
+    #final color rawUmber = 0x714B23FF;
+    #final color razzleDazzleRose = 0xFF48D0FF;
+    #final color razzmatazz = 0xE3256BFF;
+    #final color redOrange = 0xFF5349FF;
+    #final color redViolet = 0xC0448FFF;
+    #final color robinEggBlue = 0x1FCECBFF;
+    #final color royalPurple = 0x7851A9FF;
+    #final color salmon = 0xFF9BAAFF;
+    #final color scarlet = 0xFC2847FF;
+    #final color screaminGreen = 0x76FF7AFF;
+    #final color seaGreen = 0x9FE2BFFF;
+    #final color sepia = 0xA5694FFF;
+    #final color shadow = 0x8A795DFF;
+    #final color shamrock = 0x45CEA2FF;
+    #final color shockingPink = 0xFB7EFDFF;
+    #final color skyBlue = 0x80DAEBFF;
+    #final color springGreen = 0xECEABEFF;
+    #final color sunglow = 0xFFCF48FF;
+    #final color sunsetOrange = 0xFD5E53FF;
+    #final color warmTan = 0xFAA76CFF;
+    #final color tealBlue = 0x18A7B5FF;
+    #final color thistle = 0xEBC7DFFF;
+    #final color tickleMePink = 0xFC89ACFF;
+    #final color timberwolf = 0xDBD7D2FF;
+    #final color tropicalRainForest = 0x17806DFF;
+    #final color tumbleweed = 0xDEAA88FF;
+    #final color turquoiseBlue = 0x77DDE7FF;
+    #final color unmellowYellow = 0xFFFF66FF;
+    #final color violet = 0x926EAEFF;
+    #final color violetBlue = 0x324AB2FF;
+    #final color violetRed = 0xF75394FF;
+    #final color vividTangerine = 0xFFA089FF;
+    #final color vividViolet = 0x8F509DFF;
+    #final color wildBlueYonder = 0xA2ADD0FF;
+    #final color wildStrawberry = 0xFF43A4FF;
+    #final color wildWatermelon = 0xFC6C85FF;
+    #final color wisteria = 0xCDA4DEFF;
+    #final color yellowGreen = 0xC5E384FF;
+    #final color yellowOrange = 0xFFAE42FF;
+
+    /**
+     * Clamps a floating-point channel value to the `[0.0f, 1.0f]` unit range.
+     *
+     * @param x input channel value
+     * @return clamped value in `[0.0f, 1.0f]`
+     */
+    #hotcode
+    f32 clamp01(f32 x) {
+        if (x < 0.0f) {
+            return 0.0f;
+        }
+        if (x > 1.0f) {
+            return 1.0f;
+        }
+        return x;
+    }
+
+    /**
+     * Constructs a 16-byte `color` from normalized `[0.0f, 1.0f]` RGBA channels.
+     *
+     * @param r red channel
+     * @param g green channel
+     * @param b blue channel
+     * @param a alpha channel
+     * @return constructed `color`
+     */
+    #hotcode
+    color rgba(f32 r, f32 g, f32 b, f32 a) {
+        color out = 0x000000FF;
+        out.r = Color.clamp01(r);
+        out.g = Color.clamp01(g);
+        out.b = Color.clamp01(b);
+        out.a = Color.clamp01(a);
+        return out;
+    }
+
+    /**
+     * Constructs an opaque 16-byte `color` from normalized RGB channels (`a = 1.0f`).
+     *
+     * @param r red channel
+     * @param g green channel
+     * @param b blue channel
+     * @return opaque `color`
+     */
+    #hotcode
+    color rgb(f32 r, f32 g, f32 b) {
+        return Color.rgba(r, g, b, 1.0f);
+    }
+
+    /**
+     * Packs a 16-byte `color` into a 4-byte `rgba8` (`0xRRGGBBAA`) pixel.
+     *
+     * @param c source `color`
+     * @return packed `rgba8` value
+     */
+    #hotcode
+    rgba8 rgba8(color c) {
+        return (rgba8) c;
+    }
+
+    /**
+     * Unpacks a 4-byte `rgba8` pixel into a 16-byte `color`.
+     *
+     * @param px packed `rgba8` value
+     * @return expanded `color`
+     */
+    #hotcode
+    color fromRgba8(rgba8 px) {
+        return (color) px;
+    }
+
+    /**
+     * Converts HSV (`h` in degrees `[0, 360)`, `s` and `v` in `[0, 1]`) plus alpha
+     * into a 16-byte `color`.
+     *
+     * @param h hue in degrees
+     * @param s saturation in `[0, 1]`
+     * @param v value/brightness in `[0, 1]`
+     * @param a alpha in `[0, 1]`
+     * @return converted `color`
+     */
+    #hotcode
+    color fromHSV(f32 h, f32 s, f32 v, f32 a) {
+        f32 sc = Color.clamp01(s);
+        f32 vc = Color.clamp01(v);
+        f32 c = vc * sc;
+        f32 hue = h;
+        while (hue < 0.0f) {
+            hue = hue + 360.0f;
+        }
+        while (hue >= 360.0f) {
+            hue = hue - 360.0f;
+        }
+        f32 h60 = hue / 60.0f;
+        f32 mod2 = h60;
+        while (mod2 >= 2.0f) {
+            mod2 = mod2 - 2.0f;
+        }
+        f32 diff = mod2 - 1.0f;
+        if (diff < 0.0f) {
+            diff = -diff;
+        }
+        f32 x = c * (1.0f - diff);
+        f32 m = vc - c;
+        if (h60 < 1.0f) {
+            return Color.rgba(c + m, x + m, m, a);
+        }
+        if (h60 < 2.0f) {
+            return Color.rgba(x + m, c + m, m, a);
+        }
+        if (h60 < 3.0f) {
+            return Color.rgba(m, c + m, x + m, a);
+        }
+        if (h60 < 4.0f) {
+            return Color.rgba(m, x + m, c + m, a);
+        }
+        if (h60 < 5.0f) {
+            return Color.rgba(x + m, m, c + m, a);
+        }
+        return Color.rgba(c + m, m, x + m, a);
+    }
+
+    /**
+     * Converts CMYK (`c`, `m`, `y`, `k` in `[0, 1]`) plus alpha into a 16-byte `color`.
+     *
+     * @param c cyan in `[0, 1]`
+     * @param m magenta in `[0, 1]`
+     * @param y yellow in `[0, 1]`
+     * @param k key/black in `[0, 1]`
+     * @param a alpha in `[0, 1]`
+     * @return converted `color`
+     */
+    #hotcode
+    color fromCMYK(f32 c, f32 m, f32 y, f32 k, f32 a) {
+        f32 invK = 1.0f - Color.clamp01(k);
+        f32 r = (1.0f - Color.clamp01(c)) * invK;
+        f32 g = (1.0f - Color.clamp01(m)) * invK;
+        f32 b = (1.0f - Color.clamp01(y)) * invK;
+        return Color.rgba(r, g, b, a);
+    }
+
+    /**
+     * Converts perceptual OKLCH (`l` in `[0, 1]`, `c >= 0`, `hRad` in radians) plus
+     * alpha into a clamped linear sRGB `color`.
+     *
+     * @param l    perceived lightness in `[0, 1]`
+     * @param c    chroma (`>= 0`)
+     * @param hRad hue angle in radians
+     * @param a    alpha in `[0, 1]`
+     * @return converted `color`
+     */
+    #hotcode
+    color fromOKLCH(f32 l, f32 c, f32 hRad, f32 a) {
+        f32 oa = c * (f32) Math.cos((f64) hRad);
+        f32 ob = c * (f32) Math.sin((f64) hRad);
+
+        f32 l_ = l + 0.3963377774f * oa + 0.2158037573f * ob;
+        f32 m_ = l - 0.1055613458f * oa - 0.0638541728f * ob;
+        f32 s_ = l - 0.0894841775f * oa - 1.2914855480f * ob;
+
+        f32 l3 = l_ * l_ * l_;
+        f32 m3 = m_ * m_ * m_;
+        f32 s3 = s_ * s_ * s_;
+
+        f32 r = 4.0767416621f * l3 - 3.3077115913f * m3 + 0.2309699292f * s3;
+        f32 g = -1.2684380046f * l3 + 2.6097574011f * m3 - 0.3413193965f * s3;
+        f32 b = -0.0041960863f * l3 - 0.7034186147f * m3 + 1.7076147010f * s3;
+        return Color.rgba(r, g, b, a);
+    }
+
+    /**
+     * Linearly interpolates between two colors by `t` in `[0.0f, 1.0f]`.
+     *
+     * @param a start color
+     * @param b end color
+     * @param t blend factor
+     * @return interpolated `color`
+     */
+    #hotcode
+    color lerp(color a, color b, f32 t) {
+        f32 tc = Color.clamp01(t);
+        f32 inv = 1.0f - tc;
+        return Color.rgba(
+            a.r * inv + b.r * tc,
+            a.g * inv + b.g * tc,
+            a.b * inv + b.b * tc,
+            a.a * inv + b.a * tc
+        );
+    }
+
+    /**
+     * Computes Rec. 709 relative luminance for a `color`.
+     *
+     * @param c source `color`
+     * @return relative luminance in `[0.0f, 1.0f]`
+     */
+    #hotcode
+    f32 luminance(color c) {
+        return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+    }
+}

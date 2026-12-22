@@ -1,0 +1,843 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.FragmentCompute
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GraphicsBuffer
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.GraphicsImage
+#import vex.graphics.GraphicsSurface
+#import vex.graphics.PixelFormat
+#import vex.graphics.VertexCompute
+#import vex.graphics.backing.BackingImage
+#import vex.graphics.native.Metal
+#import vex.re.SpinLock
+#import vex.re.StringBuilder
+
+/**
+ * Process-wide static GPU render pipeline and single-pass MRT utility (`GraphicsRenderer`).
+ *
+ * Use `GraphicsRenderer` directly without instantiating it: bind one `VertexCompute` stage
+ * and 1 to 8 paired `FragmentCompute` targets (`mousePick`, `specular`, `normals`, color,
+ * etc.), then call `GraphicsRenderer.render(...)` to execute all targets in one hardware
+ * multiple-render-target (MRT) pass on the shared `GraphicsDevice` command queue.
+ *
+ * How it works:
+ * - Backed by the process-wide `GraphicsDevice.shared()` (1 `MTLCommandQueue` per process
+ *   on macOS, avoiding expensive per-renderer queue allocation).
+ * - Protects its 64-entry compiled render PSO cache with a `SpinLock` keyed by
+ *   `(vertexHash, fragmentHashes, attachmentFormats, blendModes, hasBounds)` so steady-state
+ *   frames hit the cache in O(1) with zero shader recompilation.
+ * - When multiple `FragmentCompute` stages are bound (or bounded rendering is active),
+ *   synthesizes a merged MSL MRT fragment entry (`_vex_mrt_frag`) writing `[[color(0..N-1)]]`
+ *   and optionally clipping pixels outside the active `bounds` rectangle (`(x, y, w, h)`).
+ * - Acquires `BackingImage.beginWrite` on every bound target before drawing and releases
+ *   them via `BackingImage.endWrite` afterward, rejecting aliased duplicate targets cleanly.
+ * - Image-to-image and image-to-surface region blits (`scissor`) live on `GraphicsImage`,
+ *   not on `GraphicsRenderer`; optional bounded rendering is supported directly via
+ *   `render(vertexCount, x, y, width, height)` or `render(vertexCount, bounds)`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless/utility class (no `construct`, never instantiated). Compiled `MTLRenderPipelineState`
+ * handles live in the module-level 64-slot cache and can be purged via `clearPipelineCache()`.
+ * `drawCount()` and `pipelineCacheCount()` are O(1) (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - At most 8 simultaneous `FragmentCompute` attachments per MRT render pass.
+ * - At most 7 user vertex/fragment `GraphicsBuffer` slots (`0..6`); fragment slot `7` is
+ *   reserved internally for the 16-byte render-bounds uniform buffer.
+ * - Render execution currently targets Apple Metal directly; Vulkan render-pass execution
+ *   returns `false` until the Vulkan render-pass shim is wired.
+ *
+ * Example:
+ * ```vex
+ * GraphicsRenderer.setVertexCompute(vert);
+ * GraphicsRenderer.setFragmentCompute(pickFrag, specFrag, normFrag);
+ * GraphicsRenderer.render(3);
+ * GraphicsRenderer.render(3, 0, 0, 320, 240);
+ * ```
+ *
+ * @see vex.graphics.VertexCompute
+ * @see vex.graphics.FragmentCompute
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.GraphicsSurface
+ */
+class GraphicsRenderer {
+    /**
+     * Maximum number of simultaneous MRT fragment attachments per render pass.
+     */
+    #final u32 MAX_FRAGMENTS = 8;
+
+    /**
+     * Maximum number of user-bindable vertex or fragment buffer slots (`0..6`; slot 7 reserved).
+     */
+    #final u32 MAX_USER_BUFFERS = 7;
+
+    /**
+     * Maximum number of compiled render pipelines retained in the process-wide PSO cache.
+     */
+    #final u32 PSO_CACHE_CAP = 64;
+
+    /**
+     * Primitive topology: individual points (`MTLPrimitiveTypePoint`).
+     */
+    #final u32 TOPOLOGY_POINT = 0;
+
+    /**
+     * Primitive topology: line segments (`MTLPrimitiveTypeLine`).
+     */
+    #final u32 TOPOLOGY_LINE = 1;
+
+    /**
+     * Primitive topology: connected line strip (`MTLPrimitiveTypeLineStrip`).
+     */
+    #final u32 TOPOLOGY_LINE_STRIP = 2;
+
+    /**
+     * Primitive topology: independent triangles (`MTLPrimitiveTypeTriangle`, default).
+     */
+    #final u32 TOPOLOGY_TRIANGLE = 3;
+
+    /**
+     * Primitive topology: connected triangle strip (`MTLPrimitiveTypeTriangleStrip`).
+     */
+    #final u32 TOPOLOGY_TRIANGLE_STRIP = 4;
+
+    bool stateInit = false;
+    SpinLock psoLock;
+    array<u64> psoKeys;
+    array<u64> psoHandles;
+    u32 psoCount = 0;
+    u32 psoNextEvict = 0;
+
+    VertexCompute activeVertex;
+    array<FragmentCompute> activeFrags;
+    u32 activeFragCount = 0;
+
+    array<u64> activeVertBufs;
+    array<u64> activeFragBufs;
+    u32 activeTopology = 3;
+
+    bool hasViewport = false;
+    u32 vpX = 0;
+    u32 vpY = 0;
+    u32 vpW = 0;
+    u32 vpH = 0;
+
+    bool hasBounds = false;
+    u32 bndX = 0;
+    u32 bndY = 0;
+    u32 bndW = 0;
+    u32 bndH = 0;
+
+    u64 boundsBufHandle = 0;
+    u64 totalDraws = 0;
+
+    private fn ensureStateInit() {
+        if (stateInit) return;
+        stateInit = true;
+        psoLock = SpinLock();
+        psoKeys = Array((u64) PSO_CACHE_CAP);
+        psoHandles = Array((u64) PSO_CACHE_CAP);
+        psoCount = 0;
+        psoNextEvict = 0;
+        activeVertex = null;
+        activeFrags = Array((u64) MAX_FRAGMENTS);
+        activeFragCount = 0;
+        activeVertBufs = Array(8);
+        activeFragBufs = Array(8);
+        activeTopology = TOPOLOGY_TRIANGLE;
+        hasViewport = false;
+        hasBounds = false;
+        boundsBufHandle = 0;
+        totalDraws = 0;
+    }
+
+    private u64 mixHash(u64 h, u64 v) {
+        return (h ^ v) * 1099511628211;
+    }
+
+    private u64 computePipelineKey(
+        VertexCompute vc,
+        u32 fragCount,
+        u32[] formats,
+        u32[] blends,
+        bool bounded
+    ) {
+        u64 h = 14695981039346656037;
+        h = mixHash(h, VertexCompute.sourceHash(vc));
+        h = mixHash(h, (u64) fragCount);
+        h = mixHash(h, bounded ? 1 : 0);
+        for (u32 i : [0, fragCount]) {
+            if ((bytes) i < formats.len && (bytes) i < blends.len) {
+                FragmentCompute fc = activeFrags[i];
+                h = mixHash(h, FragmentCompute.sourceHash(fc));
+                h = mixHash(h, (u64) formats[i]);
+                h = mixHash(h, (u64) blends[i]);
+            }
+        }
+        return h;
+    }
+
+    private u64 lookupPso(u64 key) {
+        if (!SpinLock.tryLock(psoLock, 100000)) return 0;
+        u64 found = 0;
+        for (u32 i : [0, psoCount]) {
+            if (psoKeys[i] == key) {
+                found = psoHandles[i];
+                break;
+            }
+        }
+        SpinLock.unlock(psoLock);
+        return found;
+    }
+
+    private fn storePso(u64 key, u64 handle) {
+        if (handle == 0) return;
+        if (!SpinLock.tryLock(psoLock, 100000)) return;
+        for (u32 i : [0, psoCount]) {
+            if (psoKeys[i] == key) {
+                SpinLock.unlock(psoLock);
+                return;
+            }
+        }
+        if (psoCount < PSO_CACHE_CAP) {
+            psoKeys[psoCount] = key;
+            psoHandles[psoCount] = handle;
+            psoCount = psoCount + 1;
+        } else {
+            u32 evict = psoNextEvict % PSO_CACHE_CAP;
+            psoNextEvict = psoNextEvict + 1;
+            u64 old = psoHandles[evict];
+            psoKeys[evict] = key;
+            psoHandles[evict] = handle;
+            if (old != 0) Metal.renderPipelineDestroy(old);
+        }
+        SpinLock.unlock(psoLock);
+    }
+
+    private string buildMergedMsl(VertexCompute vc, u32 fragCount, bool bounded) {
+        StringBuilder sb = StringBuilder(2048);
+        StringBuilder.append(sb, VertexCompute.mslSource(vc));
+        StringBuilder.append(sb, "\n");
+        for (u32 i : [0, fragCount]) {
+            FragmentCompute fc = activeFrags[i];
+            StringBuilder.append(sb, FragmentCompute.mslSource(fc));
+            StringBuilder.append(sb, "\n");
+        }
+        if (fragCount > 1 || bounded) {
+            StringBuilder.append(sb, "struct _VexMrtOut {\n");
+            for (u32 i : [0, fragCount]) {
+                StringBuilder.append(sb, "    float4 c");
+                StringBuilder.appendU64(sb, (u64) i);
+                StringBuilder.append(sb, " [[color(");
+                StringBuilder.appendU64(sb, (u64) i);
+                StringBuilder.append(sb, ")]];\n");
+            }
+            StringBuilder.append(sb, "};\n");
+            StringBuilder.append(sb, "fragment _VexMrtOut _vex_mrt_frag(float4 _vex_pos [[position]]");
+            if (bounded) {
+                StringBuilder.append(sb, ", constant uint4& _vex_bounds [[buffer(7)]]");
+            }
+            StringBuilder.append(sb, ") {\n");
+            if (bounded) {
+                StringBuilder.append(sb, "    if (_vex_bounds.z > 0u && _vex_bounds.w > 0u) {\n");
+                StringBuilder.append(sb, "        uint _px = (uint)_vex_pos.x;\n");
+                StringBuilder.append(sb, "        uint _py = (uint)_vex_pos.y;\n");
+                StringBuilder.append(sb, "        if (_px < _vex_bounds.x || _py < _vex_bounds.y || _px >= (_vex_bounds.x + _vex_bounds.z) || _py >= (_vex_bounds.y + _vex_bounds.w)) {\n");
+                StringBuilder.append(sb, "            discard_fragment();\n");
+                StringBuilder.append(sb, "        }\n");
+                StringBuilder.append(sb, "    }\n");
+            }
+            StringBuilder.append(sb, "    _VexMrtOut _out;\n");
+            for (u32 i : [0, fragCount]) {
+                FragmentCompute fc = activeFrags[i];
+                StringBuilder.append(sb, "    _out.c");
+                StringBuilder.appendU64(sb, (u64) i);
+                StringBuilder.append(sb, " = ");
+                StringBuilder.append(sb, FragmentCompute.entryName(fc));
+                StringBuilder.append(sb, "_eval(_vex_pos);\n");
+            }
+            StringBuilder.append(sb, "    return _out;\n");
+            StringBuilder.append(sb, "}\n");
+        }
+        string out = StringBuilder.toString(sb);
+        deconstruct(sb);
+        return out;
+    }
+
+    private u64 ensureBoundsBuffer(u64 devHandle, u32 x, u32 y, u32 w, u32 h) {
+        if (boundsBufHandle == 0) {
+            boundsBufHandle = Metal.bufferAlloc(devHandle, 16);
+        }
+        if (boundsBufHandle == 0) return 0;
+        array<u8> raw = Array(16);
+        raw[0] = (u8) (x & 255);
+        raw[1] = (u8) ((x >> 8) & 255);
+        raw[2] = (u8) ((x >> 16) & 255);
+        raw[3] = (u8) ((x >> 24) & 255);
+        raw[4] = (u8) (y & 255);
+        raw[5] = (u8) ((y >> 8) & 255);
+        raw[6] = (u8) ((y >> 16) & 255);
+        raw[7] = (u8) ((y >> 24) & 255);
+        raw[8] = (u8) (w & 255);
+        raw[9] = (u8) ((w >> 8) & 255);
+        raw[10] = (u8) ((w >> 16) & 255);
+        raw[11] = (u8) ((w >> 24) & 255);
+        raw[12] = (u8) (h & 255);
+        raw[13] = (u8) ((h >> 8) & 255);
+        raw[14] = (u8) ((h >> 16) & 255);
+        raw[15] = (u8) ((h >> 24) & 255);
+        Metal.bufferWrite(boundsBufHandle, 0, raw.view(), 0, 16);
+        deconstruct(raw);
+        return boundsBufHandle;
+    }
+
+    private bool executeRender(
+        u32 vertexStart,
+        u32 vertexCount,
+        u32 instanceCount,
+        bool bounded,
+        u32 rx,
+        u32 ry,
+        u32 rw,
+        u32 rh
+    ) {
+        ensureStateInit();
+        if (!activeVertex || !VertexCompute.isOpen(activeVertex)) return false;
+        if (activeFragCount == 0 || vertexCount == 0 || instanceCount == 0) return false;
+
+        GraphicsDevice dev = GraphicsDevice.shared();
+        if (!dev || !GraphicsDevice.isOpen(dev)) {
+            if (dev) deconstruct(dev);
+            return false;
+        }
+        enum backend = GraphicsDevice.backend(dev);
+        u64 devHandle = GraphicsDevice.nativeHandle(dev);
+        deconstruct(dev);
+        if (backend != GraphicsBackend.METAL || devHandle == 0) return false;
+
+        u32 count = activeFragCount;
+        if (count > MAX_FRAGMENTS) count = MAX_FRAGMENTS;
+        array<u64> texHandles = Array(8);
+        array<u32> clearRgbas = Array(8);
+        array<u32> loadClears = Array(8);
+        array<u32> formats = Array(8);
+        array<u32> blends = Array(8);
+        array<BackingImage> lockedBackings = Array(8);
+        u32 lockedCount = 0;
+        bool valid = true;
+
+        for (u32 i : [0, count]) {
+            FragmentCompute fc = activeFrags[i];
+            if (!fc || !FragmentCompute.isOpen(fc)) {
+                valid = false;
+                break;
+            }
+            GraphicsImage img = FragmentCompute.target(fc);
+            BackingImage bk = GraphicsImage.backing(img);
+            if (!bk || !BackingImage.beginWrite(bk)) {
+                valid = false;
+                break;
+            }
+            if (lockedCount < 8) {
+                lockedBackings[lockedCount] = bk;
+                lockedCount = lockedCount + 1;
+            }
+            texHandles[i] = BackingImage.textureHandle(bk);
+            clearRgbas[i] = FragmentCompute.clearRgba(fc);
+            loadClears[i] = FragmentCompute.loadClear(fc) ? 1 : 0;
+            formats[i] = PixelFormat.ordinal(BackingImage.format(bk));
+            blends[i] = FragmentCompute.blendMode(fc);
+        }
+
+        bool ok = false;
+        if (valid) {
+            u64 key = computePipelineKey(activeVertex, count, formats.view(), blends.view(), bounded);
+            u64 pso = lookupPso(key);
+            if (pso == 0) {
+                string merged = buildMergedMsl(activeVertex, count, bounded);
+                string fragEntry = (count > 1 || bounded)
+                    ? "_vex_mrt_frag"
+                    : FragmentCompute.entryName(activeFrags[0]);
+                pso = Metal.renderPipelineCreate(
+                    devHandle,
+                    merged,
+                    VertexCompute.entryName(activeVertex),
+                    fragEntry,
+                    formats.view(),
+                    blends.view(),
+                    count
+                );
+                if (pso != 0) storePso(key, pso);
+            }
+            if (pso != 0) {
+                u32 fbCount = MAX_USER_BUFFERS;
+                if (bounded) {
+                    activeFragBufs[7] = ensureBoundsBuffer(devHandle, rx, ry, rw, rh);
+                    fbCount = 8;
+                } else {
+                    activeFragBufs[7] = 0;
+                }
+                ok = Metal.renderPassDraw(
+                    devHandle,
+                    pso,
+                    texHandles.view(),
+                    clearRgbas.view(),
+                    loadClears.view(),
+                    count,
+                    activeVertBufs.view(),
+                    MAX_USER_BUFFERS,
+                    activeFragBufs.view(),
+                    fbCount,
+                    activeTopology,
+                    vertexStart,
+                    vertexCount,
+                    instanceCount,
+                    true
+                );
+                if (ok) totalDraws = totalDraws + 1;
+            }
+        }
+
+        for (u32 i : [0, lockedCount]) {
+            if (i < 8) BackingImage.endWrite(lockedBackings[i]);
+        }
+        deconstruct(texHandles);
+        deconstruct(clearRgbas);
+        deconstruct(loadClears);
+        deconstruct(formats);
+        deconstruct(blends);
+        deconstruct(lockedBackings);
+        return ok;
+    }
+
+    /**
+     * Binds the active `VertexCompute` stage for subsequent `render(...)` calls.
+     *
+     * @param vert open `VertexCompute` stage
+     */
+    fn setVertexCompute(VertexCompute vert) {
+        ensureStateInit();
+        activeVertex = vert;
+    }
+
+    /**
+     * Binds 1 `FragmentCompute` target for subsequent `render(...)` calls.
+     *
+     * @param f0 attachment 0 (`[[color(0)]]`)
+     */
+    fn setFragmentCompute(FragmentCompute f0) {
+        ensureStateInit();
+        activeFrags[0] = f0;
+        activeFragCount = f0 ? 1 : 0;
+    }
+
+    /**
+     * Binds 2 `FragmentCompute` targets for single-pass MRT rendering.
+     *
+     * @param f0 attachment 0 (`[[color(0)]]`)
+     * @param f1 attachment 1 (`[[color(1)]]`)
+     */
+    #overload
+    fn setFragmentCompute(FragmentCompute f0, FragmentCompute f1) {
+        ensureStateInit();
+        activeFrags[0] = f0;
+        activeFrags[1] = f1;
+        activeFragCount = 2;
+    }
+
+    /**
+     * Binds 3 `FragmentCompute` targets for single-pass MRT rendering.
+     *
+     * @param f0 attachment 0 (`[[color(0)]]`)
+     * @param f1 attachment 1 (`[[color(1)]]`)
+     * @param f2 attachment 2 (`[[color(2)]]`)
+     */
+    #overload
+    fn setFragmentCompute(FragmentCompute f0, FragmentCompute f1, FragmentCompute f2) {
+        ensureStateInit();
+        activeFrags[0] = f0;
+        activeFrags[1] = f1;
+        activeFrags[2] = f2;
+        activeFragCount = 3;
+    }
+
+    /**
+     * Binds 4 `FragmentCompute` targets for single-pass MRT rendering.
+     *
+     * @param f0 attachment 0 (`[[color(0)]]`)
+     * @param f1 attachment 1 (`[[color(1)]]`)
+     * @param f2 attachment 2 (`[[color(2)]]`)
+     * @param f3 attachment 3 (`[[color(3)]]`)
+     */
+    #overload
+    fn setFragmentCompute(FragmentCompute f0, FragmentCompute f1, FragmentCompute f2, FragmentCompute f3) {
+        ensureStateInit();
+        activeFrags[0] = f0;
+        activeFrags[1] = f1;
+        activeFrags[2] = f2;
+        activeFrags[3] = f3;
+        activeFragCount = 4;
+    }
+
+    /**
+     * Binds up to 8 `FragmentCompute` targets from a slice for single-pass MRT rendering.
+     *
+     * @param targets slice of `FragmentCompute` attachments (1..8)
+     */
+    fn setFragmentComputeList(FragmentCompute[] targets) {
+        ensureStateInit();
+        u32 n = (u32) targets.len;
+        if (n > MAX_FRAGMENTS) n = MAX_FRAGMENTS;
+        for (u32 i : [0, n]) {
+            if ((bytes) i < targets.len) activeFrags[i] = targets[i];
+        }
+        activeFragCount = n;
+    }
+
+    /**
+     * Binds a `GraphicsBuffer` at vertex buffer slot `slot` (`0..6`).
+     *
+     * @param slot vertex buffer index (`0..6`)
+     * @param buf  open `GraphicsBuffer` (or `null` to unbind)
+     */
+    fn setVertexBuffer(u32 slot, GraphicsBuffer buf) {
+        ensureStateInit();
+        if (slot >= MAX_USER_BUFFERS) return;
+        activeVertBufs[slot] = buf ? GraphicsBuffer.nativeHandle(buf) : 0;
+    }
+
+    /**
+     * Unbinds all vertex buffer slots (`0..6`).
+     */
+    fn clearVertexBuffers() {
+        ensureStateInit();
+        for (u32 i : [0, MAX_USER_BUFFERS]) {
+            activeVertBufs[i] = 0;
+        }
+    }
+
+    /**
+     * Binds a `GraphicsBuffer` at fragment buffer slot `slot` (`0..6`).
+     *
+     * @param slot fragment buffer index (`0..6`)
+     * @param buf  open `GraphicsBuffer` (or `null` to unbind)
+     */
+    fn setFragmentBuffer(u32 slot, GraphicsBuffer buf) {
+        ensureStateInit();
+        if (slot >= MAX_USER_BUFFERS) return;
+        activeFragBufs[slot] = buf ? GraphicsBuffer.nativeHandle(buf) : 0;
+    }
+
+    /**
+     * Unbinds all user fragment buffer slots (`0..6`).
+     */
+    fn clearFragmentBuffers() {
+        ensureStateInit();
+        for (u32 i : [0, MAX_USER_BUFFERS]) {
+            activeFragBufs[i] = 0;
+        }
+    }
+
+    /**
+     * Sets the active primitive topology (`TOPOLOGY_TRIANGLE` by default).
+     *
+     * @param topology topology constant (`0..4`)
+     */
+    fn setPrimitiveTopology(u32 topology) {
+        ensureStateInit();
+        if (topology <= TOPOLOGY_TRIANGLE_STRIP) activeTopology = topology;
+    }
+
+    /**
+     * Sets the logical viewport rectangle for subsequent draws.
+     *
+     * @param x      viewport origin X in pixels
+     * @param y      viewport origin Y in pixels
+     * @param width  viewport width in pixels
+     * @param height viewport height in pixels
+     */
+    fn setViewport(u32 x, u32 y, u32 width, u32 height) {
+        ensureStateInit();
+        hasViewport = true;
+        vpX = x;
+        vpY = y;
+        vpW = width;
+        vpH = height;
+    }
+
+    /**
+     * Sets the logical viewport rectangle from a `rect<u32>`.
+     *
+     * @param vp viewport rectangle (`x`, `y`, `w`, `h`)
+     */
+    #overload
+    fn setViewport(rect<u32> vp) {
+        setViewport(vp.x, vp.y, vp.w, vp.h);
+    }
+
+    /**
+     * Clears any explicit viewport override so draws cover full attachment dimensions.
+     */
+    fn clearViewport() {
+        ensureStateInit();
+        hasViewport = false;
+        vpX = 0;
+        vpY = 0;
+        vpW = 0;
+        vpH = 0;
+    }
+
+    /**
+     * Sets persistent pixel render bounds clipped across all MRT attachments.
+     *
+     * @param x      bounds origin X in pixels
+     * @param y      bounds origin Y in pixels
+     * @param width  bounds width in pixels
+     * @param height bounds height in pixels
+     */
+    fn setBounds(u32 x, u32 y, u32 width, u32 height) {
+        ensureStateInit();
+        hasBounds = width > 0 && height > 0;
+        bndX = x;
+        bndY = y;
+        bndW = width;
+        bndH = height;
+    }
+
+    /**
+     * Sets persistent pixel render bounds from a `rect<u32>`.
+     *
+     * @param bounds pixel bounds rectangle (`x`, `y`, `w`, `h`)
+     */
+    #overload
+    fn setBounds(rect<u32> bounds) {
+        setBounds(bounds.x, bounds.y, bounds.w, bounds.h);
+    }
+
+    /**
+     * Clears persistent pixel render bounds.
+     */
+    fn clearBounds() {
+        ensureStateInit();
+        hasBounds = false;
+        bndX = 0;
+        bndY = 0;
+        bndW = 0;
+        bndH = 0;
+    }
+
+    /**
+     * Clears a `GraphicsImage` directly on the GPU to a packed `0xRRGGBBAA` color.
+     *
+     * @param target open `GraphicsImage`
+     * @param rgba   packed `0xRRGGBBAA` clear color
+     * @return true on success
+     */
+    bool clear(GraphicsImage target, u32 rgba) {
+        if (!target) return false;
+        return GraphicsImage.clear(target, rgba);
+    }
+
+    /**
+     * Executes the bound `VertexCompute` + `FragmentCompute` MRT pipeline for `vertexCount` vertices.
+     *
+     * Uses persistent `setBounds(...)` clipping if active, otherwise renders unbounded.
+     *
+     * @param vertexCount number of vertices to draw (> 0)
+     * @return true on success
+     */
+    bool render(u32 vertexCount) {
+        ensureStateInit();
+        return executeRender(0, vertexCount, 1, hasBounds, bndX, bndY, bndW, bndH);
+    }
+
+    /**
+     * Executes the bound MRT pipeline clipped to the explicit pixel bounds `(x, y, width, height)`.
+     *
+     * @param vertexCount number of vertices to draw (> 0)
+     * @param x           bounds origin X in pixels
+     * @param y           bounds origin Y in pixels
+     * @param width       bounds width in pixels
+     * @param height      bounds height in pixels
+     * @return true on success
+     */
+    #overload
+    bool render(u32 vertexCount, u32 x, u32 y, u32 width, u32 height) {
+        return executeRender(0, vertexCount, 1, true, x, y, width, height);
+    }
+
+    /**
+     * Executes the bound MRT pipeline clipped to the explicit `bounds` pixel rectangle.
+     *
+     * @param vertexCount number of vertices to draw (> 0)
+     * @param bounds      pixel bounds rectangle (`x`, `y`, `w`, `h`)
+     * @return true on success
+     */
+    #overload
+    bool render(u32 vertexCount, rect<u32> bounds) {
+        return executeRender(0, vertexCount, 1, true, bounds.x, bounds.y, bounds.w, bounds.h);
+    }
+
+    /**
+     * Executes an instanced MRT render pass starting at `vertexStart`.
+     *
+     * @param vertexStart   starting vertex index
+     * @param vertexCount   number of vertices per instance (> 0)
+     * @param instanceCount number of instances (> 0)
+     * @return true on success
+     */
+    bool renderInstanced(u32 vertexStart, u32 vertexCount, u32 instanceCount) {
+        ensureStateInit();
+        return executeRender(vertexStart, vertexCount, instanceCount, hasBounds, bndX, bndY, bndW, bndH);
+    }
+
+    /**
+     * Executes an instanced MRT render pass clipped to `(x, y, width, height)`.
+     *
+     * @param vertexStart   starting vertex index
+     * @param vertexCount   number of vertices per instance (> 0)
+     * @param instanceCount number of instances (> 0)
+     * @param x             bounds origin X in pixels
+     * @param y             bounds origin Y in pixels
+     * @param width         bounds width in pixels
+     * @param height        bounds height in pixels
+     * @return true on success
+     */
+    #overload
+    bool renderInstanced(u32 vertexStart, u32 vertexCount, u32 instanceCount, u32 x, u32 y, u32 width, u32 height) {
+        return executeRender(vertexStart, vertexCount, instanceCount, true, x, y, width, height);
+    }
+
+    /**
+     * Executes an instanced MRT render pass clipped to `bounds`.
+     *
+     * @param vertexStart   starting vertex index
+     * @param vertexCount   number of vertices per instance (> 0)
+     * @param instanceCount number of instances (> 0)
+     * @param bounds        pixel bounds rectangle (`x`, `y`, `w`, `h`)
+     * @return true on success
+     */
+    #overload
+    bool renderInstanced(u32 vertexStart, u32 vertexCount, u32 instanceCount, rect<u32> bounds) {
+        return executeRender(vertexStart, vertexCount, instanceCount, true, bounds.x, bounds.y, bounds.w, bounds.h);
+    }
+
+    /**
+     * Presents `surface`'s active back buffer onto its plain `CALayer` and flips ping-pong buffers.
+     *
+     * @param surface target `GraphicsSurface`
+     * @return true on success
+     */
+    bool present(GraphicsSurface surface) {
+        if (!surface) return false;
+        return GraphicsSurface.present(surface);
+    }
+
+    /**
+     * Presents `surface` synchronously (`waitIdle` + `CATransaction.flush`) for live resize steps.
+     *
+     * @param surface target `GraphicsSurface`
+     * @return true on success
+     */
+    bool presentSync(GraphicsSurface surface) {
+        if (!surface) return false;
+        return GraphicsSurface.presentSync(surface);
+    }
+
+    /**
+     * Advances deferred GPU resource retirement and waits for the shared GPU queue to drain.
+     *
+     * @return true when the GPU queue completed cleanly
+     */
+    bool flush() {
+        BackingImage.advanceFrame();
+        return waitIdle();
+    }
+
+    /**
+     * Blocks until all submitted commands on the shared `GraphicsDevice` finish.
+     *
+     * @return true on success
+     */
+    bool waitIdle() {
+        GraphicsDevice dev = GraphicsDevice.shared();
+        if (!dev) return false;
+        bool ok = GraphicsDevice.waitIdle(dev);
+        deconstruct(dev);
+        return ok;
+    }
+
+    /**
+     * Releases all cached `MTLRenderPipelineState` objects in the process-wide PSO cache.
+     */
+    fn clearPipelineCache() {
+        ensureStateInit();
+        if (!SpinLock.tryLock(psoLock, 100000)) return;
+        for (u32 i : [0, psoCount]) {
+            if (psoHandles[i] != 0) {
+                Metal.renderPipelineDestroy(psoHandles[i]);
+                psoHandles[i] = 0;
+            }
+            psoKeys[i] = 0;
+        }
+        psoCount = 0;
+        psoNextEvict = 0;
+        SpinLock.unlock(psoLock);
+    }
+
+    /**
+     * Resets bound vertex/fragment stages, buffers, viewport, bounds, and topology to defaults.
+     */
+    fn resetState() {
+        ensureStateInit();
+        activeVertex = null;
+        for (u32 i : [0, MAX_FRAGMENTS]) {
+            activeFrags[i] = null;
+        }
+        activeFragCount = 0;
+        clearVertexBuffers();
+        clearFragmentBuffers();
+        clearViewport();
+        clearBounds();
+        activeTopology = TOPOLOGY_TRIANGLE;
+    }
+
+    /**
+     * Returns the number of compiled render pipelines currently held in the PSO cache.
+     *
+     * @return cached PSO count
+     */
+    #hotcode
+    u32 pipelineCacheCount() {
+        return psoCount;
+    }
+
+    /**
+     * Returns the total number of successful `render(...)` / `renderInstanced(...)` draws.
+     *
+     * @return total draw call count
+     */
+    #hotcode
+    u64 drawCount() {
+        return totalDraws;
+    }
+}
