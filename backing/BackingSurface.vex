@@ -1,0 +1,454 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.backing
+
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.PixelFormat
+#import vex.graphics.backing.BackingImage
+#import vex.graphics.native.Metal
+#import vex.lang.ObjC
+
+/**
+ * Raw ping-pong `IOSurface` presentation surface bound directly to a plain `CALayer`
+ * (zero `CAMetalLayer`, zero swapchains).
+ *
+ * Use `BackingSurface` internally from `vex.graphics.GraphicsSurface`. Application code
+ * should pair `Window` and `GraphicsSurface` inside `Frame`.
+ *
+ * How it works:
+ * - Owns a 2-slot ping-pong `BackingImage` pair (`slot0`, `slot1`) allocated in
+ *   `PixelFormat.BGRA8_UNORM` at exact physical pixel dimensions (`logical * scale`).
+ * - Attaches to a plain `CALayer` with `contentsGravity = "topLeft"`, exact
+ *   `contentsScale`, `opaque = YES`, and disabled implicit CoreAnimation actions
+ *   (`@{ "contents": NSNull, "bounds": NSNull }`) so frames never stretch or cross-fade.
+ * - Normal `present(self, false)` assigns `caLayer.contents = back.ioSurfaceHandle()`
+ *   inside a `CATransaction` (`setDisableActions:YES`) and flips `backIndex = 1 - backIndex`.
+ * - Synchronous resize `present(self, true)` waits for GPU idle on the shared device,
+ *   assigns the fresh exact-pixel `IOSurface`, and calls `[CATransaction flush]` so
+ *   every single window resize step presents synchronously with zero stretching or gutters.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` and `resize` allocate two `BackingImage` buffers (not `#hotcode`-safe).
+ * Metadata getters (`isOpen`, `isAttached`, `width`, `height`, `pixelWidth`, `pixelHeight`,
+ * `scale`, `presentCount`, `activeBackIndex`, `layerHandle`) are O(1) and `#hotcode`-safe.
+ * Always call `close(self)` before `deconstruct(surface)`.
+ *
+ * Scope and Limitations:
+ * - Direct `CALayer.contents = IOSurfaceRef` presentation is macOS-specific; on non-macOS
+ *   hosts `present` still flips the ping-pong pair and advances `presentCount` for headless
+ *   or software-backed paths.
+ * - Never allocates a `CAMetalLayer`, `VkSwapchainKHR`, or private `MTLCommandQueue`.
+ *
+ * Example:
+ * ```vex
+ * BackingSurface surf = BackingSurface(caLayer, (u32) 800, (u32) 600, 2.0d);
+ * surf.clearAndPresent(PixelFormat.packRgba((u8) 14, (u8) 16, (u8) 22, (u8) 255), true);
+ * surf.close();
+ * deconstruct(surf);
+ * ```
+ *
+ * @field slot0        first ping-pong `BackingImage` (`BGRA8_UNORM`)
+ * @field slot1        second ping-pong `BackingImage` (`BGRA8_UNORM`)
+ * @field caLayer      borrowed plain `CALayer` handle (`0` when headless/detached)
+ * @field logicalW     logical surface width in points
+ * @field logicalH     logical surface height in points
+ * @field pixelW       physical surface width in pixels
+ * @field pixelH       physical surface height in pixels
+ * @field backingScale display backing scale factor (`> 0`)
+ * @field backIndex    active back-buffer slot (`0` or `1`)
+ * @field framesShown  total frames presented since construction
+ * @field open         true while the ping-pong buffers are live
+ * @see vex.graphics.GraphicsSurface
+ * @see vex.graphics.backing.BackingImage
+ */
+class BackingSurface {
+    struct {
+        BackingImage slot0,
+        BackingImage slot1,
+        u64 caLayer,
+        u32 logicalW,
+        u32 logicalH,
+        u32 pixelW,
+        u32 pixelH,
+        f64 backingScale,
+        u32 backIndex,
+        u64 framesShown,
+        bool open
+    }
+
+    private u32 computePixels(u32 logicalDim, f64 scale) {
+        f64 s = scale > 0.0d ? scale : 1.0d;
+        f64 raw = (f64) logicalDim * s + 0.5d;
+        u32 px = raw >= 1.0d ? (u32) raw : (u32) 1;
+        return px;
+    }
+
+    private fn configurePlainLayer(u64 layer, f64 scale) {
+        if (layer == (u64) 0) return;
+        u64 pool = ObjC.poolPush();
+        ObjC.send1(layer, ObjC.sel("setContentsGravity:"), ObjC.nsString("topLeft"));
+        ObjC.sendSetF64(layer, ObjC.sel("setContentsScale:"), scale > 0.0d ? scale : 1.0d);
+        ObjC.send1(layer, ObjC.sel("setOpaque:"), (u64) 1);
+        u64 clsDict = ObjC.getClass("NSMutableDictionary");
+        u64 clsNull = ObjC.getClass("NSNull");
+        if (clsDict != (u64) 0 && clsNull != (u64) 0) {
+            u64 nsNull = ObjC.send0(clsNull, ObjC.sel("null"));
+            u64 actions = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), (u64) 3);
+            u64 selSet = ObjC.sel("setObject:forKey:");
+            ObjC.send2(actions, selSet, nsNull, ObjC.nsString("contents"));
+            ObjC.send2(actions, selSet, nsNull, ObjC.nsString("bounds"));
+            ObjC.send2(actions, selSet, nsNull, ObjC.nsString("position"));
+            ObjC.send1(layer, ObjC.sel("setActions:"), actions);
+        }
+        ObjC.poolPop(pool);
+    }
+
+    private fn releasePair(self) {
+        if (self.slot0) {
+            BackingImage.close(self.slot0);
+            deconstruct(self.slot0);
+            self.slot0 = null;
+        }
+        if (self.slot1) {
+            BackingImage.close(self.slot1);
+            deconstruct(self.slot1);
+            self.slot1 = null;
+        }
+    }
+
+    private bool allocatePair(self, u32 pxW, u32 pxH) {
+        releasePair(self);
+        BackingImage b0 = BackingImage(pxW, pxH, PixelFormat.BGRA8_UNORM);
+        BackingImage b1 = BackingImage(pxW, pxH, PixelFormat.BGRA8_UNORM);
+        self.slot0 = b0;
+        self.slot1 = b1;
+        self.pixelW = pxW;
+        self.pixelH = pxH;
+        self.backIndex = (u32) 0;
+        return BackingImage.isOpen(b0) && BackingImage.isOpen(b1);
+    }
+
+    /**
+     * Constructs a headless (unattached) ping-pong `BackingSurface`.
+     *
+     * @param logicalW initial logical width in points (> 0)
+     * @param logicalH initial logical height in points (> 0)
+     * @param scale    display backing scale factor (> 0, defaults to `1.0d`)
+     */
+    construct(u32 logicalW, u32 logicalH, f64 scale) {
+        u32 lw = logicalW > (u32) 0 ? logicalW : (u32) 1;
+        u32 lh = logicalH > (u32) 0 ? logicalH : (u32) 1;
+        f64 sc = scale > 0.0d ? scale : 1.0d;
+        self.slot0 = null;
+        self.slot1 = null;
+        self.caLayer = (u64) 0;
+        self.logicalW = lw;
+        self.logicalH = lh;
+        self.pixelW = computePixels(lw, sc);
+        self.pixelH = computePixels(lh, sc);
+        self.backingScale = sc;
+        self.backIndex = (u32) 0;
+        self.framesShown = (u64) 0;
+        self.open = allocatePair(self, self.pixelW, self.pixelH);
+    }
+
+    /**
+     * Constructs a ping-pong `BackingSurface` attached directly to a plain `CALayer`.
+     *
+     * @param caLayer  plain `CALayer` handle (never `CAMetalLayer`)
+     * @param logicalW initial logical width in points (> 0)
+     * @param logicalH initial logical height in points (> 0)
+     * @param scale    display backing scale factor (> 0, defaults to `1.0d`)
+     */
+    construct(u64 caLayer, u32 logicalW, u32 logicalH, f64 scale) {
+        u32 lw = logicalW > (u32) 0 ? logicalW : (u32) 1;
+        u32 lh = logicalH > (u32) 0 ? logicalH : (u32) 1;
+        f64 sc = scale > 0.0d ? scale : 1.0d;
+        self.slot0 = null;
+        self.slot1 = null;
+        self.caLayer = caLayer;
+        self.logicalW = lw;
+        self.logicalH = lh;
+        self.pixelW = computePixels(lw, sc);
+        self.pixelH = computePixels(lh, sc);
+        self.backingScale = sc;
+        self.backIndex = (u32) 0;
+        self.framesShown = (u64) 0;
+        if (caLayer != (u64) 0) {
+            configurePlainLayer(caLayer, sc);
+        }
+        self.open = allocatePair(self, self.pixelW, self.pixelH);
+    }
+
+    /**
+     * Attaches or replaces the target plain `CALayer` and configures `kCAGravityTopLeft`
+     * with disabled implicit animations.
+     *
+     * @param self    backing surface instance
+     * @param caLayer plain `CALayer` handle
+     * @param scale   display backing scale factor
+     */
+    fn attachLayer(self, u64 caLayer, f64 scale) {
+        self.caLayer = caLayer;
+        if (scale > 0.0d) self.backingScale = scale;
+        if (caLayer != (u64) 0) {
+            configurePlainLayer(caLayer, self.backingScale);
+        }
+    }
+
+    /**
+     * Detaches the `CALayer` handle without releasing the ping-pong backing buffers.
+     *
+     * @param self backing surface instance
+     */
+    #hotcode
+    fn detachLayer(self) {
+        self.caLayer = (u64) 0;
+    }
+
+    /**
+     * Reallocates the ping-pong `IOSurface` pair to exact physical pixel dimensions
+     * whenever logical size or Retina scale changes.
+     *
+     * Retires the old `MTLTexture` handles safely through the 4-frame retirement ring.
+     *
+     * @param self     backing surface instance
+     * @param logicalW new logical width in points (> 0)
+     * @param logicalH new logical height in points (> 0)
+     * @param scale    new display backing scale factor (> 0)
+     * @return true when the surface is ready at the requested size
+     */
+    bool resize(self, u32 logicalW, u32 logicalH, f64 scale) {
+        u32 lw = logicalW > (u32) 0 ? logicalW : (u32) 1;
+        u32 lh = logicalH > (u32) 0 ? logicalH : (u32) 1;
+        f64 sc = scale > 0.0d ? scale : 1.0d;
+        u32 pxW = computePixels(lw, sc);
+        u32 pxH = computePixels(lh, sc);
+        self.logicalW = lw;
+        self.logicalH = lh;
+        self.backingScale = sc;
+        if (self.open && pxW == self.pixelW && pxH == self.pixelH) {
+            return true;
+        }
+        self.open = allocatePair(self, pxW, pxH);
+        return self.open;
+    }
+
+    /**
+     * Returns the current back `BackingImage` target for rendering.
+     *
+     * @param self backing surface instance
+     * @return active back `BackingImage`
+     */
+    #hotcode
+    BackingImage backBuffer(self) {
+        if (self.backIndex == (u32) 0) return self.slot0;
+        return self.slot1;
+    }
+
+    /**
+     * Returns the current front `BackingImage` currently displayed on screen.
+     *
+     * @param self backing surface instance
+     * @return active front `BackingImage`
+     */
+    #hotcode
+    BackingImage frontBuffer(self) {
+        if (self.backIndex == (u32) 0) return self.slot1;
+        return self.slot0;
+    }
+
+    /**
+     * Presents the current back `IOSurface` onto `caLayer` inside a `CATransaction`
+     * and flips the ping-pong index.
+     *
+     * Pass `syncFlush = true` on every resize step to wait for GPU completion and
+     * flush CoreAnimation synchronously (`[CATransaction flush]`).
+     *
+     * @param self      backing surface instance
+     * @param syncFlush true to wait for GPU idle and flush CoreAnimation synchronously
+     * @return true when presented
+     */
+    bool present(self, bool syncFlush) {
+        if (!self.open) return false;
+        BackingImage back = backBuffer(self);
+        if (!back || !BackingImage.isOpen(back)) return false;
+
+        if (syncFlush) {
+            GraphicsDevice dev = GraphicsDevice.shared();
+            GraphicsDevice.waitIdle(dev);
+            deconstruct(dev);
+        }
+
+        if (self.caLayer != (u64) 0) {
+            u64 surf = BackingImage.ioSurfaceHandle(back);
+            if (surf != (u64) 0) {
+                Metal.presentLayerIOSurface(self.caLayer, surf, self.backingScale, syncFlush);
+            }
+        }
+
+        self.backIndex = (u32) 1 - self.backIndex;
+        self.framesShown = self.framesShown + (u64) 1;
+        BackingImage.advanceFrame();
+        return true;
+    }
+
+    /**
+     * Clears the current back buffer to a packed `0xRRGGBBAA` color on the GPU and
+     * presents it immediately.
+     *
+     * @param self      backing surface instance
+     * @param rgba      packed `0xRRGGBBAA` clear color
+     * @param syncFlush true for synchronous resize presentation
+     * @return true on success
+     */
+    bool clearAndPresent(self, u32 rgba, bool syncFlush) {
+        if (!self.open) return false;
+        BackingImage back = backBuffer(self);
+        if (!back || !BackingImage.clear(back, rgba)) return false;
+        return present(self, syncFlush);
+    }
+
+    /**
+     * Returns true when both ping-pong backing buffers are allocated and open.
+     *
+     * @param self backing surface instance
+     * @return true when open
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.open;
+    }
+
+    /**
+     * Returns true when attached to a non-zero `CALayer` handle.
+     *
+     * @param self backing surface instance
+     * @return true when attached
+     */
+    #hotcode
+    bool isAttached(self) {
+        return self.caLayer != (u64) 0;
+    }
+
+    /**
+     * Returns logical surface width in points.
+     *
+     * @param self backing surface instance
+     * @return logical width in points
+     */
+    #hotcode
+    u32 width(self) {
+        return self.logicalW;
+    }
+
+    /**
+     * Returns logical surface height in points.
+     *
+     * @param self backing surface instance
+     * @return logical height in points
+     */
+    #hotcode
+    u32 height(self) {
+        return self.logicalH;
+    }
+
+    /**
+     * Returns physical surface width in pixels.
+     *
+     * @param self backing surface instance
+     * @return physical width in pixels
+     */
+    #hotcode
+    u32 pixelWidth(self) {
+        return self.pixelW;
+    }
+
+    /**
+     * Returns physical surface height in pixels.
+     *
+     * @param self backing surface instance
+     * @return physical height in pixels
+     */
+    #hotcode
+    u32 pixelHeight(self) {
+        return self.pixelH;
+    }
+
+    /**
+     * Returns the current display backing scale factor.
+     *
+     * @param self backing surface instance
+     * @return backing scale factor
+     */
+    #hotcode
+    f64 scale(self) {
+        return self.backingScale;
+    }
+
+    /**
+     * Returns the total number of frames presented since construction.
+     *
+     * @param self backing surface instance
+     * @return presented frame count
+     */
+    #hotcode
+    u64 presentCount(self) {
+        return self.framesShown;
+    }
+
+    /**
+     * Returns the active ping-pong back-buffer index (`0` or `1`).
+     *
+     * @param self backing surface instance
+     * @return `0` or `1`
+     */
+    #hotcode
+    u32 activeBackIndex(self) {
+        return self.backIndex;
+    }
+
+    /**
+     * Returns the borrowed plain `CALayer` handle (`0` when detached).
+     *
+     * @param self backing surface instance
+     * @return opaque `CALayer*` handle
+     */
+    #hotcode
+    u64 layerHandle(self) {
+        return self.caLayer;
+    }
+
+    /**
+     * Releases both ping-pong `BackingImage` buffers and detaches the `CALayer` idempotently.
+     *
+     * Call before `deconstruct(surface)`.
+     *
+     * @param self backing surface instance
+     */
+    fn close(self) {
+        self.open = false;
+        self.caLayer = (u64) 0;
+        releasePair(self);
+        self.logicalW = (u32) 0;
+        self.logicalH = (u32) 0;
+        self.pixelW = (u32) 0;
+        self.pixelH = (u32) 0;
+    }
+}
