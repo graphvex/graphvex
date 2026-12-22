@@ -1,0 +1,153 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.test
+
+#import vex.graphics.FragmentCompute
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.GraphicsImage
+#import vex.graphics.GraphicsRenderer
+#import vex.graphics.PixelFormat
+#import vex.graphics.VertexCompute
+#import vex.graphics.backing.BackingImage
+#import vex.lang.Console
+
+/**
+ * End-to-end verification suite for `GraphicsRenderer`, `VertexCompute`, `FragmentCompute`,
+ * `GraphicsImage.scissor`, bounded `GraphicsRenderer.render(...)`, and single-writer alias
+ * protection.
+ *
+ * Exercises:
+ * - 1 `#discrete` vertex function (`vec3<f32>` auto-promoted with `w = 1.0f`) feeding 3
+ *   independent `#discrete` fragment functions (`mousePick`, `specular`, `normals`) in one
+ *   hardware MRT render pass.
+ * - Bounded rendering via `GraphicsRenderer.render(3, x, y, w, h)` and `render(3, rect<u32>)`.
+ * - `GraphicsImage.scissor` region copy between two `GraphicsImage` instances.
+ * - Single-writer alias rejection when the same `GraphicsImage` is bound twice in one pass.
+ *
+ * Scope and Limitations:
+ * - GPU draw execution runs when `GraphicsDevice.isMetalAvailable()` is true; on headless or
+ *   software-only hosts, stage lowering, compilation, and API guards still verify cleanly.
+ *
+ * @see vex.graphics.GraphicsRenderer
+ * @see vex.graphics.VertexCompute
+ * @see vex.graphics.FragmentCompute
+ * @see vex.graphics.GraphicsImage
+ */
+class GraphicsRendererTest {
+    /**
+     * Fullscreen triangle vertex kernel returning `vec3<f32>` (auto-promoted to `float4(_, 1.0f)`).
+     *
+     * @param vid hardware vertex index (`0..2`)
+     * @return clip-space XYZ coordinates
+     */
+    #discrete
+    vec3<f32> fullscreenTri(u32 vid) {
+        if (vid == 0) return Vec3<f32>(-1.0f, -1.0f, 0.0f);
+        if (vid == 1) return Vec3<f32>(3.0f, -1.0f, 0.0f);
+        return Vec3<f32>(-1.0f, 3.0f, 0.0f);
+    }
+
+    /**
+     * Fragment kernel writing a constant mouse-picking ID color.
+     *
+     * @param fragPos fragment pixel position
+     * @return RGBA color encoding pick ID
+     */
+    #discrete
+    vec4<f32> mousePick(vec4<f32> fragPos) {
+        return Vec4<f32>(1.0f, 0.0f, 0.0f, fragPos.w);
+    }
+
+    /**
+     * Fragment kernel writing a specular highlight channel.
+     *
+     * @param fragPos fragment pixel position
+     * @return RGBA specular output
+     */
+    #discrete
+    vec4<f32> specular(vec4<f32> fragPos) {
+        return Vec4<f32>(0.0f, 1.0f, 0.0f, fragPos.w);
+    }
+
+    /**
+     * Fragment kernel writing a view-space normal vector.
+     *
+     * @param fragPos fragment pixel position
+     * @return RGBA normal output
+     */
+    #discrete
+    vec4<f32> normals(vec4<f32> fragPos) {
+        return Vec4<f32>(0.0f, 0.0f, 1.0f, fragPos.w);
+    }
+
+    /**
+     * Runs the MRT, bounded render, scissor, and alias-guard verification checks.
+     */
+    fn main() {
+        GraphicsImage pickImg = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
+        GraphicsImage specImg = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
+        GraphicsImage normImg = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
+        GraphicsImage dstImg = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
+
+        VertexCompute vert = VertexCompute.fromDiscrete(GraphicsRendererTest::fullscreenTri);
+        FragmentCompute fPick = FragmentCompute.fromDiscrete(pickImg, GraphicsRendererTest::mousePick);
+        FragmentCompute fSpec = FragmentCompute.fromDiscrete(specImg, GraphicsRendererTest::specular);
+        FragmentCompute fNorm = FragmentCompute.fromDiscrete(normImg, GraphicsRendererTest::normals);
+
+        GraphicsRenderer.setVertexCompute(vert);
+        GraphicsRenderer.setFragmentCompute(fPick, fSpec, fNorm);
+        bool mrtOk = GraphicsRenderer.render(3);
+
+        rect<u32> clipBounds = Rect<u32>(8, 8, 32, 32);
+        bool boundedOk = GraphicsRenderer.render(3, clipBounds);
+        bool boundedCoordsOk = GraphicsRenderer.render(3, 4, 4, 16, 16);
+
+        bool scissorOk = GraphicsImage.scissor(pickImg, dstImg, 0, 0, 32, 32, 16, 16);
+
+        FragmentCompute fAlias = FragmentCompute.fromDiscrete(pickImg, GraphicsRendererTest::specular);
+        GraphicsRenderer.setFragmentCompute(fPick, fAlias);
+        bool aliasRejected = !GraphicsRenderer.render(3);
+
+        Console.print("mrtOk=", mrtOk, " boundedOk=", boundedOk, " boundedCoordsOk=", boundedCoordsOk,
+                      " scissorOk=", scissorOk, " aliasRejected=", aliasRejected,
+                      " draws=", GraphicsRenderer.drawCount(), " liveBackings=", BackingImage.liveCount());
+
+        GraphicsRenderer.resetState();
+        GraphicsRenderer.clearPipelineCache();
+        fAlias.close();
+        fNorm.close();
+        fSpec.close();
+        fPick.close();
+        vert.close();
+        dstImg.close();
+        normImg.close();
+        specImg.close();
+        pickImg.close();
+        deconstruct(fAlias);
+        deconstruct(fNorm);
+        deconstruct(fSpec);
+        deconstruct(fPick);
+        deconstruct(vert);
+        deconstruct(dstImg);
+        deconstruct(normImg);
+        deconstruct(specImg);
+        deconstruct(pickImg);
+        GraphicsDevice.shutdown();
+    }
+}
