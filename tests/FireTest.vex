@@ -1,0 +1,399 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.tests
+
+#import vex.lang.Console
+#import vex.lang.Math
+#import vex.lang.System
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.GraphicsBuffer
+#import vex.graphics.GraphicsCompute
+#import vex.graphics.PixelFormat
+#import vex.graphics.Image
+#import vex.graphics.cpu.GraphicsImage
+#import vex.graphics.cpu.BackingImage
+#import vex.graphics.Surface
+#import vex.graphics.CompositeSurface
+#import vex.graphics.image.ImageIO
+
+/**
+ * Single-frame 1280x1280 FragCoord.xyz ("Fire" by Xor) 3-way benchmark comparing
+ * CPU, Metal, and Vulkan compiled from a single unified `#discrete` vexlang kernel
+ * (`firePixel`) using overloaded `#discrete #intrinsic` `Math` functions with zero
+ * hand-written MSL or GLSL shaders.
+ *
+ * Memory & `#hotcode`: allocates 1280x1280 `GraphicsImage` and `CompositeSurface`
+ * buffers and releases all handles before exit.
+ *
+ * Example:
+ * ```vex
+ * FireTest.main();
+ * ```
+ *
+ * @see vex.graphics.GraphicsCompute
+ * @see vex.graphics.Image
+ * @see vex.graphics.image.ImageIO
+ */
+class FireTest {
+
+    /**
+     * Discrete per-pixel compute kernel evaluating Xor's "Fire" shader using
+     * overloaded `#discrete #intrinsic` `Math` functions. Lowers directly to
+     * native hardware ops on Metal and Vulkan and C `<math.h>` on CPU.
+     *
+     * @param outPixels destination packed RGBA8 pixel buffer (`width * height` u32s)
+     * @param gid       1D pixel index (`0 .. width * height - 1`)
+     * @param width     canvas width in pixels
+     * @param height    canvas height in pixels
+     * @param uTime     shader time uniform in seconds
+     */
+    #discrete
+    fn firePixel(u32[] outPixels, u32 gid, u32 width, u32 height, f32 uTime) {
+        if (gid >= (width * height) || (bytes) gid >= outPixels.len) {
+            return;
+        }
+        u32 x = gid % width;
+        u32 y = gid / width;
+        f32 wf = (f32) width;
+        f32 hf = (f32) height;
+        f32 fx = ((f32) x) + 0.5f;
+        f32 fy = ((f32) ((height - (u32) 1) - y)) + 0.5f;
+        f32 vx = (fx * 2.0f) - wf;
+        f32 vy = (fy * 2.0f) - hf;
+        f32 vz = 1.0f - hf;
+        f32 invLen = 1.0f / Math.sqrt((vx * vx) + (vy * vy) + (vz * vz));
+        f32 dx = vx * invLen;
+        f32 dy = vy * invLen;
+        f32 dz = vz * invLen;
+
+        f32 cosT = Math.cos(uTime);
+        f32 tShift = uTime / 0.1f;
+        f32 cr = 0.0f;
+        f32 cg = 0.0f;
+        f32 cb = 0.0f;
+        f32 z = 0.0f;
+
+        for (u32 step = (u32) 0; step < (u32) 50; step = step + (u32) 1) {
+            f32 px = z * dx;
+            f32 py = z * dy;
+            f32 pz = (z * dz) + 5.0f + cosT;
+
+            f32 ang = uTime + (py * 0.5f);
+            f32 c0 = Math.cos(ang);
+            f32 c33 = Math.cos(ang + 33.0f);
+            f32 c11 = Math.cos(ang + 11.0f);
+            f32 scale = Math.max((py * 0.1f) + 1.0f, 0.1f);
+            f32 nx = ((px * c0) + (pz * c33)) / scale;
+            f32 nz = ((px * c11) + (pz * c0)) / scale;
+            px = nx;
+            pz = nz;
+
+            f32 j = 2.0f;
+            while (j < 15.0f) {
+                f32 ox = px;
+                f32 oy = py;
+                f32 oz = pz;
+                px = px + (Math.cos(((oy - tShift) * j) + uTime) / j);
+                py = py + (Math.cos((oz * j) + uTime) / j);
+                pz = pz + (Math.cos((ox * j) + uTime) / j);
+                j = j / 0.6f;
+            }
+
+            f32 lenXZ = Math.sqrt((px * px) + (pz * pz));
+            f32 d = 0.01f + (Math.abs(lenXZ + (py * 0.3f) - 0.5f) / 7.0f);
+            z = z + d;
+
+            f32 z3 = z / 3.0f;
+            cr = cr + ((Math.sin(z3 + 7.0f) + 1.1f) / d);
+            cg = cg + ((Math.sin(z3 + 2.0f) + 1.1f) / d);
+            cb = cb + ((Math.sin(z3 + 3.0f) + 1.1f) / d);
+        }
+
+        f32 tr = Math.clamp(Math.tanh(cr / 1000.0f), 0.0f, 1.0f);
+        f32 tg = Math.clamp(Math.tanh(cg / 1000.0f), 0.0f, 1.0f);
+        f32 tb = Math.clamp(Math.tanh(cb / 1000.0f), 0.0f, 1.0f);
+
+        u32 r = (u32) ((tr * 255.0f) + 0.5f);
+        u32 g = (u32) ((tg * 255.0f) + 0.5f);
+        u32 b = (u32) ((tb * 255.0f) + 0.5f);
+        outPixels[gid] = r | (g << (u32) 8) | (b << (u32) 16) | ((u32) 255 << (u32) 24);
+    }
+
+    private fn unpackPixels(u32[] src, u8[] dst) {
+        if (dst.len < src.len * (bytes) 4) {
+            return;
+        }
+        for (bytes i = (bytes) 0; i < src.len; i = i + (bytes) 1) {
+            u32 p = src[i];
+            bytes off = i * (bytes) 4;
+            dst[off] = (u8) (p & (u32) 255);
+            dst[off + (bytes) 1] = (u8) ((p >> (u32) 8) & (u32) 255);
+            dst[off + (bytes) 2] = (u8) ((p >> (u32) 16) & (u32) 255);
+            dst[off + (bytes) 3] = (u8) ((p >> (u32) 24) & (u32) 255);
+        }
+    }
+
+    private fn putLe32(u8[] buf, bytes off, u32 v) {
+        if (off + (bytes) 4 > buf.len) {
+            return;
+        }
+        buf[off] = (u8) (v & (u32) 255);
+        buf[off + (bytes) 1] = (u8) ((v >> 8) & (u32) 255);
+        buf[off + (bytes) 2] = (u8) ((v >> 16) & (u32) 255);
+        buf[off + (bytes) 3] = (u8) ((v >> 24) & (u32) 255);
+    }
+
+    private fn compareImages(string labelA, Image a, string labelB, Image b) {
+        u8[] pa = Image.pixelView(a);
+        u8[] pb = Image.pixelView(b);
+        bytes n = pa.len < pb.len ? pa.len : pb.len;
+        u32 maxDiff = (u32) 0;
+        u64 sumDiff = (u64) 0;
+        u64 diffBytes = (u64) 0;
+        for (bytes i = (bytes) 0; i < n; i = i + (bytes) 1) {
+            u32 va = (u32) pa[i];
+            u32 vb = (u32) pb[i];
+            u32 d = va > vb ? (va - vb) : (vb - va);
+            if (d > (u32) 0) {
+                diffBytes = diffBytes + (u64) 1;
+            }
+            if (d > maxDiff) {
+                maxDiff = d;
+            }
+            sumDiff = sumDiff + (u64) d;
+        }
+        Console.print("compare ", labelA, " vs ", labelB, ": maxDelta=", maxDiff,
+                      " diffBytes=", diffBytes, " sumDelta=", sumDiff, "\n");
+    }
+
+    private fn verifyBindlessAndBacking(string tag, GraphicsImage srcImg, u32 w, u32 h) {
+        u64 dummyId = GraphicsDevice.resourceId(GraphicsDevice.DUMMY_SLOT);
+        u32 slot = Image.registerGpu(srcImg);
+        u64 rid1 = GraphicsDevice.resourceId(slot);
+        BackingImage backing = BackingImage(w, h);
+        u8[] srcPx = Image.pixelView(srcImg);
+        u8[] dstPx = Image.pixelView(backing);
+        bytes n = srcPx.len < dstPx.len ? srcPx.len : dstPx.len;
+        for (bytes i = (bytes) 0; i < n; i = i + (bytes) 1) {
+            dstPx[i] = srcPx[i];
+        }
+        bool syncedTo = BackingImage.syncToBacking(backing);
+        Image.clear(backing, (u32) 0);
+        bool syncedFrom = BackingImage.syncFromBacking(backing);
+        compareImages(tag, srcImg, "backing", backing);
+        bool swapped = BackingImage.swapIntoSlot(backing, slot);
+        srcImg.bindlessSlot = (u32) 0;
+        u64 rid2 = GraphicsDevice.resourceId(slot);
+        u32 activeBeforeClose = GraphicsDevice.slotCount();
+        BackingImage.close(backing);
+        deconstruct(backing);
+        u32 activeAfterClose = GraphicsDevice.slotCount();
+        bool resetDummy = GraphicsDevice.resourceId(slot) == dummyId;
+        GraphicsDevice.advanceFrame();
+        GraphicsDevice.advanceFrame();
+        GraphicsDevice.advanceFrame();
+        bool ok = (slot != (u32) 0) && (rid1 != (u64) 0) && (rid1 != dummyId) &&
+                  syncedTo && syncedFrom && swapped && (rid2 != (u64) 0) && (rid2 != rid1) &&
+                  (activeBeforeClose == (u32) 1) && (activeAfterClose == (u32) 0) && resetDummy;
+        Console.print("   bindless+backing [", tag, "] backend=", GraphicsBackend.name(GraphicsDevice.activeBackend()),
+                      " slot=", slot, " ok=", ok, "\n");
+    }
+
+    /**
+     * Renders Xor's "Fire" at 1280x1280 across CPU, Metal, and Vulkan compiled
+     * directly from `#discrete` `FireTest::firePixel`.
+     */
+    fn main(string... args) {
+        u32 w = (u32) 1280;
+        u32 h = (u32) 1280;
+        u32 total = w * h;
+        f32 uTime = 1.0f;
+        u32 warmRuns = (u32) 5;
+
+        Console.print("=== graphvex Fire 1280x1280 3-way #discrete benchmark ===\n");
+
+        array<u32> cpuPixArr = Array((bytes) total);
+        u32[] cpuPix = Array.view(cpuPixArr);
+        i64 t0 = System.currentTimeMillis();
+        for (u32 gid = (u32) 0; gid < total; gid = gid + (u32) 1) {
+            FireTest.firePixel(cpuPix, gid, w, h, uTime);
+        }
+        i64 t1 = System.currentTimeMillis();
+        i64 cpuMs = t1 - t0;
+        Console.print("1. CPU (#discrete firePixel): ", cpuMs, " ms\n");
+
+        GraphicsImage cpuImg = GraphicsImage(w, h);
+        unpackPixels(cpuPix, Image.pixelView(cpuImg));
+
+        CompositeSurface comp = CompositeSurface(w, h);
+        Surface.begin(comp, PixelFormat.packRgba((u8) 0, (u8) 0, (u8) 0, (u8) 255));
+        CompositeSurface.blit(comp, cpuImg, 0, 0);
+        CompositeSurface.commit(comp, true);
+
+        bool wroteCpu = ImageIO.write("fire_cpu.png", comp);
+        Console.print("   ImageIO.write(fire_cpu.png): ", wroteCpu, "\n");
+        GraphicsImage cpuRead = ImageIO.read("fire_cpu.png");
+        if (cpuRead != null) {
+            compareImages("cpu_mem", cpuImg, "fire_cpu.png", cpuRead);
+        }
+        verifyBindlessAndBacking("fire_cpu", cpuImg, w, h);
+
+        i64 metalColdMs = (i64) -1;
+        i64 metalWarmMs = (i64) -1;
+
+        if (GraphicsDevice.isMetalAvailable()) {
+            GraphicsDevice dev = GraphicsDevice(GraphicsBackend.METAL);
+            Console.print("Metal GPU: ", GraphicsDevice.name(dev), "\n");
+            bytes outBytes = ((bytes) total) * (bytes) 4;
+            GraphicsBuffer outBuf = GraphicsBuffer(dev, outBytes);
+            GraphicsBuffer paramBuf = GraphicsBuffer(dev, (bytes) 12);
+
+            array<u8> paramArr = Array((bytes) 12);
+            u8[] pv = Array.view(paramArr);
+            putLe32(pv, (bytes) 0, w);
+            putLe32(pv, (bytes) 4, h);
+            putLe32(pv, (bytes) 8, F32.toBits(uTime));
+            GraphicsBuffer.write(paramBuf, (bytes) 0, pv, (bytes) 0, (bytes) 12);
+
+            GraphicsCompute pipe = GraphicsCompute.fromDiscrete(dev, FireTest::firePixel);
+            i64 m0 = System.currentTimeMillis();
+            bool okMetal = GraphicsCompute.dispatch1D(pipe, outBuf, paramBuf, null, total);
+            i64 m1 = System.currentTimeMillis();
+            metalColdMs = m1 - m0;
+            i64 mw0 = System.currentTimeMillis();
+            for (u32 r = (u32) 0; r < warmRuns; r = r + (u32) 1) {
+                GraphicsCompute.dispatch1D(pipe, outBuf, paramBuf, null, total);
+            }
+            i64 mw1 = System.currentTimeMillis();
+            metalWarmMs = (mw1 - mw0) / ((i64) warmRuns);
+            Console.print("2. Metal (#discrete firePixel): ", okMetal, " cold=", metalColdMs,
+                          " ms warm_avg=", metalWarmMs, " ms (", warmRuns, " runs)\n");
+
+            GraphicsImage metalImg = GraphicsImage(w, h);
+            GraphicsBuffer.read(outBuf, (bytes) 0, Image.pixelView(metalImg), (bytes) 0, outBytes);
+            bool wroteMetal = ImageIO.write("fire_metal.png", metalImg);
+            Console.print("   ImageIO.write(fire_metal.png): ", wroteMetal, "\n");
+            GraphicsImage metalRead = ImageIO.read("fire_metal.png");
+            if (metalRead != null && cpuRead != null) {
+                compareImages("fire_cpu.png", cpuRead, "fire_metal.png", metalRead);
+            }
+            if (metalRead != null) {
+                GraphicsImage.close(metalRead);
+                deconstruct(metalRead);
+            }
+            verifyBindlessAndBacking("fire_metal", metalImg, w, h);
+
+            GraphicsImage.close(metalImg);
+            deconstruct(metalImg);
+            deconstruct(pv);
+            GraphicsCompute.close(pipe);
+            deconstruct(pipe);
+            GraphicsBuffer.close(paramBuf);
+            deconstruct(paramBuf);
+            GraphicsBuffer.close(outBuf);
+            deconstruct(outBuf);
+            GraphicsDevice.close(dev);
+            deconstruct(dev);
+        } else {
+            Console.print("Metal disabled (--software-only or unavailable); CPU lane only.\n");
+        }
+
+        i64 vkColdMs = (i64) -1;
+        i64 vkWarmMs = (i64) -1;
+
+        if (GraphicsDevice.isVulkanAvailable()) {
+            GraphicsDevice vkDev = GraphicsDevice(GraphicsBackend.VULKAN);
+            Console.print("Vulkan GPU: ", GraphicsDevice.name(vkDev), "\n");
+            bytes vkOutBytes = ((bytes) total) * (bytes) 4;
+            GraphicsBuffer vkOutBuf = GraphicsBuffer(vkDev, vkOutBytes);
+            GraphicsBuffer vkParamBuf = GraphicsBuffer(vkDev, (bytes) 12);
+
+            array<u8> vkParamArr = Array((bytes) 12);
+            u8[] vpv = Array.view(vkParamArr);
+            putLe32(vpv, (bytes) 0, w);
+            putLe32(vpv, (bytes) 4, h);
+            putLe32(vpv, (bytes) 8, F32.toBits(uTime));
+            GraphicsBuffer.write(vkParamBuf, (bytes) 0, vpv, (bytes) 0, (bytes) 12);
+
+            GraphicsCompute vkPipe = GraphicsCompute.fromDiscrete(vkDev, FireTest::firePixel);
+            i64 v0 = System.currentTimeMillis();
+            bool okVk = GraphicsCompute.dispatch1D(vkPipe, vkOutBuf, vkParamBuf, null, total);
+            i64 v1 = System.currentTimeMillis();
+            vkColdMs = v1 - v0;
+            i64 vw0 = System.currentTimeMillis();
+            for (u32 r = (u32) 0; r < warmRuns; r = r + (u32) 1) {
+                GraphicsCompute.dispatch1D(vkPipe, vkOutBuf, vkParamBuf, null, total);
+            }
+            i64 vw1 = System.currentTimeMillis();
+            vkWarmMs = (vw1 - vw0) / ((i64) warmRuns);
+            Console.print("3. Vulkan (#discrete firePixel): ", okVk, " cold=", vkColdMs,
+                          " ms warm_avg=", vkWarmMs, " ms (", warmRuns, " runs)\n");
+
+            GraphicsImage vkImg = GraphicsImage(w, h);
+            GraphicsBuffer.read(vkOutBuf, (bytes) 0, Image.pixelView(vkImg), (bytes) 0, vkOutBytes);
+            bool wroteVk = ImageIO.write("fire_vulkan.png", vkImg);
+            Console.print("   ImageIO.write(fire_vulkan.png): ", wroteVk, "\n");
+            GraphicsImage vkRead = ImageIO.read("fire_vulkan.png");
+            if (vkRead != null && cpuRead != null) {
+                compareImages("fire_cpu.png", cpuRead, "fire_vulkan.png", vkRead);
+            }
+            if (vkRead != null) {
+                GraphicsImage.close(vkRead);
+                deconstruct(vkRead);
+            }
+            verifyBindlessAndBacking("fire_vulkan", vkImg, w, h);
+
+            GraphicsImage.close(vkImg);
+            deconstruct(vkImg);
+            deconstruct(vpv);
+            GraphicsCompute.close(vkPipe);
+            deconstruct(vkPipe);
+            GraphicsBuffer.close(vkParamBuf);
+            deconstruct(vkParamBuf);
+            GraphicsBuffer.close(vkOutBuf);
+            deconstruct(vkOutBuf);
+            GraphicsDevice.close(vkDev);
+            deconstruct(vkDev);
+        } else {
+            Console.print("Vulkan disabled (--software-only or unavailable); CPU lane only.\n");
+        }
+
+        Console.print("\n=== Summary (1280x1280, compiled from #discrete) ===\n");
+        Console.print("  CPU    (fire_cpu.png)    : ", cpuMs, " ms\n");
+        if (metalColdMs >= (i64) 0) {
+            Console.print("  Metal  (fire_metal.png)  : cold=", metalColdMs,
+                          " ms, warm_avg=", metalWarmMs, " ms\n");
+        }
+        if (vkColdMs >= (i64) 0) {
+            Console.print("  Vulkan (fire_vulkan.png) : cold=", vkColdMs,
+                          " ms, warm_avg=", vkWarmMs, " ms\n");
+        }
+
+        if (cpuRead != null) {
+            GraphicsImage.close(cpuRead);
+            deconstruct(cpuRead);
+        }
+        CompositeSurface.close(comp);
+        deconstruct(comp);
+        GraphicsImage.close(cpuImg);
+        deconstruct(cpuImg);
+        deconstruct(cpuPix);
+    }
+}

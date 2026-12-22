@@ -1,0 +1,900 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.shader
+
+#import vex.lang.String
+#import vex.graphics.shader.ShaderType
+
+/**
+ * Shared GPU Shader Intermediate Representation (IR) module.
+ *
+ * Use `ShaderModule` as the single canonical IR produced by shader frontends
+ * (`WgslFrontend`, and later GLSL, HLSL, Slang, and Vex `discrete`) and consumed
+ * by `ShaderValidator` and shader backends (`MslBackend`, and later SPIR-V /
+ * `.vexc` shader packing).
+ *
+ * How it works: stores every IR entity in flat, arena-backed parallel/indexed
+ * tables -- types (`ShaderType`), struct fields, global resource bindings
+ * (`@group`/`@binding` or workgroup/private globals), functions and entry points,
+ * parameters, expressions, expression argument lists, statements, and statement
+ * child lists. All cross-references use `u32` indices (`INVALID_ID = 0xFFFFFFFF`),
+ * keeping the IR cache-friendly, deterministic, and easy to validate and serialize.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates initial table capacities
+ * in the active arena, and `add*` methods double table capacity on demand (not
+ * `#hotcode`-safe). Read-only count/lookup getters are O(1) (`#hotcode`-safe).
+ * Rely on normal `deconstruct(mod)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded construction; do not mutate one `ShaderModule` concurrently.
+ * - Expressions and statements are stored in flat node tables; frontends must
+ *   create child nodes before attaching them to parent lists (`addExprArg`,
+ *   `addStmtChild`).
+ * - Index `0xFFFFFFFF` (`INVALID_ID`) marks an absent optional type, expression,
+ *   or statement reference.
+ *
+ * Example:
+ * ```vex
+ * ShaderModule mod = ShaderModule("sample");
+ * u32 f32Ty = ShaderModule.internScalar(mod, ShaderType.KIND_F32, "f32");
+ * u32 count = ShaderModule.typeCount(mod);
+ * deconstruct(mod);
+ * ```
+ *
+ * @field name             module label or source filename
+ * @field typeItems        arena table of `ShaderType` records
+ * @field typeLen          active type count
+ * @field typeCap          allocated type capacity
+ * @field sfName           struct field names
+ * @field sfType           struct field type indices
+ * @field sfBuiltin        struct field builtin tags (`BUILTIN_*`)
+ * @field sfLocation       struct field `@location(N)` values (`INVALID_ID` if none)
+ * @field sfLen            active struct field count
+ * @field sfCap            allocated struct field capacity
+ * @field bindName         global variable / resource binding names
+ * @field bindType         global variable type indices
+ * @field bindSpace        global address space (`ShaderType.SPACE_*`)
+ * @field bindGroup        `@group(G)` index (`INVALID_ID` if non-resource)
+ * @field bindSlot         `@binding(B)` index (`INVALID_ID` if non-resource)
+ * @field bindInitExpr     optional initializer expression (`INVALID_ID` if none)
+ * @field bindIsConst      `1` for module-scope `const`, else `0`
+ * @field bindLen          active global binding count
+ * @field bindCap          allocated global binding capacity
+ * @field fnName           function and entry-point names
+ * @field fnStage          stage (`STAGE_NONE`, `STAGE_COMPUTE`, `STAGE_VERTEX`, `STAGE_FRAGMENT`)
+ * @field fnRetType        return type index
+ * @field fnRetBuiltin     return builtin tag (`BUILTIN_*`)
+ * @field fnRetLocation    return `@location(N)` (`INVALID_ID` if none)
+ * @field fnParamStart     first parameter index
+ * @field fnParamCount     parameter count
+ * @field fnBodyStmt       root block statement index (`INVALID_ID` if bodyless)
+ * @field fnWgX            compute workgroup size X
+ * @field fnWgY            compute workgroup size Y
+ * @field fnWgZ            compute workgroup size Z
+ * @field fnLen            active function count
+ * @field fnCap            allocated function capacity
+ * @field paramName        function parameter names
+ * @field paramType        function parameter type indices
+ * @field paramBuiltin     parameter builtin tag (`BUILTIN_*`)
+ * @field paramLocation    parameter `@location(N)` (`INVALID_ID` if none)
+ * @field paramLen         active parameter count
+ * @field paramCap         allocated parameter capacity
+ * @field exprKind         expression node kind (`EXPR_*`)
+ * @field exprType         resolved or annotated expression type index (`INVALID_ID` if inferred)
+ * @field exprOp           operator or builtin code (`OP_*`)
+ * @field exprA            first child expr index or type index
+ * @field exprB            second child expr index
+ * @field exprArgStart     first argument list index in `argExprs`
+ * @field exprArgCount     number of arguments in `argExprs`
+ * @field exprIntVal       integer / uint / bool literal payload
+ * @field exprText         identifier, float literal text, member/swizzle, or callee name
+ * @field exprLen          active expression count
+ * @field exprCap          allocated expression capacity
+ * @field argExprs         flat call/constructor argument expression indices
+ * @field argLen           active argument list count
+ * @field argCap           allocated argument list capacity
+ * @field stmtKind         statement node kind (`STMT_*`)
+ * @field stmtName         variable name for `STMT_LET` / `STMT_VAR`
+ * @field stmtType         annotated type index (`INVALID_ID` if inferred)
+ * @field stmtOp           compound assign operator or barrier kind (`OP_*` / `BARRIER_*`)
+ * @field stmtExprA        primary expression (init, target, condition, return value)
+ * @field stmtExprB        secondary expression (RHS value for assign)
+ * @field stmtChildStart   first child statement index in `stmtChildren`
+ * @field stmtChildCount   number of child statements in `stmtChildren`
+ * @field stmtSubA         then-branch / loop-body / for-init statement index
+ * @field stmtSubB         else-branch / for-step statement index
+ * @field stmtLen          active statement count
+ * @field stmtCap          allocated statement capacity
+ * @field stmtChildren     flat child statement indices for blocks
+ * @field stmtChildLen     active child statement count
+ * @field stmtChildCap     allocated child statement capacity
+ * @see vex.graphics.shader.ShaderType
+ * @see vex.graphics.shader.ShaderValidator
+ * @see vex.graphics.shader.WgslFrontend
+ * @see vex.graphics.shader.MslBackend
+ */
+class ShaderModule {
+    #final u32 INVALID_ID = (u32) 4294967295;
+
+    #final u32 STAGE_NONE = (u32) 0;
+    #final u32 STAGE_COMPUTE = (u32) 1;
+    #final u32 STAGE_VERTEX = (u32) 2;
+    #final u32 STAGE_FRAGMENT = (u32) 3;
+
+    #final u32 BUILTIN_NONE = (u32) 0;
+    #final u32 BUILTIN_GLOBAL_INVOCATION_ID = (u32) 1;
+    #final u32 BUILTIN_LOCAL_INVOCATION_ID = (u32) 2;
+    #final u32 BUILTIN_WORKGROUP_ID = (u32) 3;
+    #final u32 BUILTIN_NUM_WORKGROUPS = (u32) 4;
+    #final u32 BUILTIN_LOCAL_INVOCATION_INDEX = (u32) 5;
+    #final u32 BUILTIN_VERTEX_INDEX = (u32) 6;
+    #final u32 BUILTIN_INSTANCE_INDEX = (u32) 7;
+    #final u32 BUILTIN_POSITION = (u32) 8;
+    #final u32 BUILTIN_FRAG_COORD = (u32) 9;
+
+    #final u32 EXPR_INT_LIT = (u32) 1;
+    #final u32 EXPR_UINT_LIT = (u32) 2;
+    #final u32 EXPR_FLOAT_LIT = (u32) 3;
+    #final u32 EXPR_BOOL_LIT = (u32) 4;
+    #final u32 EXPR_IDENT = (u32) 5;
+    #final u32 EXPR_BINARY = (u32) 6;
+    #final u32 EXPR_UNARY = (u32) 7;
+    #final u32 EXPR_CALL = (u32) 8;
+    #final u32 EXPR_INDEX = (u32) 9;
+    #final u32 EXPR_MEMBER = (u32) 10;
+    #final u32 EXPR_CONSTRUCT = (u32) 11;
+
+    #final u32 OP_NONE = (u32) 0;
+    #final u32 OP_ADD = (u32) 1;
+    #final u32 OP_SUB = (u32) 2;
+    #final u32 OP_MUL = (u32) 3;
+    #final u32 OP_DIV = (u32) 4;
+    #final u32 OP_MOD = (u32) 5;
+    #final u32 OP_BAND = (u32) 6;
+    #final u32 OP_BOR = (u32) 7;
+    #final u32 OP_BXOR = (u32) 8;
+    #final u32 OP_SHL = (u32) 9;
+    #final u32 OP_SHR = (u32) 10;
+    #final u32 OP_EQ = (u32) 11;
+    #final u32 OP_NEQ = (u32) 12;
+    #final u32 OP_LT = (u32) 13;
+    #final u32 OP_LTE = (u32) 14;
+    #final u32 OP_GT = (u32) 15;
+    #final u32 OP_GTE = (u32) 16;
+    #final u32 OP_AND = (u32) 17;
+    #final u32 OP_OR = (u32) 18;
+    #final u32 OP_NEG = (u32) 19;
+    #final u32 OP_NOT = (u32) 20;
+    #final u32 OP_BNOT = (u32) 21;
+
+    #final u32 STMT_BLOCK = (u32) 1;
+    #final u32 STMT_LET = (u32) 2;
+    #final u32 STMT_VAR = (u32) 3;
+    #final u32 STMT_ASSIGN = (u32) 4;
+    #final u32 STMT_IF = (u32) 5;
+    #final u32 STMT_WHILE = (u32) 6;
+    #final u32 STMT_FOR = (u32) 7;
+    #final u32 STMT_RETURN = (u32) 8;
+    #final u32 STMT_BREAK = (u32) 9;
+    #final u32 STMT_CONTINUE = (u32) 10;
+    #final u32 STMT_EXPR = (u32) 11;
+    #final u32 STMT_BARRIER = (u32) 12;
+
+    #final u32 BARRIER_WORKGROUP = (u32) 1;
+    #final u32 BARRIER_STORAGE = (u32) 2;
+
+    struct {
+        string name,
+        array<ShaderType> typeItems,
+        u32 typeLen,
+        u32 typeCap,
+        array<string> sfName,
+        array<u32> sfType,
+        array<u32> sfBuiltin,
+        array<u32> sfLocation,
+        u32 sfLen,
+        u32 sfCap,
+        array<string> bindName,
+        array<u32> bindType,
+        array<u32> bindSpace,
+        array<u32> bindGroup,
+        array<u32> bindSlot,
+        array<u32> bindInitExpr,
+        array<u32> bindIsConst,
+        u32 bindLen,
+        u32 bindCap,
+        array<string> fnName,
+        array<u32> fnStage,
+        array<u32> fnRetType,
+        array<u32> fnRetBuiltin,
+        array<u32> fnRetLocation,
+        array<u32> fnParamStart,
+        array<u32> fnParamCount,
+        array<u32> fnBodyStmt,
+        array<u32> fnWgX,
+        array<u32> fnWgY,
+        array<u32> fnWgZ,
+        u32 fnLen,
+        u32 fnCap,
+        array<string> paramName,
+        array<u32> paramType,
+        array<u32> paramBuiltin,
+        array<u32> paramLocation,
+        u32 paramLen,
+        u32 paramCap,
+        array<u32> exprKind,
+        array<u32> exprType,
+        array<u32> exprOp,
+        array<u32> exprA,
+        array<u32> exprB,
+        array<u32> exprArgStart,
+        array<u32> exprArgCount,
+        array<i64> exprIntVal,
+        array<string> exprText,
+        u32 exprLen,
+        u32 exprCap,
+        array<u32> argExprs,
+        u32 argLen,
+        u32 argCap,
+        array<u32> stmtKind,
+        array<string> stmtName,
+        array<u32> stmtType,
+        array<u32> stmtOp,
+        array<u32> stmtExprA,
+        array<u32> stmtExprB,
+        array<u32> stmtChildStart,
+        array<u32> stmtChildCount,
+        array<u32> stmtSubA,
+        array<u32> stmtSubB,
+        u32 stmtLen,
+        u32 stmtCap,
+        array<u32> stmtChildren,
+        u32 stmtChildLen,
+        u32 stmtChildCap
+    }
+
+    /**
+     * Constructs an empty `ShaderModule` with initial arena capacities.
+     *
+     * @param name module label or source filename
+     */
+    construct(string name) {
+        self.name = name;
+        self.typeCap = (u32) 32;
+        self.typeLen = (u32) 0;
+        self.typeItems = Array((bytes) 32);
+
+        self.sfCap = (u32) 32;
+        self.sfLen = (u32) 0;
+        self.sfName = Array((bytes) 32);
+        self.sfType = Array((bytes) 32);
+        self.sfBuiltin = Array((bytes) 32);
+        self.sfLocation = Array((bytes) 32);
+
+        self.bindCap = (u32) 16;
+        self.bindLen = (u32) 0;
+        self.bindName = Array((bytes) 16);
+        self.bindType = Array((bytes) 16);
+        self.bindSpace = Array((bytes) 16);
+        self.bindGroup = Array((bytes) 16);
+        self.bindSlot = Array((bytes) 16);
+        self.bindInitExpr = Array((bytes) 16);
+        self.bindIsConst = Array((bytes) 16);
+
+        self.fnCap = (u32) 16;
+        self.fnLen = (u32) 0;
+        self.fnName = Array((bytes) 16);
+        self.fnStage = Array((bytes) 16);
+        self.fnRetType = Array((bytes) 16);
+        self.fnRetBuiltin = Array((bytes) 16);
+        self.fnRetLocation = Array((bytes) 16);
+        self.fnParamStart = Array((bytes) 16);
+        self.fnParamCount = Array((bytes) 16);
+        self.fnBodyStmt = Array((bytes) 16);
+        self.fnWgX = Array((bytes) 16);
+        self.fnWgY = Array((bytes) 16);
+        self.fnWgZ = Array((bytes) 16);
+
+        self.paramCap = (u32) 32;
+        self.paramLen = (u32) 0;
+        self.paramName = Array((bytes) 32);
+        self.paramType = Array((bytes) 32);
+        self.paramBuiltin = Array((bytes) 32);
+        self.paramLocation = Array((bytes) 32);
+
+        self.exprCap = (u32) 128;
+        self.exprLen = (u32) 0;
+        self.exprKind = Array((bytes) 128);
+        self.exprType = Array((bytes) 128);
+        self.exprOp = Array((bytes) 128);
+        self.exprA = Array((bytes) 128);
+        self.exprB = Array((bytes) 128);
+        self.exprArgStart = Array((bytes) 128);
+        self.exprArgCount = Array((bytes) 128);
+        self.exprIntVal = Array((bytes) 128);
+        self.exprText = Array((bytes) 128);
+
+        self.argCap = (u32) 128;
+        self.argLen = (u32) 0;
+        self.argExprs = Array((bytes) 128);
+
+        self.stmtCap = (u32) 128;
+        self.stmtLen = (u32) 0;
+        self.stmtKind = Array((bytes) 128);
+        self.stmtName = Array((bytes) 128);
+        self.stmtType = Array((bytes) 128);
+        self.stmtOp = Array((bytes) 128);
+        self.stmtExprA = Array((bytes) 128);
+        self.stmtExprB = Array((bytes) 128);
+        self.stmtChildStart = Array((bytes) 128);
+        self.stmtChildCount = Array((bytes) 128);
+        self.stmtSubA = Array((bytes) 128);
+        self.stmtSubB = Array((bytes) 128);
+
+        self.stmtChildCap = (u32) 128;
+        self.stmtChildLen = (u32) 0;
+        self.stmtChildren = Array((bytes) 128);
+    }
+
+    private array<u32> growU32(self, array<u32> src, u32 len, u32 newCap) {
+        array<u32> dst = Array((bytes) newCap);
+        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+            if (i < src.len && i < dst.len) {
+                dst[i] = src[i];
+            }
+        }
+        return dst;
+    }
+
+    private array<i64> growI64(self, array<i64> src, u32 len, u32 newCap) {
+        array<i64> dst = Array((bytes) newCap);
+        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+            if (i < src.len && i < dst.len) {
+                dst[i] = src[i];
+            }
+        }
+        return dst;
+    }
+
+    private array<string> growStr(self, array<string> src, u32 len, u32 newCap) {
+        array<string> dst = Array((bytes) newCap);
+        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+            if (i < src.len && i < dst.len) {
+                dst[i] = src[i];
+            }
+        }
+        return dst;
+    }
+
+    /**
+     * Appends a `ShaderType` to the module type table and returns its `u32` index.
+     *
+     * @param self module instance
+     * @param ty   type descriptor to register
+     * @return newly assigned type index
+     */
+    u32 addType(self, ShaderType ty) {
+        if (self.typeLen >= self.typeCap) {
+            u32 nextCap = self.typeCap * (u32) 2;
+            array<ShaderType> next = Array((bytes) nextCap);
+            bytes copyLen = (bytes) self.typeLen;
+            if (copyLen > self.typeItems.len) {
+                copyLen = self.typeItems.len;
+            }
+            if (copyLen > next.len) {
+                copyLen = next.len;
+            }
+            for (bytes i = (bytes) 0; i < copyLen; i = i + (bytes) 1) {
+                next[i] = self.typeItems[i];
+            }
+            self.typeItems = next;
+            self.typeCap = nextCap;
+        }
+        u32 idx = self.typeLen;
+        self.typeItems[idx] = ty;
+        self.typeLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Returns the existing type index for a scalar/opaque kind, or creates one if absent.
+     *
+     * @param self module instance
+     * @param kind `ShaderType.KIND_*` scalar or sampler constant
+     * @param name canonical type name
+     * @return interned type index
+     */
+    u32 internScalar(self, u32 kind, string name) {
+        u32 i = (u32) 0;
+        while (i < self.typeLen) {
+            ShaderType cur = self.typeItems[i];
+            if (cur.kind == kind) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return ShaderModule.addType(self, ShaderType.scalar(kind, name));
+    }
+
+    /**
+     * Returns the existing type index for `vec<width><elemType>`, or creates one if absent.
+     *
+     * @param self     module instance
+     * @param elemType scalar component type index
+     * @param width    lane count (`2..4`)
+     * @param name     canonical vector name
+     * @return interned vector type index
+     */
+    u32 internVec(self, u32 elemType, u32 width, string name) {
+        u32 i = (u32) 0;
+        while (i < self.typeLen) {
+            ShaderType cur = self.typeItems[i];
+            if (cur.kind == ShaderType.KIND_VEC && cur.elemType == elemType && cur.vecWidth == width) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return ShaderModule.addType(self, ShaderType.vector(elemType, width, name));
+    }
+
+    /**
+     * Returns the existing type index for `mat<cols>x<rows><elemType>`, or creates one if absent.
+     *
+     * @param self     module instance
+     * @param elemType scalar component type index
+     * @param cols     column count (`2..4`)
+     * @param rows     row count (`2..4`)
+     * @param name     canonical matrix name
+     * @return interned matrix type index
+     */
+    u32 internMat(self, u32 elemType, u32 cols, u32 rows, string name) {
+        u32 i = (u32) 0;
+        while (i < self.typeLen) {
+            ShaderType cur = self.typeItems[i];
+            if (cur.kind == ShaderType.KIND_MAT && cur.elemType == elemType &&
+                cur.matCols == cols && cur.vecWidth == rows) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return ShaderModule.addType(self, ShaderType.matrix(elemType, cols, rows, name));
+    }
+
+    /**
+     * Returns the existing type index for `array<elemType, arrayLen>`, or creates one if absent.
+     *
+     * @param self     module instance
+     * @param elemType element type index
+     * @param arrayLen fixed length, or `0` for runtime-sized
+     * @param name     canonical array name
+     * @return interned array type index
+     */
+    u32 internArray(self, u32 elemType, u32 arrayLen, string name) {
+        u32 i = (u32) 0;
+        while (i < self.typeLen) {
+            ShaderType cur = self.typeItems[i];
+            if (cur.kind == ShaderType.KIND_ARRAY && cur.elemType == elemType && cur.arrayLen == arrayLen) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return ShaderModule.addType(self, ShaderType.arrayType(elemType, arrayLen, name));
+    }
+
+    /**
+     * Returns the existing type index for `texture_2d<sampleType>`, or creates one if absent.
+     *
+     * @param self       module instance
+     * @param sampleType sampled scalar type index
+     * @param name       canonical texture name
+     * @return interned texture type index
+     */
+    u32 internTexture2D(self, u32 sampleType, string name) {
+        u32 i = (u32) 0;
+        while (i < self.typeLen) {
+            ShaderType cur = self.typeItems[i];
+            if (cur.kind == ShaderType.KIND_TEXTURE_2D && cur.elemType == sampleType) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return ShaderModule.addType(self, ShaderType.texture2D(sampleType, name));
+    }
+
+    /**
+     * Searches the type table for a struct or named type matching `typeName`.
+     *
+     * @param self     module instance
+     * @param typeName exact type name to look up
+     * @return matching type index, or `INVALID_ID` when absent
+     */
+    u32 findTypeByName(self, string typeName) {
+        u32 i = (u32) 0;
+        while (i < self.typeLen) {
+            ShaderType cur = self.typeItems[i];
+            if (String.equals(cur.name, typeName)) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return INVALID_ID;
+    }
+
+    /**
+     * Appends a struct field record and returns its field-table index.
+     *
+     * @param self     module instance
+     * @param name     field identifier
+     * @param typeIdx  field type index
+     * @param builtin  optional `BUILTIN_*` tag (`BUILTIN_NONE` if none)
+     * @param location optional `@location(N)` value (`INVALID_ID` if none)
+     * @return newly assigned field index
+     */
+    u32 addStructField(self, string name, u32 typeIdx, u32 builtin, u32 location) {
+        if (self.sfLen >= self.sfCap) {
+            u32 nextCap = self.sfCap * (u32) 2;
+            self.sfName = ShaderModule.growStr(self, self.sfName, self.sfLen, nextCap);
+            self.sfType = ShaderModule.growU32(self, self.sfType, self.sfLen, nextCap);
+            self.sfBuiltin = ShaderModule.growU32(self, self.sfBuiltin, self.sfLen, nextCap);
+            self.sfLocation = ShaderModule.growU32(self, self.sfLocation, self.sfLen, nextCap);
+            self.sfCap = nextCap;
+        }
+        u32 idx = self.sfLen;
+        self.sfName[idx] = name;
+        self.sfType[idx] = typeIdx;
+        self.sfBuiltin[idx] = builtin;
+        self.sfLocation[idx] = location;
+        self.sfLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends a global variable or resource binding and returns its index.
+     *
+     * @param self     module instance
+     * @param name     global identifier
+     * @param typeIdx  global type index
+     * @param space    `ShaderType.SPACE_*` address space
+     * @param group    `@group(G)` index or `INVALID_ID`
+     * @param slot     `@binding(B)` index or `INVALID_ID`
+     * @param initExpr optional initializer expression or `INVALID_ID`
+     * @param isConst  `1` for module-scope `const`, else `0`
+     * @return newly assigned binding index
+     */
+    u32 addBinding(self, string name, u32 typeIdx, u32 space, u32 group, u32 slot, u32 initExpr, u32 isConst) {
+        if (self.bindLen >= self.bindCap) {
+            u32 nextCap = self.bindCap * (u32) 2;
+            self.bindName = ShaderModule.growStr(self, self.bindName, self.bindLen, nextCap);
+            self.bindType = ShaderModule.growU32(self, self.bindType, self.bindLen, nextCap);
+            self.bindSpace = ShaderModule.growU32(self, self.bindSpace, self.bindLen, nextCap);
+            self.bindGroup = ShaderModule.growU32(self, self.bindGroup, self.bindLen, nextCap);
+            self.bindSlot = ShaderModule.growU32(self, self.bindSlot, self.bindLen, nextCap);
+            self.bindInitExpr = ShaderModule.growU32(self, self.bindInitExpr, self.bindLen, nextCap);
+            self.bindIsConst = ShaderModule.growU32(self, self.bindIsConst, self.bindLen, nextCap);
+            self.bindCap = nextCap;
+        }
+        u32 idx = self.bindLen;
+        self.bindName[idx] = name;
+        self.bindType[idx] = typeIdx;
+        self.bindSpace[idx] = space;
+        self.bindGroup[idx] = group;
+        self.bindSlot[idx] = slot;
+        self.bindInitExpr[idx] = initExpr;
+        self.bindIsConst[idx] = isConst;
+        self.bindLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends a function parameter record and returns its parameter-table index.
+     *
+     * @param self     module instance
+     * @param name     parameter identifier
+     * @param typeIdx  parameter type index
+     * @param builtin  optional `BUILTIN_*` tag (`BUILTIN_NONE` if none)
+     * @param location optional `@location(N)` value (`INVALID_ID` if none)
+     * @return newly assigned parameter index
+     */
+    u32 addParam(self, string name, u32 typeIdx, u32 builtin, u32 location) {
+        if (self.paramLen >= self.paramCap) {
+            u32 nextCap = self.paramCap * (u32) 2;
+            self.paramName = ShaderModule.growStr(self, self.paramName, self.paramLen, nextCap);
+            self.paramType = ShaderModule.growU32(self, self.paramType, self.paramLen, nextCap);
+            self.paramBuiltin = ShaderModule.growU32(self, self.paramBuiltin, self.paramLen, nextCap);
+            self.paramLocation = ShaderModule.growU32(self, self.paramLocation, self.paramLen, nextCap);
+            self.paramCap = nextCap;
+        }
+        u32 idx = self.paramLen;
+        self.paramName[idx] = name;
+        self.paramType[idx] = typeIdx;
+        self.paramBuiltin[idx] = builtin;
+        self.paramLocation[idx] = location;
+        self.paramLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends a function or shader entry point and returns its index.
+     *
+     * @param self        module instance
+     * @param name        function identifier
+     * @param stage       `STAGE_*` constant (`STAGE_NONE` for helper functions)
+     * @param retType     return type index
+     * @param retBuiltin  return builtin tag (`BUILTIN_NONE` if none)
+     * @param retLocation return `@location(N)` or `INVALID_ID`
+     * @param paramStart  starting index in parameter table
+     * @param paramCount  number of parameters
+     * @param bodyStmt    root block statement index
+     * @param wgX         compute workgroup X (`0` for non-compute)
+     * @param wgY         compute workgroup Y (`0` for non-compute)
+     * @param wgZ         compute workgroup Z (`0` for non-compute)
+     * @return newly assigned function index
+     */
+    u32 addFunction(self, string name, u32 stage, u32 retType, u32 retBuiltin, u32 retLocation, u32 paramStart, u32 paramCount, u32 bodyStmt, u32 wgX, u32 wgY, u32 wgZ) {
+        if (self.fnLen >= self.fnCap) {
+            u32 nextCap = self.fnCap * (u32) 2;
+            self.fnName = ShaderModule.growStr(self, self.fnName, self.fnLen, nextCap);
+            self.fnStage = ShaderModule.growU32(self, self.fnStage, self.fnLen, nextCap);
+            self.fnRetType = ShaderModule.growU32(self, self.fnRetType, self.fnLen, nextCap);
+            self.fnRetBuiltin = ShaderModule.growU32(self, self.fnRetBuiltin, self.fnLen, nextCap);
+            self.fnRetLocation = ShaderModule.growU32(self, self.fnRetLocation, self.fnLen, nextCap);
+            self.fnParamStart = ShaderModule.growU32(self, self.fnParamStart, self.fnLen, nextCap);
+            self.fnParamCount = ShaderModule.growU32(self, self.fnParamCount, self.fnLen, nextCap);
+            self.fnBodyStmt = ShaderModule.growU32(self, self.fnBodyStmt, self.fnLen, nextCap);
+            self.fnWgX = ShaderModule.growU32(self, self.fnWgX, self.fnLen, nextCap);
+            self.fnWgY = ShaderModule.growU32(self, self.fnWgY, self.fnLen, nextCap);
+            self.fnWgZ = ShaderModule.growU32(self, self.fnWgZ, self.fnLen, nextCap);
+            self.fnCap = nextCap;
+        }
+        u32 idx = self.fnLen;
+        self.fnName[idx] = name;
+        self.fnStage[idx] = stage;
+        self.fnRetType[idx] = retType;
+        self.fnRetBuiltin[idx] = retBuiltin;
+        self.fnRetLocation[idx] = retLocation;
+        self.fnParamStart[idx] = paramStart;
+        self.fnParamCount[idx] = paramCount;
+        self.fnBodyStmt[idx] = bodyStmt;
+        self.fnWgX[idx] = wgX;
+        self.fnWgY[idx] = wgY;
+        self.fnWgZ[idx] = wgZ;
+        self.fnLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends an expression node and returns its expression-table index.
+     *
+     * @param self     module instance
+     * @param kind     `EXPR_*` constant
+     * @param typeIdx  type index or `INVALID_ID`
+     * @param op       `OP_*` constant
+     * @param a        first child expr index or target type index
+     * @param b        second child expr index
+     * @param argStart first index into `argExprs`
+     * @param argCount number of arguments in `argExprs`
+     * @param intVal   integer / bool literal payload
+     * @param text     identifier, literal text, member, or callee name
+     * @return newly assigned expression index
+     */
+    u32 addExpr(self, u32 kind, u32 typeIdx, u32 op, u32 a, u32 b, u32 argStart, u32 argCount, i64 intVal, string text) {
+        if (self.exprLen >= self.exprCap) {
+            u32 nextCap = self.exprCap * (u32) 2;
+            self.exprKind = ShaderModule.growU32(self, self.exprKind, self.exprLen, nextCap);
+            self.exprType = ShaderModule.growU32(self, self.exprType, self.exprLen, nextCap);
+            self.exprOp = ShaderModule.growU32(self, self.exprOp, self.exprLen, nextCap);
+            self.exprA = ShaderModule.growU32(self, self.exprA, self.exprLen, nextCap);
+            self.exprB = ShaderModule.growU32(self, self.exprB, self.exprLen, nextCap);
+            self.exprArgStart = ShaderModule.growU32(self, self.exprArgStart, self.exprLen, nextCap);
+            self.exprArgCount = ShaderModule.growU32(self, self.exprArgCount, self.exprLen, nextCap);
+            self.exprIntVal = ShaderModule.growI64(self, self.exprIntVal, self.exprLen, nextCap);
+            self.exprText = ShaderModule.growStr(self, self.exprText, self.exprLen, nextCap);
+            self.exprCap = nextCap;
+        }
+        u32 idx = self.exprLen;
+        self.exprKind[idx] = kind;
+        self.exprType[idx] = typeIdx;
+        self.exprOp[idx] = op;
+        self.exprA[idx] = a;
+        self.exprB[idx] = b;
+        self.exprArgStart[idx] = argStart;
+        self.exprArgCount[idx] = argCount;
+        self.exprIntVal[idx] = intVal;
+        self.exprText[idx] = text;
+        self.exprLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends an argument expression index to the flat call/constructor argument table.
+     *
+     * @param self    module instance
+     * @param exprIdx expression index to append
+     * @return slot index in `argExprs`
+     */
+    u32 addExprArg(self, u32 exprIdx) {
+        if (self.argLen >= self.argCap) {
+            u32 nextCap = self.argCap * (u32) 2;
+            self.argExprs = ShaderModule.growU32(self, self.argExprs, self.argLen, nextCap);
+            self.argCap = nextCap;
+        }
+        u32 idx = self.argLen;
+        self.argExprs[idx] = exprIdx;
+        self.argLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends a statement node and returns its statement-table index.
+     *
+     * @param self       module instance
+     * @param kind       `STMT_*` constant
+     * @param name       local variable name (or `""`)
+     * @param typeIdx    local type index or `INVALID_ID`
+     * @param op         compound assignment operator or barrier kind
+     * @param exprA      primary expression index or `INVALID_ID`
+     * @param exprB      secondary expression index or `INVALID_ID`
+     * @param childStart first index in `stmtChildren`
+     * @param childCount number of entries in `stmtChildren`
+     * @param subA       first sub-statement index or `INVALID_ID`
+     * @param subB       second sub-statement index or `INVALID_ID`
+     * @return newly assigned statement index
+     */
+    u32 addStmt(self, u32 kind, string name, u32 typeIdx, u32 op, u32 exprA, u32 exprB, u32 childStart, u32 childCount, u32 subA, u32 subB) {
+        if (self.stmtLen >= self.stmtCap) {
+            u32 nextCap = self.stmtCap * (u32) 2;
+            self.stmtKind = ShaderModule.growU32(self, self.stmtKind, self.stmtLen, nextCap);
+            self.stmtName = ShaderModule.growStr(self, self.stmtName, self.stmtLen, nextCap);
+            self.stmtType = ShaderModule.growU32(self, self.stmtType, self.stmtLen, nextCap);
+            self.stmtOp = ShaderModule.growU32(self, self.stmtOp, self.stmtLen, nextCap);
+            self.stmtExprA = ShaderModule.growU32(self, self.stmtExprA, self.stmtLen, nextCap);
+            self.stmtExprB = ShaderModule.growU32(self, self.stmtExprB, self.stmtLen, nextCap);
+            self.stmtChildStart = ShaderModule.growU32(self, self.stmtChildStart, self.stmtLen, nextCap);
+            self.stmtChildCount = ShaderModule.growU32(self, self.stmtChildCount, self.stmtLen, nextCap);
+            self.stmtSubA = ShaderModule.growU32(self, self.stmtSubA, self.stmtLen, nextCap);
+            self.stmtSubB = ShaderModule.growU32(self, self.stmtSubB, self.stmtLen, nextCap);
+            self.stmtCap = nextCap;
+        }
+        u32 idx = self.stmtLen;
+        self.stmtKind[idx] = kind;
+        self.stmtName[idx] = name;
+        self.stmtType[idx] = typeIdx;
+        self.stmtOp[idx] = op;
+        self.stmtExprA[idx] = exprA;
+        self.stmtExprB[idx] = exprB;
+        self.stmtChildStart[idx] = childStart;
+        self.stmtChildCount[idx] = childCount;
+        self.stmtSubA[idx] = subA;
+        self.stmtSubB[idx] = subB;
+        self.stmtLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Appends a child statement index to the flat block statement list.
+     *
+     * @param self    module instance
+     * @param stmtIdx child statement index
+     * @return slot index in `stmtChildren`
+     */
+    u32 addStmtChild(self, u32 stmtIdx) {
+        if (self.stmtChildLen >= self.stmtChildCap) {
+            u32 nextCap = self.stmtChildCap * (u32) 2;
+            self.stmtChildren = ShaderModule.growU32(self, self.stmtChildren, self.stmtChildLen, nextCap);
+            self.stmtChildCap = nextCap;
+        }
+        u32 idx = self.stmtChildLen;
+        self.stmtChildren[idx] = stmtIdx;
+        self.stmtChildLen = idx + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Returns the number of registered types in `self`.
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self module instance
+     * @return type count
+     */
+    #hotcode
+    u32 typeCount(self) {
+        return self.typeLen;
+    }
+
+    /**
+     * Returns the number of registered global variables and resource bindings.
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self module instance
+     * @return binding count
+     */
+    #hotcode
+    u32 bindingCount(self) {
+        return self.bindLen;
+    }
+
+    /**
+     * Returns the number of registered functions (helpers plus entry points).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self module instance
+     * @return function count
+     */
+    #hotcode
+    u32 functionCount(self) {
+        return self.fnLen;
+    }
+
+    /**
+     * Counts how many functions in `self` are shader entry points (`stage != STAGE_NONE`).
+     *
+     * @param self module instance
+     * @return entry-point count
+     */
+    u32 entryPointCount(self) {
+        u32 n = (u32) 0;
+        u32 i = (u32) 0;
+        while (i < self.fnLen) {
+            if (self.fnStage[i] != STAGE_NONE) {
+                n = n + (u32) 1;
+            }
+            i = i + (u32) 1;
+        }
+        return n;
+    }
+
+    /**
+     * Looks up a function or entry point by exact name.
+     *
+     * @param self module instance
+     * @param name function identifier
+     * @return function index, or `INVALID_ID` when absent
+     */
+    u32 findFunctionByName(self, string name) {
+        u32 i = (u32) 0;
+        while (i < self.fnLen) {
+            if (String.equals(self.fnName[i], name)) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return INVALID_ID;
+    }
+
+    /**
+     * Looks up a global binding by exact name.
+     *
+     * @param self module instance
+     * @param name binding identifier
+     * @return binding index, or `INVALID_ID` when absent
+     */
+    u32 findBindingByName(self, string name) {
+        u32 i = (u32) 0;
+        while (i < self.bindLen) {
+            if (String.equals(self.bindName[i], name)) {
+                return i;
+            }
+            i = i + (u32) 1;
+        }
+        return INVALID_ID;
+    }
+}

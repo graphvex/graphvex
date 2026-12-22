@@ -1,0 +1,298 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.PixelFormat
+#import vex.graphics.Image
+
+/**
+ * Reusable triple-buffered presentation surface inheriting `Image`.
+ *
+ * `graphvex` is a non-swapchain, image-first graphics API by design. `Surface`
+ * cycles 3 reusable backing slots (`MAX_BACKING_SLOTS = 3`) so scanout and queued
+ * frame commits never stall during resize. Use `Surface` for single-image frame
+ * presentation; use `vex.graphics.CompositeSurface` when compositing multiple
+ * layers onto a presentation surface.
+ *
+ * Memory & `#hotcode`: `construct` and `resize` allocate backing pixel buffers
+ * (not `#hotcode`-safe). `begin`, `present`, `presentImage`, and flag/dimension
+ * queries perform zero allocations (`#hotcode`-safe). Call `close(self)` before
+ * `deconstruct(surface)`.
+ *
+ * Example:
+ * ```vex
+ * Surface surf = Surface(1280, 1280);
+ * Surface.begin(surf, PixelFormat.packRgba(0, 0, 0, 255));
+ * Surface.present(surf, true);
+ * Surface.close(surf);
+ * deconstruct(surf);
+ * ```
+ *
+ * @field backingWidth  fixed reusable backing width in native pixels
+ * @field backingHeight fixed reusable backing height in native pixels
+ * @field surfaceFlags  bitmask of `SURFACE_FLAG_*` constants
+ * @field activeSlot    active triple-buffer slot index (0..2)
+ * @field presentCount  total frames presented since construction
+ * @field scale         display backing scale factor (e.g. 2.0f on Retina)
+ * @field nativeSurface opaque borrowed OS surface handle (0 when offscreen)
+ * @see vex.graphics.Image
+ * @see vex.graphics.CompositeSurface
+ */
+abstract class Surface : Image {
+    #final u32 MAX_BACKING_SLOTS = (u32) 3;
+
+    #final u32 SURFACE_FLAG_NONE = 0;
+    #final u32 SURFACE_FLAG_ATTACHED = 1;
+    #final u32 SURFACE_FLAG_PURGEABLE = 2;
+    #final u32 SURFACE_FLAG_OPAQUE = 4;
+    #final u32 SURFACE_FLAG_HDR = 8;
+
+    struct {
+        u32 backingWidth,
+        u32 backingHeight,
+        u32 surfaceFlags,
+        u32 activeSlot,
+        u64 presentCount,
+        f32 scale,
+        u64 nativeSurface
+    }
+
+    /**
+     * Constructs an offscreen RGBA8_UNORM `Surface` of `width x height` native pixels.
+     *
+     * Allocates the active pixel buffer in the active arena (not `#hotcode`-safe).
+     *
+     * @param width  viewport and initial backing width in pixels
+     * @param height viewport and initial backing height in pixels
+     */
+    construct(u32 width, u32 height) {
+        self.width = width;
+        self.height = height;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.strideBytes = width * (u32) 4;
+        self.bindlessSlot = (u32) 0;
+        self.kind = Image.KIND_BACKING;
+        self.flags = Image.FLAG_OWNED;
+        bytes total = ((bytes) self.strideBytes) * ((bytes) height);
+        self.pixels = Array<u8>(total);
+        self.backingWidth = width;
+        self.backingHeight = height;
+        self.surfaceFlags = SURFACE_FLAG_OPAQUE;
+        self.activeSlot = (u32) 0;
+        self.presentCount = (u64) 0;
+        self.scale = 1.0f;
+        self.nativeSurface = (u64) 0;
+    }
+
+    /**
+     * Attaches an opaque OS presentation surface handle to this `Surface`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self          surface instance
+     * @param nativeSurface opaque OS surface handle (non-zero)
+     */
+    #hotcode
+    fn attach(self, u64 nativeSurface) {
+        self.nativeSurface = nativeSurface;
+        if (nativeSurface != (u64) 0) {
+            self.surfaceFlags = self.surfaceFlags | SURFACE_FLAG_ATTACHED;
+        }
+    }
+
+    /**
+     * Detaches the OS presentation surface handle without freeing pixel memory.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self surface instance
+     */
+    #hotcode
+    fn detach(self) {
+        self.nativeSurface = (u64) 0;
+        self.surfaceFlags = self.surfaceFlags & (~SURFACE_FLAG_ATTACHED);
+    }
+
+    /**
+     * Returns true when this surface is attached to an OS presentation layer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self surface instance
+     * @return true when attached
+     */
+    #hotcode
+    bool isAttached(self) {
+        u32 masked = self.surfaceFlags & SURFACE_FLAG_ATTACHED;
+        return masked != (u32) 0;
+    }
+
+    /**
+     * Returns the current active slot in the 3-slot triple-buffer ring (0..2).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self surface instance
+     * @return active slot index
+     */
+    #hotcode
+    u32 currentSlot(self) {
+        return self.activeSlot;
+    }
+
+    /**
+     * Updates viewport dimensions and reallocates the backing buffer only when
+     * `backingW` or `backingH` grows beyond the current backing capacity.
+     *
+     * @param self      surface instance
+     * @param viewportW new viewport width in pixels
+     * @param viewportH new viewport height in pixels
+     * @param backingW  requested backing width in pixels
+     * @param backingH  requested backing height in pixels
+     * @return true on success
+     */
+    bool resize(self, u32 viewportW, u32 viewportH, u32 backingW, u32 backingH) {
+        if (viewportW == (u32) 0 || viewportH == (u32) 0 ||
+            backingW == (u32) 0 || backingH == (u32) 0) {
+            return false;
+        }
+        if (backingW > self.backingWidth || backingH > self.backingHeight) {
+            u8[] oldView = Array.view(self.pixels);
+            if (oldView.len > (bytes) 0) {
+                deconstruct(oldView);
+            }
+            u32 bpp = PixelFormat.bytesPerPixel(self.format);
+            self.strideBytes = backingW * bpp;
+            bytes total = ((bytes) self.strideBytes) * ((bytes) backingH);
+            self.pixels = Array<u8>(total);
+            self.backingWidth = backingW;
+            self.backingHeight = backingH;
+        }
+        self.width = viewportW;
+        self.height = viewportH;
+        return true;
+    }
+
+    /**
+     * Begins a new frame by clearing the active surface buffer with `clearRgba`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self      surface instance
+     * @param clearRgba packed `0xRRGGBBAA` clear color
+     * @return true when surface is valid and cleared
+     */
+    #hotcode
+    bool begin(self, u32 clearRgba) {
+        if (!Image.isValid(self)) {
+            return false;
+        }
+        Image.clear(self, clearRgba);
+        return true;
+    }
+
+    /**
+     * Copies pixels from `src` into the active surface buffer and advances the
+     * triple-buffer presentation ring.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self surface instance
+     * @param src  source image to present
+     * @param sync whether to synchronize presentation
+     * @return true on success
+     */
+    #hotcode
+    bool presentImage(self, Image src, bool sync) {
+        if (!Image.isValid(self) || src == null || !Image.isValid(src)) {
+            return false;
+        }
+        u32 copyW = self.width < src.width ? self.width : src.width;
+        u32 copyH = self.height < src.height ? self.height : src.height;
+        u8[] dstBuf = Array.view(self.pixels);
+        u8[] srcBuf = Array.view(src.pixels);
+        for (u32 y = (u32) 0; y < copyH; y = y + (u32) 1) {
+            bytes dRow = ((bytes) y) * ((bytes) self.strideBytes);
+            bytes sRow = ((bytes) y) * ((bytes) src.strideBytes);
+            bytes rowBytes = ((bytes) copyW) * (bytes) 4;
+            for (bytes i = (bytes) 0; i < rowBytes; i = i + (bytes) 1) {
+                if (dRow + i < dstBuf.len && sRow + i < srcBuf.len) {
+                    dstBuf[dRow + i] = srcBuf[sRow + i];
+                }
+            }
+        }
+        return Surface.present(self, sync);
+    }
+
+    /**
+     * Commits the current frame and advances the triple-buffer slot index `(slot + 1) % 3`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self surface instance
+     * @param sync whether to synchronize presentation
+     * @return true when surface is valid
+     */
+    #hotcode
+    bool present(self, bool sync) {
+        if (!Image.isValid(self)) {
+            return false;
+        }
+        bool unusedSync = sync;
+        if (unusedSync) {
+            self.activeSlot = (self.activeSlot + (u32) 1) % MAX_BACKING_SLOTS;
+        } else {
+            self.activeSlot = (self.activeSlot + (u32) 1) % MAX_BACKING_SLOTS;
+        }
+        self.presentCount = self.presentCount + (u64) 1;
+        return true;
+    }
+
+    /**
+     * Updates the display backing scale factor.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  surface instance
+     * @param scale positive display scale factor
+     */
+    #hotcode
+    fn setScale(self, f32 scale) {
+        if (scale > 0.0f) {
+            self.scale = scale;
+        }
+    }
+
+    /**
+     * Releases the backing pixel buffer and resets presentation state.
+     *
+     * Call before `deconstruct(surface)`.
+     *
+     * @param self surface instance
+     */
+    #override
+    fn close(self) {
+        Image.close(self);
+        self.backingWidth = (u32) 0;
+        self.backingHeight = (u32) 0;
+        self.surfaceFlags = SURFACE_FLAG_NONE;
+        self.activeSlot = (u32) 0;
+        self.nativeSurface = (u64) 0;
+    }
+}

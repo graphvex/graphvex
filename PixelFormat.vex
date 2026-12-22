@@ -1,0 +1,190 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+/**
+ * Backend-agnostic GPU pixel format enum and strict 0xRRGGBBAA color packing helpers.
+ *
+ * Use `PixelFormat` when allocating `GraphicsImage` or `Texture` backings and packing or
+ * unpacking 32-bit `0xRRGGBBAA` clear colors across Metal and Vulkan shims.
+ *
+ * How it works: defines 12 compiler-hashed `enum` variants mapped to stable `0..11` C
+ * shim ordinals via `ordinal()`, alongside pure bitwise pack/unpack helpers for `0xRRGGBBAA`
+ * channels (`R` in bits 24..31, `G` in 16..23, `B` in 8..15, `A` in 0..7).
+ *
+ * Memory, Ownership & `#hotcode`: pure stateless utility class with zero allocations;
+ * every method is O(1) and `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `ordinal` and `bytesPerPixel` are exhaustive over the 12 declared `PixelFormat`
+ *   variants with no fallback branch.
+ * - `NV12` is planar 4:2:0 YUV (12 bits/pixel average); `bytesPerPixel(PixelFormat.NV12)`
+ *   returns `2` as a conservative byte-per-pixel upper approximation for flat buffers.
+ * - `packRgba` and channel extractors assume `0xRRGGBBAA` layout; BGRA or little-endian
+ *   byte-order swizzling is not performed here.
+ *
+ * Example:
+ * ```vex
+ * u32 red = PixelFormat.packRgba(255, 0, 0, 255);
+ * u32 bpp = PixelFormat.bytesPerPixel(PixelFormat.RGBA8_UNORM);
+ * ```
+ *
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.backing.BackingImage
+ */
+class PixelFormat {
+    enum RGBA8_UNORM;
+    enum RGBA8_SRGB;
+    enum RGBA16_FLOAT;
+    enum RGBA32_FLOAT;
+    enum RG16_FLOAT;
+    enum R16_UNORM;
+    enum R32_FLOAT;
+    enum R32_UINT;
+    enum D32_FLOAT;
+    enum D32_FLOAT_S8;
+    enum R8_UNORM;
+    enum NV12;
+    enum BGRA8_UNORM;
+    enum BGRA8_SRGB;
+
+    /**
+     * Converts a PixelFormat enum variant into its stable C shim ordinal (0..13).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param fmt pixel format variant
+     * @return integer ordinal expected by Metal and Vulkan backends
+     */
+    #hotcode
+    u32 ordinal(PixelFormat fmt) {
+        switch (fmt) {
+            case PixelFormat.RGBA8_UNORM:  return (u32) 0;
+            case PixelFormat.RGBA8_SRGB:   return (u32) 1;
+            case PixelFormat.RGBA16_FLOAT: return (u32) 2;
+            case PixelFormat.RGBA32_FLOAT: return (u32) 3;
+            case PixelFormat.RG16_FLOAT:   return (u32) 4;
+            case PixelFormat.R16_UNORM:    return (u32) 5;
+            case PixelFormat.R32_FLOAT:    return (u32) 6;
+            case PixelFormat.R32_UINT:     return (u32) 7;
+            case PixelFormat.D32_FLOAT:    return (u32) 8;
+            case PixelFormat.D32_FLOAT_S8: return (u32) 9;
+            case PixelFormat.R8_UNORM:     return (u32) 10;
+            case PixelFormat.NV12:         return (u32) 11;
+            case PixelFormat.BGRA8_UNORM:  return (u32) 12;
+            case PixelFormat.BGRA8_SRGB:   return (u32) 13;
+        }
+    }
+
+    /**
+     * Returns the tightly packed byte size of one pixel for the given format.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param fmt pixel format variant
+     * @return bytes per pixel
+     */
+    #hotcode
+    u32 bytesPerPixel(PixelFormat fmt) {
+        switch (fmt) {
+            case PixelFormat.RGBA8_UNORM:  return (u32) 4;
+            case PixelFormat.RGBA8_SRGB:   return (u32) 4;
+            case PixelFormat.RGBA16_FLOAT: return (u32) 8;
+            case PixelFormat.RGBA32_FLOAT: return (u32) 16;
+            case PixelFormat.RG16_FLOAT:   return (u32) 4;
+            case PixelFormat.R16_UNORM:    return (u32) 2;
+            case PixelFormat.R32_FLOAT:    return (u32) 4;
+            case PixelFormat.R32_UINT:     return (u32) 4;
+            case PixelFormat.D32_FLOAT:    return (u32) 4;
+            case PixelFormat.D32_FLOAT_S8: return (u32) 8;
+            case PixelFormat.R8_UNORM:     return (u32) 1;
+            case PixelFormat.NV12:         return (u32) 2;
+            case PixelFormat.BGRA8_UNORM:  return (u32) 4;
+            case PixelFormat.BGRA8_SRGB:   return (u32) 4;
+        }
+    }
+
+    /**
+     * Packs 8-bit channels into strict 0xRRGGBBAA format.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param r red channel (0..255)
+     * @param g green channel (0..255)
+     * @param b blue channel (0..255)
+     * @param a alpha channel (0..255)
+     * @return packed 0xRRGGBBAA color
+     */
+    #hotcode
+    u32 packRgba(u8 r, u8 g, u8 b, u8 a) {
+        return (((u32) r) << 24) | (((u32) g) << 16) | (((u32) b) << 8) | ((u32) a);
+    }
+
+    /**
+     * Extracts the red channel from a packed 0xRRGGBBAA color.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rgba packed 0xRRGGBBAA color
+     * @return red channel byte
+     */
+    #hotcode
+    u8 red(u32 rgba) {
+        return (u8) ((rgba >> 24) & (u32) 255);
+    }
+
+    /**
+     * Extracts the green channel from a packed 0xRRGGBBAA color.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rgba packed 0xRRGGBBAA color
+     * @return green channel byte
+     */
+    #hotcode
+    u8 green(u32 rgba) {
+        return (u8) ((rgba >> 16) & (u32) 255);
+    }
+
+    /**
+     * Extracts the blue channel from a packed 0xRRGGBBAA color.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rgba packed 0xRRGGBBAA color
+     * @return blue channel byte
+     */
+    #hotcode
+    u8 blue(u32 rgba) {
+        return (u8) ((rgba >> 8) & (u32) 255);
+    }
+
+    /**
+     * Extracts the alpha channel from a packed 0xRRGGBBAA color.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rgba packed 0xRRGGBBAA color
+     * @return alpha channel byte
+     */
+    #hotcode
+    u8 alpha(u32 rgba) {
+        return (u8) (rgba & (u32) 255);
+    }
+}

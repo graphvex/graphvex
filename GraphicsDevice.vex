@@ -1,0 +1,515 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.PixelFormat
+#import vex.graphics.native.Metal
+
+/**
+ * Process-wide GPU device handle bridging pure-Vex Apple Metal
+ * (`vex.graphics.native.Metal`) and Vulkan (`shim/vulkan.h`).
+ *
+ * Use `GraphicsDevice.shared()` or `GraphicsDevice()` to access the single
+ * process-wide GPU device and command queue (Metal first, then Vulkan), or
+ * `GraphicsDevice(GraphicsBackend.METAL)` / `GraphicsDevice(GraphicsBackend.VULKAN)`
+ * to request a specific backend. Per Apple Metal best practices, a single
+ * `MTLDevice` and `MTLCommandQueue` are created once per process and reused
+ * across all buffers, images, compute pipelines, and render passes.
+ *
+ * How it works: lazily initializes and caches one native device/queue handle per
+ * backend (`sharedMetalHandle`, `sharedVulkanHandle`). `GraphicsDevice()` returns
+ * a handle bound to that shared singleton without spawning additional command
+ * queues. Calling `close(self)` detaches the caller's handle safely without
+ * tearing down the shared queue; call `GraphicsDevice.shutdown()` on process exit
+ * to release the cached native handles. Also hosts the process-wide bindless
+ * texture table and raw OS-backing helpers (`resourceId`, `tableBuffer`, `slotCount`,
+ * `advanceFrame`, `registerRgba`, `registerBacking`, `replaceRgba`, `replaceBacking`,
+ * `unregister`, `createRawBacking`, `rawBackingStride`, `uploadRawBacking`,
+ * `readRawBacking`, `freeRawBacking`).
+ *
+ * Memory, Ownership & `#hotcode`: first initialization allocates the native GPU
+ * device and command queue (not `#hotcode`-safe). `isOpen`, `backend`, and
+ * `nativeHandle` are O(1) with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Only `GraphicsBackend.METAL` and `GraphicsBackend.VULKAN` are implemented;
+ *   `DIRECTX12` and software fallbacks leave the device closed (`backend == NONE`).
+ * - Methods on a closed device fail safe (`name` returns `"none"`, `maxBufferBytes`
+ *   returns `0`, `waitIdle` and `hasUnifiedMemory` return `false`).
+ * - `#extern "shim/vulkan.h"` declarations are strictly class-private to
+ *   `GraphicsDevice`.
+ *
+ * Example:
+ * ```vex
+ * GraphicsDevice dev = GraphicsDevice.shared();
+ * string gpuName = dev.name();
+ * dev.close();
+ * deconstruct(dev);
+ * ```
+ *
+ * @field handle      opaque native Metal or Vulkan device handle (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
+ * @see vex.graphics.GraphicsBuffer
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.GraphicsCompute
+ * @see vex.graphics.GraphicsBackend
+ */
+class GraphicsDevice {
+    #extern "shim/vulkan.h" {
+        bool vulkan_is_available();
+        u64 vulkan_device_create();
+        fn vulkan_device_destroy(u64 devHandle);
+        string vulkan_device_name(u64 devHandle);
+        u64 vulkan_device_max_buffer_bytes(u64 devHandle);
+        bool vulkan_device_has_unified_memory(u64 devHandle);
+        bool vulkan_device_wait_idle(u64 devHandle);
+        u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
+        u32 vulkan_backing_stride(u64 backingHandle);
+        bool vulkan_backing_upload_rgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes);
+        bool vulkan_backing_read_rgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes);
+        fn vulkan_backing_free(u64 backingHandle);
+        u32 vulkan_bindless_register_rgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+        bool vulkan_bindless_replace_rgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+        fn vulkan_bindless_unregister(u32 slot);
+        fn vulkan_bindless_advance_frame();
+        u64 vulkan_bindless_slot_resource_id(u32 slot);
+        u64 vulkan_bindless_table_buffer();
+        u32 vulkan_bindless_slot_count();
+    }
+
+    /**
+     * Dummy white fallback bindless slot index (always 0).
+     */
+    #final u32 DUMMY_SLOT = (u32) 0;
+
+    u64 sharedMetalHandle = (u64) 0;
+    u64 sharedVulkanHandle = (u64) 0;
+
+    struct {
+        u64 handle,
+        enum backendKind
+    }
+
+    private u64 ensureMetalSingleton() {
+        if (sharedMetalHandle == (u64) 0 && Metal.isAvailable()) {
+            sharedMetalHandle = Metal.deviceCreate();
+        }
+        return sharedMetalHandle;
+    }
+
+    private u64 ensureVulkanSingleton() {
+        if (sharedVulkanHandle == (u64) 0 && vulkan_is_available()) {
+            sharedVulkanHandle = vulkan_device_create();
+        }
+        return sharedVulkanHandle;
+    }
+
+    /**
+     * Reports whether Apple Metal is available on the current host.
+     *
+     * @return true when Metal is available
+     */
+    bool isMetalAvailable() {
+        return Metal.isAvailable();
+    }
+
+    /**
+     * Reports whether a Vulkan runtime loader is available on the current host.
+     *
+     * @return true when Vulkan is available
+     */
+    bool isVulkanAvailable() {
+        return vulkan_is_available();
+    }
+
+    /**
+     * Returns the preferred backend enum available on this host without opening
+     * a new command queue.
+     *
+     * @return `GraphicsBackend.METAL`, `GraphicsBackend.VULKAN`, or `GraphicsBackend.NONE`
+     */
+    enum activeBackend() {
+        if (Metal.isAvailable()) return GraphicsBackend.METAL;
+        if (vulkan_is_available()) return GraphicsBackend.VULKAN;
+        return GraphicsBackend.NONE;
+    }
+
+    /**
+     * Allocates a raw OS/GPU backing surface (`IOSurface` on Metal, host-coherent
+     * `VkBuffer` on Vulkan) for arbitrary width and height.
+     *
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param bytesPerPixel bytes per pixel (e.g. 4 for RGBA8/BGRA8)
+     * @return opaque non-zero backing handle, or 0 on failure
+     */
+    u64 createRawBacking(u32 width, u32 height, u32 bytesPerPixel) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceCreate(width, height, bytesPerPixel);
+        return vulkan_backing_create(width, height, bytesPerPixel);
+    }
+
+    /**
+     * Returns the aligned row stride in bytes for a raw backing handle.
+     *
+     * @param backingHandle handle returned by `createRawBacking`
+     * @return aligned row stride in bytes, or 0 if invalid
+     */
+    u32 rawBackingStride(u64 backingHandle) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceStride(backingHandle);
+        return vulkan_backing_stride(backingHandle);
+    }
+
+    /**
+     * Uploads CPU pixel rows into a raw backing handle.
+     *
+     * @param backingHandle  target backing handle
+     * @param pixels         source CPU pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return true on success
+     */
+    bool uploadRawBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceUploadRgba(backingHandle, pixels, rowStrideBytes);
+        return vulkan_backing_upload_rgba(backingHandle, pixels, rowStrideBytes);
+    }
+
+    /**
+     * Reads pixel rows out of a raw backing handle into a CPU pixel slice.
+     *
+     * @param backingHandle  source backing handle
+     * @param outPixels      destination CPU pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return true on success
+     */
+    bool readRawBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceReadRgba(backingHandle, outPixels, rowStrideBytes);
+        return vulkan_backing_read_rgba(backingHandle, outPixels, rowStrideBytes);
+    }
+
+    /**
+     * Releases a raw backing handle idempotently.
+     *
+     * @param backingHandle handle returned by `createRawBacking`
+     */
+    fn freeRawBacking(u64 backingHandle) {
+        if (Metal.isAvailable()) {
+            Metal.ioSurfaceFree(backingHandle);
+            return;
+        }
+        vulkan_backing_free(backingHandle);
+    }
+
+    /**
+     * Registers an arbitrary-dimension CPU pixel buffer into the runtime bindless table.
+     *
+     * @param pixels         source CPU pixel slice
+     * @param width          image width in pixels (> 0)
+     * @param height         image height in pixels (> 0)
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @param format         pixel storage layout (`PixelFormat`)
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
+        return vulkan_bindless_register_rgba(pixels, width, height, rowStrideBytes, ord);
+    }
+
+    /**
+     * Zero-copy registers a raw backing handle into the runtime bindless table.
+     *
+     * @param backingHandle backing handle returned by `createRawBacking`
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerBacking(u64 backingHandle, u32 width, u32 height, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessRegisterIoSurface(backingHandle, width, height, ord);
+        return vulkan_bindless_register_backing(backingHandle, width, height, ord);
+    }
+
+    /**
+     * Replaces an existing bindless slot with a new CPU pixel buffer.
+     *
+     * @param slot           existing bindless slot (> 0)
+     * @param pixels         new CPU pixel slice
+     * @param width          new width in pixels (> 0)
+     * @param height         new height in pixels (> 0)
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @param format         pixel storage layout (`PixelFormat`)
+     * @return true on success
+     */
+    bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
+        return vulkan_bindless_replace_rgba(slot, pixels, width, height, rowStrideBytes, ord);
+    }
+
+    /**
+     * Zero-copy replaces an existing bindless slot with a new raw backing handle.
+     *
+     * @param slot          existing bindless slot (> 0)
+     * @param backingHandle new raw backing handle
+     * @param width         new width in pixels (> 0)
+     * @param height        new height in pixels (> 0)
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @return true on success
+     */
+    bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessReplaceIoSurface(slot, backingHandle, width, height, ord);
+        return vulkan_bindless_replace_backing(slot, backingHandle, width, height, ord);
+    }
+
+    /**
+     * Unregisters a bindless slot, pointing it back to the dummy white texture at slot 0.
+     *
+     * @param slot bindless slot index to release
+     */
+    fn unregister(u32 slot) {
+        if (Metal.isAvailable()) {
+            Metal.bindlessUnregister(slot);
+            return;
+        }
+        vulkan_bindless_unregister(slot);
+    }
+
+    /**
+     * Advances the deferred GPU texture retirement ring by one frame.
+     */
+    fn advanceFrame() {
+        if (Metal.isAvailable()) {
+            Metal.bindlessAdvanceFrame();
+            return;
+        }
+        vulkan_bindless_advance_frame();
+    }
+
+    /**
+     * Returns the 64-bit GPU resource ID stored at a bindless slot.
+     *
+     * @param slot bindless slot index
+     * @return 64-bit GPU resource ID (dummy white ID when `slot == 0`)
+     */
+    u64 resourceId(u32 slot) {
+        if (Metal.isAvailable()) return Metal.bindlessSlotResourceId(slot);
+        return vulkan_bindless_slot_resource_id(slot);
+    }
+
+    /**
+     * Returns the opaque GPU buffer handle backing the bindless resource ID table.
+     *
+     * @return opaque GPU buffer handle, or 0 in software-only mode
+     */
+    u64 tableBuffer() {
+        if (Metal.isAvailable()) return Metal.bindlessTableBuffer();
+        return vulkan_bindless_table_buffer();
+    }
+
+    /**
+     * Returns the number of currently active (non-dummy) bindless texture slots.
+     *
+     * @return active slot count
+     */
+    u32 slotCount() {
+        if (Metal.isAvailable()) return Metal.bindlessSlotCount();
+        return vulkan_bindless_slot_count();
+    }
+
+    /**
+     * Returns a `GraphicsDevice` handle bound to the process-wide singleton GPU
+     * device and command queue (Metal first, then Vulkan).
+     *
+     * @return handle bound to the shared GPU device
+     */
+    GraphicsDevice shared() {
+        return GraphicsDevice();
+    }
+
+    /**
+     * Releases all cached process-wide native GPU device and command queue handles.
+     *
+     * Call only after all `GraphicsBuffer`, `GraphicsImage`, and `GraphicsCompute`
+     * resources have been closed.
+     */
+    fn shutdown() {
+        if (sharedMetalHandle != (u64) 0) {
+            Metal.deviceDestroy(sharedMetalHandle);
+            sharedMetalHandle = (u64) 0;
+        }
+        if (sharedVulkanHandle != (u64) 0) {
+            vulkan_device_destroy(sharedVulkanHandle);
+            sharedVulkanHandle = (u64) 0;
+        }
+    }
+
+    /**
+     * Constructs a `GraphicsDevice` bound to the process-wide singleton GPU device
+     * (auto-selecting Metal first, then Vulkan).
+     *
+     * Reuses the existing process-wide command queue instead of creating a new one.
+     */
+    construct() {
+        self.handle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        u64 mh = ensureMetalSingleton();
+        if (mh != (u64) 0) {
+            self.handle = mh;
+            self.backendKind = GraphicsBackend.METAL;
+            return;
+        }
+        u64 vh = ensureVulkanSingleton();
+        if (vh != (u64) 0) {
+            self.handle = vh;
+            self.backendKind = GraphicsBackend.VULKAN;
+        }
+    }
+
+    /**
+     * Constructs a `GraphicsDevice` bound to the process-wide singleton for a
+     * specific requested backend (`METAL` or `VULKAN`).
+     *
+     * @param requested backend enum constant (`GraphicsBackend.METAL` or `GraphicsBackend.VULKAN`)
+     */
+    construct(enum requested) {
+        self.handle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        if (requested == GraphicsBackend.METAL) {
+            u64 mh = ensureMetalSingleton();
+            if (mh != (u64) 0) {
+                self.handle = mh;
+                self.backendKind = GraphicsBackend.METAL;
+            }
+        } else if (requested == GraphicsBackend.VULKAN) {
+            u64 vh = ensureVulkanSingleton();
+            if (vh != (u64) 0) {
+                self.handle = vh;
+                self.backendKind = GraphicsBackend.VULKAN;
+            }
+        }
+    }
+
+    /**
+     * Returns true when this device holds an active native GPU handle.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self device instance
+     * @return true when open
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Returns the active backend enum (`GraphicsBackend.METAL`, `VULKAN`, or `NONE`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self device instance
+     * @return active backend enum
+     */
+    #hotcode
+    enum backend(self) {
+        return self.backendKind;
+    }
+
+    /**
+     * Returns the opaque native backend device handle for sibling graphics classes.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self device instance
+     * @return opaque native handle, or 0 when closed
+     */
+    #hotcode
+    u64 nativeHandle(self) {
+        return self.handle;
+    }
+
+    /**
+     * Returns the hardware GPU name reported by the active backend.
+     *
+     * @param self device instance
+     * @return device name string, or `"none"` if closed
+     */
+    string name(self) {
+        if (self.handle == (u64) 0) return "none";
+        if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceName(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_name(self.handle);
+        return "none";
+    }
+
+    /**
+     * Returns the maximum single buffer allocation size in bytes.
+     *
+     * @param self device instance
+     * @return maximum buffer bytes, or 0 if closed
+     */
+    u64 maxBufferBytes(self) {
+        if (self.handle == (u64) 0) return (u64) 0;
+        if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceMaxBufferBytes(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_max_buffer_bytes(self.handle);
+        return (u64) 0;
+    }
+
+    /**
+     * Returns true when the active GPU uses unified CPU/GPU memory.
+     *
+     * @param self device instance
+     * @return true when unified memory is active
+     */
+    bool hasUnifiedMemory(self) {
+        if (self.handle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceHasUnifiedMemory(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_has_unified_memory(self.handle);
+        return false;
+    }
+
+    /**
+     * Blocks until all submitted GPU work on this device completes.
+     *
+     * @param self device instance
+     * @return true on success
+     */
+    bool waitIdle(self) {
+        if (self.handle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceWaitIdle(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_wait_idle(self.handle);
+        return false;
+    }
+
+    /**
+     * Detaches this `GraphicsDevice` handle idempotently without destroying the
+     * process-wide singleton command queue.
+     *
+     * Use `GraphicsDevice.shutdown()` to release the underlying native device on exit.
+     *
+     * @param self device instance
+     */
+    fn close(self) {
+        self.handle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+    }
+}

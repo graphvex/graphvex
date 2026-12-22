@@ -1,0 +1,207 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.GraphicsBuffer
+#import vex.graphics.native.Metal
+
+/**
+ * Vex-owned GPU compute shader pipeline over Metal (MSL) or Vulkan (SPIR-V).
+ *
+ * Use `GraphicsCompute` to compile a GPU compute kernel once (either from
+ * MSL/SPIR-V via `GraphicsCompute(...)`, from compiler artifacts via
+ * `fromCompiled(...)`, or directly from a `#discrete` Vex method via
+ * `fromDiscrete(...)`) and dispatch 1D compute workloads over up to three
+ * `GraphicsBuffer` bindings. Use `vex.lang.Discrete` (`Discrete.run(...)`) when
+ * you want to dispatch a `#discrete` kernel directly across CPU worker lanes.
+ *
+ * How it works: `construct` compiles the Metal shader source via pure-Vex
+ * `vex.graphics.native.Metal` or loads the Vulkan SPIR-V module via class-private
+ * `#extern "shim/vulkan.h"` bindings. `dispatch1D` binds `buf0..buf2` and executes
+ * `threads` 1D invocations, blocking until the GPU command buffer completes.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the pipeline handle and
+ * compiles the native shader (not `#hotcode`-safe). `isOpen` is O(1) with zero
+ * allocations (`#hotcode`-safe). Caller must call `close(self)` before
+ * `deconstruct(pipe)`.
+ *
+ * Scope and Limitations:
+ * - `dispatch1D` supports at most 3 `GraphicsBuffer` bindings (`buf0..buf2`,
+ *   nullable) over a 1D thread count (`threads > 0`) and waits synchronously for
+ *   GPU completion.
+ * - For Metal, `source` is MSL source code; for Vulkan, `source` is a file path
+ *   to a compiled `.spv` SPIR-V module.
+ * - `close(self)` does NOT destroy `buf0..buf2` or the owning `GraphicsDevice`.
+ * - `#extern "shim/vulkan.h"` declarations are strictly class-private to
+ *   `GraphicsCompute`.
+ *
+ * Example:
+ * ```vex
+ * GraphicsDevice dev = GraphicsDevice.shared();
+ * GraphicsCompute pipe = GraphicsCompute(dev, mslSource, "scale_u32");
+ * pipe.dispatch1D(inBuf, outBuf, null, (u32) 64);
+ * pipe.close();
+ * deconstruct(pipe);
+ * dev.close();
+ * deconstruct(dev);
+ * ```
+ *
+ * @field handle      opaque native compute pipeline handle (`0` when closed)
+ * @field devHandle   borrowed native `GraphicsDevice` handle (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
+ * @see vex.graphics.GraphicsDevice
+ * @see vex.graphics.GraphicsBuffer
+ * @see vex.lang.Discrete
+ */
+class GraphicsCompute {
+    #extern "shim/vulkan.h" {
+        u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName);
+        fn vulkan_compute_pipeline_destroy(u64 pipeHandle);
+        bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads);
+    }
+
+    struct {
+        u64 handle,
+        u64 devHandle,
+        enum backendKind
+    }
+
+    /**
+     * Compiles a compute shader pipeline on the given `GraphicsDevice`.
+     *
+     * For Metal, `source` is Metal Shading Language (MSL) source code.
+     * For Vulkan, `source` is a path to a SPIR-V module.
+     *
+     * @param device    open `GraphicsDevice`
+     * @param source    shader source text (MSL) or SPIR-V path
+     * @param entryName compute kernel entry point name
+     */
+    construct(GraphicsDevice device, string source, string entryName) {
+        self.handle = (u64) 0;
+        self.devHandle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        if (!device || !GraphicsDevice.isOpen(device) || source == null || entryName == null) return;
+        enum b = GraphicsDevice.backend(device);
+        u64 dh = GraphicsDevice.nativeHandle(device);
+        if (b == GraphicsBackend.METAL) {
+            u64 ph = Metal.computePipelineCreate(dh, source, entryName);
+            if (ph != (u64) 0) {
+                self.handle = ph;
+                self.devHandle = dh;
+                self.backendKind = b;
+            }
+        } else if (b == GraphicsBackend.VULKAN) {
+            u64 ph = vulkan_compute_pipeline_create(dh, source, entryName);
+            if (ph != (u64) 0) {
+                self.handle = ph;
+                self.devHandle = dh;
+                self.backendKind = b;
+            }
+        }
+    }
+
+    /**
+     * Builds a compute pipeline from compiler-generated Metal MSL and Vulkan SPIR-V
+     * artifacts for a `#discrete` kernel.
+     *
+     * @param device    open `GraphicsDevice`
+     * @param mslSource compiler-generated Metal Shading Language source
+     * @param mslEntry  Metal kernel entry point name
+     * @param spvPath   path to compiler-generated SPIR-V module
+     * @param vkEntry   Vulkan entry point name
+     * @return compiled `GraphicsCompute` pipeline
+     */
+    GraphicsCompute fromCompiled(GraphicsDevice device, string mslSource, string mslEntry, string spvPath, string vkEntry) {
+        if (device && GraphicsDevice.backend(device) == GraphicsBackend.VULKAN) {
+            return GraphicsCompute(device, spvPath, vkEntry);
+        }
+        return GraphicsCompute(device, mslSource, mslEntry);
+    }
+
+    /**
+     * Compiles a `#discrete` vexlang kernel directly into a native GPU compute
+     * pipeline (Metal MSL or Vulkan SPIR-V) at build time.
+     *
+     * @param device open `GraphicsDevice`
+     * @param kernel `#discrete` method reference (`Class::method`)
+     * @return compiled `GraphicsCompute` pipeline
+     */
+    #intrinsic
+    GraphicsCompute fromDiscrete(GraphicsDevice device, any kernel);
+
+    /**
+     * Returns true when this compute pipeline compiled and is ready to dispatch.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self pipeline instance
+     * @return true when ready
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Dispatches a 1D compute grid binding up to three optional `GraphicsBuffer`s
+     * and waits for completion.
+     *
+     * @param self    pipeline instance
+     * @param buf0    buffer at binding 0 (nullable)
+     * @param buf1    buffer at binding 1 (nullable)
+     * @param buf2    buffer at binding 2 (nullable)
+     * @param threads number of 1D threads to execute (> 0)
+     * @return true on success
+     */
+    bool dispatch1D(self, GraphicsBuffer buf0, GraphicsBuffer buf1, GraphicsBuffer buf2, u32 threads) {
+        if (self.handle == (u64) 0 || self.devHandle == (u64) 0 || threads == (u32) 0) return false;
+        u64 h0 = buf0 ? GraphicsBuffer.nativeHandle(buf0) : (u64) 0;
+        u64 h1 = buf1 ? GraphicsBuffer.nativeHandle(buf1) : (u64) 0;
+        u64 h2 = buf2 ? GraphicsBuffer.nativeHandle(buf2) : (u64) 0;
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return Metal.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_compute_dispatch_1d(self.devHandle, self.handle, h0, h1, h2, threads);
+        }
+        return false;
+    }
+
+    /**
+     * Releases the native compute pipeline handle idempotently.
+     *
+     * Call before `deconstruct(pipe)`.
+     *
+     * @param self pipeline instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            if (self.backendKind == GraphicsBackend.METAL) {
+                Metal.computePipelineDestroy(self.handle);
+            } else if (self.backendKind == GraphicsBackend.VULKAN) {
+                vulkan_compute_pipeline_destroy(self.handle);
+            }
+            self.handle = (u64) 0;
+        }
+        self.devHandle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+    }
+}

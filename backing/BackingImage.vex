@@ -1,0 +1,988 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.backing
+
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.PixelFormat
+#import vex.graphics.native.Metal
+
+/**
+ * Low-level OS and GPU 2D pixel buffer backing (`IOSurface` + `MTLTexture` on macOS,
+ * host-coherent `VkBuffer` / `VkImage` on Vulkan) and contiguous process-wide live
+ * image registry.
+ *
+ * Use `BackingImage` from `vex.graphics.GraphicsImage` and `vex.graphics.backing.BackingSurface`.
+ * Application code should prefer `vex.graphics.GraphicsImage`.
+ *
+ * How it works:
+ * - On Metal (macOS), allocates a 16-byte-row-aligned `IOSurfaceRef` via
+ *   `Metal.ioSurfaceCreate` and wraps it zero-copy in an `MTLTexture` using
+ *   `MTLStorageModeShared` (`0`) and `usage = 7` (`ShaderRead | ShaderWrite | RenderTarget`).
+ *   If `IOSurface` allocation is unavailable for a format, falls back cleanly to a
+ *   shared-storage `MTLTexture` via `Metal.textureAlloc`.
+ * - On Vulkan, allocates via `#extern "shim/vulkan.h"` (`vulkan_backing_create` +
+ *   `vulkan_texture_alloc`).
+ * - Every live `BackingImage` registers itself in one contiguous dense 1024-slot
+ *   array (`slotTextures`, `slotIoSurfaces`, `slotWidths`, `slotHeights`,
+ *   `slotStrides`, `slotGenerations`, `slotUsed`) so the runtime knows every live
+ *   2D image in O(1) without scanning heap nodes.
+ * - Absorbs the static bindless texture table bridge (`registerRgba`, `registerBacking`,
+ *   `replaceRgba`, `replaceBacking`, `unregister`, `advanceFrame`, `resourceId`,
+ *   `tableBuffer`, `slotCount`, `DUMMY_SLOT`), retiring the legacy `Texture` class.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates native OS/GPU memory (not `#hotcode`-safe). All metadata
+ * getters (`isOpen`, `hasIOSurface`, `width`, `height`, `strideBytes`, `byteSize`,
+ * `format`, `backend`, `textureHandle`, `ioSurfaceHandle`, `slotIndex`, `generation`,
+ * `bindlessSlot`, `isWriting`) are O(1) and `#hotcode`-safe. Always call `close(self)`
+ * before `deconstruct(img)`.
+ *
+ * Scope and Limitations:
+ * - Contiguous live-image table holds up to 1024 concurrent tracked slots (slot `0`
+ *   means closed/untracked).
+ * - Concurrent GPU writes to the same `BackingImage` from two threads are invalid;
+ *   callers bracket writes with `beginWrite` / `endWrite` to catch aliasing early.
+ * - `#extern "shim/vulkan.h"` declarations are strictly class-private to `BackingImage`.
+ *
+ * Example:
+ * ```vex
+ * BackingImage img = BackingImage((u32) 64, (u32) 64, PixelFormat.BGRA8_UNORM);
+ * img.clear(PixelFormat.packRgba((u8) 20, (u8) 30, (u8) 40, (u8) 255));
+ * img.close();
+ * deconstruct(img);
+ * ```
+ *
+ * @field texHandle       opaque native Metal or Vulkan texture handle (`0` when closed)
+ * @field ioSurface       opaque native `IOSurfaceRef` or Vulkan backing handle (`0` if none)
+ * @field devHandle       borrowed native `GraphicsDevice` handle (`0` when closed)
+ * @field imgWidth        width in pixels (`0` when closed)
+ * @field imgHeight       height in pixels (`0` when closed)
+ * @field rowStride       row stride in bytes (16-byte aligned when OS-backed)
+ * @field imgFormat       `PixelFormat` enum used at allocation
+ * @field backendKind     active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
+ * @field tableSlot       1-based index in the contiguous live-image array (`0` when closed)
+ * @field slotGen         generation counter assigned to this live slot
+ * @field gpuBindlessSlot active bindless table slot (`0` when not registered)
+ * @field writing         true while a render/write pass is actively targeting this image
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.backing.BackingSurface
+ */
+class BackingImage {
+    #extern "shim/vulkan.h" {
+        bool vulkan_is_available();
+        u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
+        u32 vulkan_backing_stride(u64 backingHandle);
+        bool vulkan_backing_upload_rgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes);
+        bool vulkan_backing_read_rgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes);
+        fn vulkan_backing_free(u64 backingHandle);
+        u64 vulkan_texture_alloc(u64 devHandle, u32 width, u32 height, u32 pixelFormat);
+        fn vulkan_texture_free(u64 texHandle);
+        bool vulkan_texture_upload(u64 texHandle, u8[] pixels, bytes rowStrideBytes);
+        bool vulkan_texture_readback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes);
+        bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba);
+        u32 vulkan_bindless_register_rgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+        bool vulkan_bindless_replace_rgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+        fn vulkan_bindless_unregister(u32 slot);
+        fn vulkan_bindless_advance_frame();
+        u64 vulkan_bindless_slot_resource_id(u32 slot);
+        u64 vulkan_bindless_table_buffer();
+        u32 vulkan_bindless_slot_count();
+    }
+
+    /**
+     * Dummy white fallback bindless slot index (always 0).
+     */
+    #final u32 DUMMY_SLOT = (u32) 0;
+
+    /**
+     * Maximum concurrent live `BackingImage` records in the contiguous slot table.
+     */
+    #final u32 MAX_LIVE_IMAGES = (u32) 1024;
+
+    bool tableInit = false;
+    array<u64> slotTextures;
+    array<u64> slotIoSurfaces;
+    array<u32> slotWidths;
+    array<u32> slotHeights;
+    array<u32> slotStrides;
+    array<u32> slotGenerations;
+    array<u32> slotUsed;
+    u32 liveImages = (u32) 0;
+    u32 nextGen = (u32) 1;
+
+    struct {
+        u64 texHandle,
+        u64 ioSurface,
+        u64 devHandle,
+        u32 imgWidth,
+        u32 imgHeight,
+        u32 rowStride,
+        PixelFormat imgFormat,
+        enum backendKind,
+        u32 tableSlot,
+        u32 slotGen,
+        u32 gpuBindlessSlot,
+        bool writing
+    }
+
+    private fn ensureTableInit() {
+        if (tableInit) return;
+        tableInit = true;
+        slotTextures = Array((u64) MAX_LIVE_IMAGES);
+        slotIoSurfaces = Array((u64) MAX_LIVE_IMAGES);
+        slotWidths = Array((u64) MAX_LIVE_IMAGES);
+        slotHeights = Array((u64) MAX_LIVE_IMAGES);
+        slotStrides = Array((u64) MAX_LIVE_IMAGES);
+        slotGenerations = Array((u64) MAX_LIVE_IMAGES);
+        slotUsed = Array((u64) MAX_LIVE_IMAGES);
+        liveImages = (u32) 0;
+        nextGen = (u32) 1;
+    }
+
+    private u32 registerLiveSlot(u64 tex, u64 surf, u32 width, u32 height, u32 stride, u32 gen) {
+        ensureTableInit();
+        for (u32 i : [1, MAX_LIVE_IMAGES]) {
+            if (slotUsed[i] == (u32) 0) {
+                slotUsed[i] = (u32) 1;
+                slotTextures[i] = tex;
+                slotIoSurfaces[i] = surf;
+                slotWidths[i] = width;
+                slotHeights[i] = height;
+                slotStrides[i] = stride;
+                slotGenerations[i] = gen;
+                liveImages = liveImages + (u32) 1;
+                return i;
+            }
+        }
+        return (u32) 0;
+    }
+
+    private fn releaseLiveSlot(u32 slot) {
+        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return;
+        if (slotUsed[slot] != (u32) 0) {
+            slotUsed[slot] = (u32) 0;
+            slotTextures[slot] = (u64) 0;
+            slotIoSurfaces[slot] = (u64) 0;
+            slotWidths[slot] = (u32) 0;
+            slotHeights[slot] = (u32) 0;
+            slotStrides[slot] = (u32) 0;
+            slotGenerations[slot] = slotGenerations[slot] + (u32) 1;
+            if (liveImages > (u32) 0) liveImages = liveImages - (u32) 1;
+        }
+    }
+
+    private fn initWithDevice(self, u64 dh, enum b, u32 width, u32 height, PixelFormat format) {
+        self.texHandle = (u64) 0;
+        self.ioSurface = (u64) 0;
+        self.devHandle = (u64) 0;
+        self.imgWidth = (u32) 0;
+        self.imgHeight = (u32) 0;
+        self.rowStride = (u32) 0;
+        self.imgFormat = format;
+        self.backendKind = GraphicsBackend.NONE;
+        self.tableSlot = (u32) 0;
+        self.slotGen = (u32) 0;
+        self.gpuBindlessSlot = (u32) 0;
+        self.writing = false;
+        if (dh == (u64) 0 || width == (u32) 0 || height == (u32) 0) return;
+
+        u32 ord = PixelFormat.ordinal(format);
+        u32 bpp = PixelFormat.bytesPerPixel(format);
+        u64 surf = (u64) 0;
+        u64 tex = (u64) 0;
+        u32 stride = width * bpp;
+
+        if (b == GraphicsBackend.METAL) {
+            if (format == PixelFormat.RGBA8_UNORM || format == PixelFormat.RGBA8_SRGB ||
+                format == PixelFormat.BGRA8_UNORM || format == PixelFormat.BGRA8_SRGB) {
+                surf = Metal.ioSurfaceCreate(width, height, bpp);
+                if (surf != (u64) 0) {
+                    u32 aligned = Metal.ioSurfaceStride(surf);
+                    if (aligned > (u32) 0) stride = aligned;
+                    tex = Metal.textureFromIOSurface(dh, surf, width, height, ord);
+                    if (tex == (u64) 0) {
+                        Metal.ioSurfaceFree(surf);
+                        surf = (u64) 0;
+                    }
+                }
+            }
+            if (tex == (u64) 0) {
+                tex = Metal.textureAlloc(dh, width, height, ord);
+                stride = width * bpp;
+            }
+        } else if (b == GraphicsBackend.VULKAN) {
+            tex = vulkan_texture_alloc(dh, width, height, ord);
+            if (tex != (u64) 0) {
+                surf = vulkan_backing_create(width, height, bpp);
+                if (surf != (u64) 0) {
+                    u32 aligned = vulkan_backing_stride(surf);
+                    if (aligned > (u32) 0) stride = aligned;
+                }
+            }
+        }
+
+        if (tex != (u64) 0) {
+            u32 gen = nextGen;
+            nextGen = nextGen + (u32) 1;
+            self.texHandle = tex;
+            self.ioSurface = surf;
+            self.devHandle = dh;
+            self.imgWidth = width;
+            self.imgHeight = height;
+            self.rowStride = stride;
+            self.backendKind = b;
+            self.slotGen = gen;
+            self.tableSlot = registerLiveSlot(tex, surf, width, height, stride, gen);
+        }
+    }
+
+    /**
+     * Returns the number of currently live `BackingImage` entries tracked in
+     * the contiguous process-wide slot table.
+     *
+     * @return live image count
+     */
+    u32 liveCount() {
+        return liveImages;
+    }
+
+    /**
+     * Returns the native texture handle stored at contiguous `slot`, or `0` if empty.
+     *
+     * @param slot 1-based contiguous table slot
+     * @return native texture handle, or `0`
+     */
+    u64 slotTextureHandle(u32 slot) {
+        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u64) 0;
+        if (slotUsed[slot] == (u32) 0) return (u64) 0;
+        return slotTextures[slot];
+    }
+
+    /**
+     * Returns the native `IOSurfaceRef` or Vulkan backing handle stored at contiguous `slot`.
+     *
+     * @param slot 1-based contiguous table slot
+     * @return native backing handle, or `0`
+     */
+    u64 slotIoSurfaceHandle(u32 slot) {
+        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u64) 0;
+        if (slotUsed[slot] == (u32) 0) return (u64) 0;
+        return slotIoSurfaces[slot];
+    }
+
+    /**
+     * Returns the width in pixels recorded at contiguous `slot`, or `0` if empty.
+     *
+     * @param slot 1-based contiguous table slot
+     * @return width in pixels
+     */
+    u32 slotWidth(u32 slot) {
+        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u32) 0;
+        if (slotUsed[slot] == (u32) 0) return (u32) 0;
+        return slotWidths[slot];
+    }
+
+    /**
+     * Returns the height in pixels recorded at contiguous `slot`, or `0` if empty.
+     *
+     * @param slot 1-based contiguous table slot
+     * @return height in pixels
+     */
+    u32 slotHeight(u32 slot) {
+        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u32) 0;
+        if (slotUsed[slot] == (u32) 0) return (u32) 0;
+        return slotHeights[slot];
+    }
+
+    /**
+     * Returns the generation counter recorded at contiguous `slot`.
+     *
+     * @param slot 1-based contiguous table slot
+     * @return generation counter
+     */
+    u32 slotGeneration(u32 slot) {
+        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u32) 0;
+        return slotGenerations[slot];
+    }
+
+    /**
+     * Returns the active GPU backend selected for the runtime bindless table.
+     *
+     * @return `GraphicsBackend.METAL`, `GraphicsBackend.VULKAN`, or `GraphicsBackend.NONE`
+     */
+    enum activeBackend() {
+        if (Metal.isAvailable()) return GraphicsBackend.METAL;
+        if (vulkan_is_available()) return GraphicsBackend.VULKAN;
+        return GraphicsBackend.NONE;
+    }
+
+    /**
+     * Allocates a raw OS/GPU backing surface (`IOSurface` on Metal, host-coherent
+     * `VkBuffer` on Vulkan) for arbitrary width and height.
+     *
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param bytesPerPixel bytes per pixel (e.g. 4 for RGBA8/BGRA8)
+     * @return opaque non-zero backing handle, or 0 on failure
+     */
+    u64 createRawBacking(u32 width, u32 height, u32 bytesPerPixel) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceCreate(width, height, bytesPerPixel);
+        return vulkan_backing_create(width, height, bytesPerPixel);
+    }
+
+    /**
+     * Returns the aligned row stride in bytes for a raw backing handle.
+     *
+     * @param backingHandle handle returned by `createRawBacking`
+     * @return aligned row stride in bytes, or 0 if invalid
+     */
+    u32 rawBackingStride(u64 backingHandle) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceStride(backingHandle);
+        return vulkan_backing_stride(backingHandle);
+    }
+
+    /**
+     * Uploads CPU pixel rows into a raw backing handle.
+     *
+     * @param backingHandle  target backing handle
+     * @param pixels         source CPU pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return true on success
+     */
+    bool uploadRawBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceUploadRgba(backingHandle, pixels, rowStrideBytes);
+        return vulkan_backing_upload_rgba(backingHandle, pixels, rowStrideBytes);
+    }
+
+    /**
+     * Reads pixel rows out of a raw backing handle into a CPU pixel slice.
+     *
+     * @param backingHandle  source backing handle
+     * @param outPixels      destination CPU pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return true on success
+     */
+    bool readRawBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (Metal.isAvailable()) return Metal.ioSurfaceReadRgba(backingHandle, outPixels, rowStrideBytes);
+        return vulkan_backing_read_rgba(backingHandle, outPixels, rowStrideBytes);
+    }
+
+    /**
+     * Releases a raw backing handle idempotently.
+     *
+     * @param backingHandle handle returned by `createRawBacking`
+     */
+    fn freeRawBacking(u64 backingHandle) {
+        if (Metal.isAvailable()) {
+            Metal.ioSurfaceFree(backingHandle);
+            return;
+        }
+        vulkan_backing_free(backingHandle);
+    }
+
+    /**
+     * Registers an arbitrary-dimension CPU pixel buffer into the runtime bindless table.
+     *
+     * @param pixels         source CPU pixel slice
+     * @param width          image width in pixels (> 0)
+     * @param height         image height in pixels (> 0)
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @param format         pixel storage layout (`PixelFormat`)
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
+        return vulkan_bindless_register_rgba(pixels, width, height, rowStrideBytes, ord);
+    }
+
+    /**
+     * Zero-copy registers a raw backing handle into the runtime bindless table.
+     *
+     * @param backingHandle backing handle returned by `createRawBacking`
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerBacking(u64 backingHandle, u32 width, u32 height, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessRegisterIoSurface(backingHandle, width, height, ord);
+        return vulkan_bindless_register_backing(backingHandle, width, height, ord);
+    }
+
+    /**
+     * Replaces an existing bindless slot with a new CPU pixel buffer.
+     *
+     * @param slot           existing bindless slot (> 0)
+     * @param pixels         new CPU pixel slice
+     * @param width          new width in pixels (> 0)
+     * @param height         new height in pixels (> 0)
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @param format         pixel storage layout (`PixelFormat`)
+     * @return true on success
+     */
+    bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
+        return vulkan_bindless_replace_rgba(slot, pixels, width, height, rowStrideBytes, ord);
+    }
+
+    /**
+     * Zero-copy replaces an existing bindless slot with a new raw backing handle.
+     *
+     * @param slot          existing bindless slot (> 0)
+     * @param backingHandle new raw backing handle
+     * @param width         new width in pixels (> 0)
+     * @param height        new height in pixels (> 0)
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @return true on success
+     */
+    bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, PixelFormat format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (Metal.isAvailable()) return Metal.bindlessReplaceIoSurface(slot, backingHandle, width, height, ord);
+        return vulkan_bindless_replace_backing(slot, backingHandle, width, height, ord);
+    }
+
+    /**
+     * Unregisters a bindless slot, pointing it back to the dummy white texture at slot 0.
+     *
+     * @param slot bindless slot index to release
+     */
+    fn unregister(u32 slot) {
+        if (Metal.isAvailable()) {
+            Metal.bindlessUnregister(slot);
+            return;
+        }
+        vulkan_bindless_unregister(slot);
+    }
+
+    /**
+     * Advances the deferred GPU texture retirement ring by one frame.
+     */
+    fn advanceFrame() {
+        if (Metal.isAvailable()) {
+            Metal.bindlessAdvanceFrame();
+            return;
+        }
+        vulkan_bindless_advance_frame();
+    }
+
+    /**
+     * Returns the 64-bit GPU resource ID stored at a bindless slot.
+     *
+     * @param slot bindless slot index
+     * @return 64-bit GPU resource ID (dummy white ID when `slot == 0`)
+     */
+    u64 resourceId(u32 slot) {
+        if (Metal.isAvailable()) return Metal.bindlessSlotResourceId(slot);
+        return vulkan_bindless_slot_resource_id(slot);
+    }
+
+    /**
+     * Returns the opaque GPU buffer handle backing the bindless resource ID table.
+     *
+     * @return opaque GPU buffer handle, or 0 in software-only mode
+     */
+    u64 tableBuffer() {
+        if (Metal.isAvailable()) return Metal.bindlessTableBuffer();
+        return vulkan_bindless_table_buffer();
+    }
+
+    /**
+     * Returns the number of currently active (non-dummy) bindless texture slots.
+     *
+     * @return active slot count
+     */
+    u32 slotCount() {
+        if (Metal.isAvailable()) return Metal.bindlessSlotCount();
+        return vulkan_bindless_slot_count();
+    }
+
+    /**
+     * Allocates a 2D RGBA8_UNORM backing image on the process-wide shared `GraphicsDevice`.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     */
+    construct(u32 width, u32 height) {
+        GraphicsDevice device = GraphicsDevice.shared();
+        enum b = GraphicsDevice.backend(device);
+        u64 dh = GraphicsDevice.nativeHandle(device);
+        deconstruct(device);
+        initWithDevice(self, dh, b, width, height, PixelFormat.RGBA8_UNORM);
+    }
+
+    /**
+     * Allocates a 2D backing image on the process-wide shared `GraphicsDevice` with
+     * an explicit `PixelFormat`.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     * @param format pixel format enum
+     */
+    construct(u32 width, u32 height, PixelFormat format) {
+        GraphicsDevice device = GraphicsDevice.shared();
+        enum b = GraphicsDevice.backend(device);
+        u64 dh = GraphicsDevice.nativeHandle(device);
+        deconstruct(device);
+        initWithDevice(self, dh, b, width, height, format);
+    }
+
+    /**
+     * Allocates a 2D backing image on an explicit `GraphicsDevice`.
+     *
+     * @param device open `GraphicsDevice`
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     * @param format pixel format enum
+     */
+    construct(GraphicsDevice device, u32 width, u32 height, PixelFormat format) {
+        enum b = GraphicsBackend.NONE;
+        u64 dh = (u64) 0;
+        if (device && GraphicsDevice.isOpen(device)) {
+            b = GraphicsDevice.backend(device);
+            dh = GraphicsDevice.nativeHandle(device);
+        }
+        initWithDevice(self, dh, b, width, height, format);
+    }
+
+    /**
+     * Returns true when this backing holds an active GPU texture allocation.
+     *
+     * @param self backing image instance
+     * @return true when open
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.texHandle != (u64) 0;
+    }
+
+    /**
+     * Returns true when this backing owns a zero-copy `IOSurfaceRef` or Vulkan backing handle.
+     *
+     * @param self backing image instance
+     * @return true when OS-backed
+     */
+    #hotcode
+    bool hasIOSurface(self) {
+        return self.ioSurface != (u64) 0;
+    }
+
+    /**
+     * Returns the image width in pixels.
+     *
+     * @param self backing image instance
+     * @return width in pixels
+     */
+    #hotcode
+    u32 width(self) {
+        return self.imgWidth;
+    }
+
+    /**
+     * Returns the image height in pixels.
+     *
+     * @param self backing image instance
+     * @return height in pixels
+     */
+    #hotcode
+    u32 height(self) {
+        return self.imgHeight;
+    }
+
+    /**
+     * Returns the row stride in bytes (16-byte aligned when backed by `IOSurface`).
+     *
+     * @param self backing image instance
+     * @return row stride in bytes
+     */
+    #hotcode
+    bytes strideBytes(self) {
+        return (bytes) self.rowStride;
+    }
+
+    /**
+     * Returns the total contiguous byte footprint (`strideBytes * height`).
+     *
+     * @param self backing image instance
+     * @return total byte footprint
+     */
+    #hotcode
+    bytes byteSize(self) {
+        return ((bytes) self.rowStride) * ((bytes) self.imgHeight);
+    }
+
+    /**
+     * Returns the `PixelFormat` used to allocate this backing.
+     *
+     * @param self backing image instance
+     * @return pixel format enum
+     */
+    #hotcode
+    PixelFormat format(self) {
+        return self.imgFormat;
+    }
+
+    /**
+     * Returns the active `GraphicsBackend` enum.
+     *
+     * @param self backing image instance
+     * @return backend enum
+     */
+    #hotcode
+    enum backend(self) {
+        return self.backendKind;
+    }
+
+    /**
+     * Returns the opaque native `MTLTexture` or Vulkan texture handle.
+     *
+     * @param self backing image instance
+     * @return native texture handle, or `0` when closed
+     */
+    #hotcode
+    u64 textureHandle(self) {
+        return self.texHandle;
+    }
+
+    /**
+     * Returns the opaque native `IOSurfaceRef` or Vulkan backing handle.
+     *
+     * @param self backing image instance
+     * @return native backing handle, or `0` if none
+     */
+    #hotcode
+    u64 ioSurfaceHandle(self) {
+        return self.ioSurface;
+    }
+
+    /**
+     * Returns the 1-based slot index in the contiguous live-image array (`0` when closed).
+     *
+     * @param self backing image instance
+     * @return 1-based contiguous slot index
+     */
+    #hotcode
+    u32 slotIndex(self) {
+        return self.tableSlot;
+    }
+
+    /**
+     * Returns the generation counter assigned to this live backing slot.
+     *
+     * @param self backing image instance
+     * @return generation counter
+     */
+    #hotcode
+    u32 generation(self) {
+        return self.slotGen;
+    }
+
+    /**
+     * Returns the active bindless texture slot (`0` if not registered).
+     *
+     * @param self backing image instance
+     * @return bindless slot index
+     */
+    #hotcode
+    u32 bindlessSlot(self) {
+        return self.gpuBindlessSlot;
+    }
+
+    /**
+     * Returns true while a render/write pass currently holds the writer guard.
+     *
+     * @param self backing image instance
+     * @return true when write-locked
+     */
+    #hotcode
+    bool isWriting(self) {
+        return self.writing;
+    }
+
+    /**
+     * Acquires the single-writer guard for this backing image.
+     *
+     * Returns `false` if the image is closed or another pass is already writing to it.
+     *
+     * @param self backing image instance
+     * @return true when write access was acquired
+     */
+    #hotcode
+    bool beginWrite(self) {
+        if (self.texHandle == (u64) 0 || self.writing) return false;
+        self.writing = true;
+        return true;
+    }
+
+    /**
+     * Releases the single-writer guard acquired by `beginWrite`.
+     *
+     * @param self backing image instance
+     */
+    #hotcode
+    fn endWrite(self) {
+        self.writing = false;
+    }
+
+    /**
+     * Uploads CPU pixel bytes into this backing image.
+     *
+     * @param self           backing image instance
+     * @param pixels         source CPU pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return true on success
+     */
+    bool upload(self, u8[] pixels, bytes rowStrideBytes) {
+        if (self.texHandle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) {
+            if (self.ioSurface != (u64) 0) {
+                return Metal.ioSurfaceUploadRgba(self.ioSurface, pixels, rowStrideBytes);
+            }
+            return Metal.textureUpload(self.texHandle, pixels, rowStrideBytes);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_texture_upload(self.texHandle, pixels, rowStrideBytes);
+        }
+        return false;
+    }
+
+    /**
+     * Reads pixels back from this backing image into a CPU byte slice.
+     *
+     * @param self           backing image instance
+     * @param outPixels      destination CPU pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return true on success
+     */
+    bool readback(self, u8[] outPixels, bytes rowStrideBytes) {
+        if (self.texHandle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) {
+            if (self.ioSurface != (u64) 0) {
+                return Metal.ioSurfaceReadRgba(self.ioSurface, outPixels, rowStrideBytes);
+            }
+            return Metal.textureReadback(self.texHandle, outPixels, rowStrideBytes);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_texture_readback(self.texHandle, outPixels, rowStrideBytes);
+        }
+        return false;
+    }
+
+    /**
+     * Clears this backing image on the GPU to a packed `0xRRGGBBAA` color.
+     *
+     * @param self backing image instance
+     * @param rgba packed `0xRRGGBBAA` clear color
+     * @return true on success
+     */
+    bool clear(self, u32 rgba) {
+        if (self.texHandle == (u64) 0 || self.devHandle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return Metal.textureClear(self.devHandle, self.texHandle, rgba);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_texture_clear(self.devHandle, self.texHandle, rgba);
+        }
+        return false;
+    }
+
+    /**
+     * Copies a rectangular pixel region (`scissor`) from this backing image into `dst`.
+     *
+     * Uses direct zero-copy `IOSurface` row blitting on Metal when both images are
+     * `IOSurface`-backed, and falls back to bounded CPU staging copy otherwise.
+     *
+     * @param self   source backing image
+     * @param dst    destination backing image
+     * @param srcX   source origin X in pixels
+     * @param srcY   source origin Y in pixels
+     * @param width  region width in pixels
+     * @param height region height in pixels
+     * @param dstX   destination origin X in pixels
+     * @param dstY   destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    bool scissor(self, BackingImage dst, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
+        if (!dst || self.texHandle == (u64) 0 || dst.texHandle == (u64) 0) return false;
+        if (width == (u32) 0 || height == (u32) 0) return false;
+        if (srcX >= self.imgWidth || srcY >= self.imgHeight) return false;
+        if (dstX >= dst.imgWidth || dstY >= dst.imgHeight) return false;
+
+        u32 copyW = width;
+        if (copyW > self.imgWidth - srcX) copyW = self.imgWidth - srcX;
+        if (copyW > dst.imgWidth - dstX) copyW = dst.imgWidth - dstX;
+        u32 copyH = height;
+        if (copyH > self.imgHeight - srcY) copyH = self.imgHeight - srcY;
+        if (copyH > dst.imgHeight - dstY) copyH = dst.imgHeight - dstY;
+        if (copyW == (u32) 0 || copyH == (u32) 0) return false;
+
+        if (self.backendKind == GraphicsBackend.METAL && dst.backendKind == GraphicsBackend.METAL) {
+            if (self.ioSurface != (u64) 0 && dst.ioSurface != (u64) 0) {
+                return Metal.ioSurfaceScissorCopy(self.ioSurface, dst.ioSurface, srcX, srcY, copyW, copyH, dstX, dstY);
+            }
+        }
+
+        u32 srcBpp = PixelFormat.bytesPerPixel(self.imgFormat);
+        u32 dstBpp = PixelFormat.bytesPerPixel(dst.imgFormat);
+        if (srcBpp == (u32) 0 || srcBpp != dstBpp) return false;
+
+        bytes srcRowStride = (bytes) (self.imgWidth * srcBpp);
+        bytes dstRowStride = (bytes) (dst.imgWidth * dstBpp);
+        array<u8> srcBuf = Array((u64) (srcRowStride * (bytes) self.imgHeight));
+        array<u8> dstBuf = Array((u64) (dstRowStride * (bytes) dst.imgHeight));
+        bool ok = false;
+        if (readback(self, srcBuf.view(), srcRowStride) && readback(dst, dstBuf.view(), dstRowStride)) {
+            bytes rowBytes = (bytes) (copyW * srcBpp);
+            for (u32 row : [0, copyH]) {
+                bytes srcBase = ((bytes) (srcY + row)) * srcRowStride + (bytes) (srcX * srcBpp);
+                bytes dstBase = ((bytes) (dstY + row)) * dstRowStride + (bytes) (dstX * dstBpp);
+                for (bytes col : [0, rowBytes]) {
+                    if (srcBase + col < srcBuf.len && dstBase + col < dstBuf.len) {
+                        dstBuf[dstBase + col] = srcBuf[srcBase + col];
+                    }
+                }
+            }
+            ok = upload(dst, dstBuf.view(), dstRowStride);
+        }
+        deconstruct(srcBuf);
+        deconstruct(dstBuf);
+        return ok;
+    }
+
+    /**
+     * Copies the rectangular region `srcRect` from this backing image into `dst` at `(dstX, dstY)`.
+     *
+     * @param self    source backing image
+     * @param dst     destination backing image
+     * @param srcRect source pixel rectangle (`x`, `y`, `w`, `h`)
+     * @param dstX    destination origin X in pixels
+     * @param dstY    destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    #overload
+    bool scissor(self, BackingImage dst, rect<u32> srcRect, u32 dstX, u32 dstY) {
+        return scissor(self, dst, srcRect.x, srcRect.y, srcRect.w, srcRect.h, dstX, dstY);
+    }
+
+    /**
+     * Copies the full overlapping pixel area of this backing image into `dst` starting at `(0, 0)`.
+     *
+     * @param self source backing image
+     * @param dst  destination backing image
+     * @return true when pixels were copied
+     */
+    #overload
+    bool scissor(self, BackingImage dst) {
+        return scissor(self, dst, (u32) 0, (u32) 0, self.imgWidth, self.imgHeight, (u32) 0, (u32) 0);
+    }
+
+    /**
+     * Zero-copy registers or refreshes this backing image in the runtime bindless table.
+     *
+     * @param self backing image instance
+     * @return non-zero bindless slot index, or `0` on failure
+     */
+    u32 registerBindless(self) {
+        if (self.ioSurface == (u64) 0 || self.imgWidth == (u32) 0 || self.imgHeight == (u32) 0) return (u32) 0;
+        if (self.gpuBindlessSlot != (u32) 0) {
+            if (!replaceBacking(self.gpuBindlessSlot, self.ioSurface, self.imgWidth, self.imgHeight, self.imgFormat)) {
+                return (u32) 0;
+            }
+            return self.gpuBindlessSlot;
+        }
+        u32 slot = registerBacking(self.ioSurface, self.imgWidth, self.imgHeight, self.imgFormat);
+        self.gpuBindlessSlot = slot;
+        return slot;
+    }
+
+    /**
+     * Swaps this backing image into an existing bindless slot (`slot > 0`).
+     *
+     * @param self backing image instance
+     * @param slot target bindless slot (> 0)
+     * @return true on success
+     */
+    bool swapIntoBindlessSlot(self, u32 slot) {
+        if (slot == (u32) 0 || self.ioSurface == (u64) 0 || self.imgWidth == (u32) 0 || self.imgHeight == (u32) 0) {
+            return false;
+        }
+        bool ok = replaceBacking(slot, self.ioSurface, self.imgWidth, self.imgHeight, self.imgFormat);
+        if (ok) self.gpuBindlessSlot = slot;
+        return ok;
+    }
+
+    /**
+     * Unregisters this backing image from the runtime bindless table idempotently.
+     *
+     * @param self backing image instance
+     */
+    fn unregisterBindless(self) {
+        if (self.gpuBindlessSlot != (u32) 0) {
+            unregister(self.gpuBindlessSlot);
+            self.gpuBindlessSlot = (u32) 0;
+        }
+    }
+
+    /**
+     * Releases the bindless slot, contiguous live slot, GPU texture (deferred-safe),
+     * and native `IOSurface`/Vulkan backing idempotently.
+     *
+     * Call before `deconstruct(img)`.
+     *
+     * @param self backing image instance
+     */
+    fn close(self) {
+        self.writing = false;
+        if (self.gpuBindlessSlot != (u32) 0) {
+            unregister(self.gpuBindlessSlot);
+            self.gpuBindlessSlot = (u32) 0;
+        }
+        if (self.tableSlot != (u32) 0) {
+            releaseLiveSlot(self.tableSlot);
+            self.tableSlot = (u32) 0;
+        }
+        if (self.texHandle != (u64) 0) {
+            if (self.backendKind == GraphicsBackend.METAL) {
+                Metal.retireTextureDeferred(self.texHandle);
+            } else if (self.backendKind == GraphicsBackend.VULKAN) {
+                vulkan_texture_free(self.texHandle);
+            }
+            self.texHandle = (u64) 0;
+        }
+        if (self.ioSurface != (u64) 0) {
+            if (self.backendKind == GraphicsBackend.METAL) {
+                Metal.ioSurfaceFree(self.ioSurface);
+            } else if (self.backendKind == GraphicsBackend.VULKAN) {
+                vulkan_backing_free(self.ioSurface);
+            }
+            self.ioSurface = (u64) 0;
+        }
+        self.devHandle = (u64) 0;
+        self.imgWidth = (u32) 0;
+        self.imgHeight = (u32) 0;
+        self.rowStride = (u32) 0;
+        self.slotGen = (u32) 0;
+        self.backendKind = GraphicsBackend.NONE;
+    }
+}

@@ -1,0 +1,255 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.native.Metal
+
+/**
+ * Vex-owned GPU memory buffer backed by Metal or Vulkan storage.
+ *
+ * Use `GraphicsBuffer` for vertex data, index data, uniform payloads, and compute
+ * shader storage buffers bound to `GraphicsCompute.dispatch1D` or `GraphicsRenderer`.
+ * Use `vex.primitive.Virtual` (`virtual<T>`) when you want automatic RAM <-> VRAM
+ * mirroring on plain reads and writes instead of explicit `write`/`read` calls.
+ *
+ * How it works: `construct(sizeBytes)` uses the process-wide `GraphicsDevice.shared()`
+ * singleton, while `construct(device, sizeBytes)` binds to an explicit `GraphicsDevice`.
+ * Allocates a native Metal buffer via pure-Vex `vex.graphics.native.Metal` or a Vulkan
+ * buffer via class-private `#extern "shim/vulkan.h"` bindings. On Apple Silicon
+ * (Metal UMA), `write` and `read` copy directly into shared CPU/GPU storage.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the Vex handle and native
+ * GPU buffer (not `#hotcode`-safe). `isOpen`, `size`, and `nativeHandle` are O(1)
+ * with zero allocations (`#hotcode`-safe). Caller must call `close(self)` before
+ * `deconstruct(buf)`.
+ *
+ * Scope and Limitations:
+ * - `sizeBytes == 0`, `device == null`, or a closed `device` leaves the buffer
+ *   closed (`isOpen(buf) == false`) without crashing.
+ * - `write` and `read` return `false` when closed or out of bounds; callers must
+ *   not exceed `size(buf)`.
+ * - `#extern "shim/vulkan.h"` declarations are strictly class-private to
+ *   `GraphicsBuffer`.
+ * - Not synchronized for concurrent host `write`/`read` across threads.
+ *
+ * Example:
+ * ```vex
+ * GraphicsBuffer buf = GraphicsBuffer((bytes) 64);
+ * array<u8> data = Array(4);
+ * data[0] = (u8) 42;
+ * buf.write((bytes) 0, data, (bytes) 0, (bytes) 4);
+ * buf.close();
+ * deconstruct(buf);
+ * deconstruct(data);
+ * ```
+ *
+ * @field handle      opaque native Metal or Vulkan buffer handle (`0` when closed)
+ * @field byteSize    allocated buffer capacity in bytes (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
+ * @see vex.graphics.GraphicsDevice
+ * @see vex.graphics.GraphicsCompute
+ * @see vex.primitive.Virtual
+ */
+class GraphicsBuffer {
+    #extern "shim/vulkan.h" {
+        u64 vulkan_buffer_alloc(u64 devHandle, bytes sizeBytes);
+        fn vulkan_buffer_free(u64 bufHandle);
+        bytes vulkan_buffer_size(u64 bufHandle);
+        bool vulkan_buffer_write(u64 bufHandle, bytes dstOffset, u8[] src, bytes srcOffset, bytes len);
+        bool vulkan_buffer_read(u64 bufHandle, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len);
+    }
+
+    struct {
+        u64 handle,
+        bytes byteSize,
+        enum backendKind
+    }
+
+    /**
+     * Allocates a GPU buffer of `sizeBytes` bytes on the process-wide shared GPU device.
+     *
+     * Not `#hotcode`-safe. Call `close(self)` and `deconstruct(...)` when done.
+     *
+     * @param sizeBytes buffer capacity in bytes (> 0)
+     */
+    construct(bytes sizeBytes) {
+        self.handle = (u64) 0;
+        self.byteSize = (bytes) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        if (sizeBytes == (bytes) 0) return;
+        GraphicsDevice device = GraphicsDevice.shared();
+        if (!GraphicsDevice.isOpen(device)) {
+            deconstruct(device);
+            return;
+        }
+        enum b = GraphicsDevice.backend(device);
+        u64 dh = GraphicsDevice.nativeHandle(device);
+        deconstruct(device);
+        if (b == GraphicsBackend.METAL) {
+            u64 bh = Metal.bufferAlloc(dh, sizeBytes);
+            if (bh != (u64) 0) {
+                self.handle = bh;
+                self.byteSize = Metal.bufferSize(bh);
+                self.backendKind = b;
+            }
+        } else if (b == GraphicsBackend.VULKAN) {
+            u64 bh = vulkan_buffer_alloc(dh, sizeBytes);
+            if (bh != (u64) 0) {
+                self.handle = bh;
+                self.byteSize = vulkan_buffer_size(bh);
+                self.backendKind = b;
+            }
+        }
+    }
+
+    /**
+     * Allocates a GPU buffer of `sizeBytes` bytes on the given `GraphicsDevice`.
+     *
+     * Not `#hotcode`-safe. Call `close(self)` and `deconstruct(...)` when done.
+     *
+     * @param device    open `GraphicsDevice`
+     * @param sizeBytes buffer capacity in bytes (> 0)
+     */
+    construct(GraphicsDevice device, bytes sizeBytes) {
+        self.handle = (u64) 0;
+        self.byteSize = (bytes) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        if (!device || !GraphicsDevice.isOpen(device) || sizeBytes == (bytes) 0) return;
+        enum b = GraphicsDevice.backend(device);
+        u64 dh = GraphicsDevice.nativeHandle(device);
+        if (b == GraphicsBackend.METAL) {
+            u64 bh = Metal.bufferAlloc(dh, sizeBytes);
+            if (bh != (u64) 0) {
+                self.handle = bh;
+                self.byteSize = Metal.bufferSize(bh);
+                self.backendKind = b;
+            }
+        } else if (b == GraphicsBackend.VULKAN) {
+            u64 bh = vulkan_buffer_alloc(dh, sizeBytes);
+            if (bh != (u64) 0) {
+                self.handle = bh;
+                self.byteSize = vulkan_buffer_size(bh);
+                self.backendKind = b;
+            }
+        }
+    }
+
+    /**
+     * Returns true when this buffer holds a valid GPU allocation.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self buffer instance
+     * @return true when allocated
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Returns the allocated capacity of the buffer in bytes.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self buffer instance
+     * @return capacity in bytes
+     */
+    #hotcode
+    bytes size(self) {
+        return self.byteSize;
+    }
+
+    /**
+     * Returns the opaque native buffer handle for compute/render binding.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self buffer instance
+     * @return native buffer handle, or 0 when closed
+     */
+    #hotcode
+    u64 nativeHandle(self) {
+        return self.handle;
+    }
+
+    /**
+     * Writes `len` bytes from `src[srcOffset..srcOffset+len)` into this buffer at `dstOffset`.
+     *
+     * @param self      buffer instance
+     * @param dstOffset byte offset inside GPU buffer
+     * @param src       source CPU byte slice
+     * @param srcOffset starting offset in `src`
+     * @param len       number of bytes to copy
+     * @return true on success
+     */
+    bool write(self, bytes dstOffset, u8[] src, bytes srcOffset, bytes len) {
+        if (self.handle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return Metal.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_buffer_write(self.handle, dstOffset, src, srcOffset, len);
+        }
+        return false;
+    }
+
+    /**
+     * Reads `len` bytes from this buffer at `srcOffset` into `dst[dstOffset..dstOffset+len)`.
+     *
+     * @param self      buffer instance
+     * @param srcOffset byte offset inside GPU buffer
+     * @param dst       destination CPU byte slice
+     * @param dstOffset starting offset in `dst`
+     * @param len       number of bytes to copy
+     * @return true on success
+     */
+    bool read(self, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len) {
+        if (self.handle == (u64) 0) return false;
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return Metal.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_buffer_read(self.handle, srcOffset, dst, dstOffset, len);
+        }
+        return false;
+    }
+
+    /**
+     * Releases the native GPU buffer handle idempotently.
+     *
+     * Call before `deconstruct(buf)`.
+     *
+     * @param self buffer instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            if (self.backendKind == GraphicsBackend.METAL) {
+                Metal.bufferFree(self.handle);
+            } else if (self.backendKind == GraphicsBackend.VULKAN) {
+                vulkan_buffer_free(self.handle);
+            }
+            self.handle = (u64) 0;
+        }
+        self.byteSize = (bytes) 0;
+        self.backendKind = GraphicsBackend.NONE;
+    }
+}

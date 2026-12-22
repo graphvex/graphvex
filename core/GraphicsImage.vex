@@ -1,0 +1,122 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.cpu
+
+#import vex.graphics.PixelFormat
+#import vex.graphics.Image
+
+/**
+ * Concrete application/engine pixel image inheriting `Image`.
+ *
+ * Use `GraphicsImage` for decoded still images, CPU/GPU shader render targets,
+ * offscreen passes, and `ImageIO` read/write currency. Use `CompositeSurface`
+ * when presenting or compositing multiple layers onto a triple-buffered surface.
+ *
+ * Memory & `#hotcode`: `construct` allocates the owned `array<u8>` pixel buffer
+ * in the active arena (not `#hotcode`-safe). Pixel accessors inherited from
+ * `Image` are `#hotcode`-safe. Call `Image.close(img)` before `deconstruct(img)`.
+ *
+ * Example:
+ * ```vex
+ * GraphicsImage img = GraphicsImage(1280, 1280);
+ * Image.setPixel(img, 0, 0, 255, 64, 0, 255);
+ * Image.close(img);
+ * deconstruct(img);
+ * ```
+ *
+ * @field allocationBytes allocated pixel buffer footprint in bytes
+ * @see vex.graphics.Image
+ * @see vex.graphics.CompositeSurface
+ * @see vex.graphics.image.ImageIO
+ */
+class GraphicsImage : Image {
+    struct {
+        bytes allocationBytes
+    }
+
+    /**
+     * Constructs an empty, zero-dimension `GraphicsImage`.
+     */
+    construct() {
+        self.width = (u32) 0;
+        self.height = (u32) 0;
+        self.strideBytes = (u32) 0;
+        self.bindlessSlot = (u32) 0;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.kind = Image.KIND_NONE;
+        self.flags = Image.FLAG_NONE;
+        self.pixels = Array<u8>((bytes) 4);
+        self.allocationBytes = (bytes) 4;
+    }
+
+    /**
+     * Constructs an owned RGBA8_UNORM `GraphicsImage` of `width x height` native pixels.
+     *
+     * Allocates `width * height * 4` zero-initialized bytes in the active arena.
+     *
+     * @param width  image width in pixels
+     * @param height image height in pixels
+     */
+    construct(u32 width, u32 height) {
+        self.width = width;
+        self.height = height;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.strideBytes = width * (u32) 4;
+        self.bindlessSlot = (u32) 0;
+        self.kind = Image.KIND_GRAPHICS;
+        self.flags = Image.FLAG_OWNED;
+        bytes total = ((bytes) self.strideBytes) * ((bytes) height);
+        self.pixels = Array<u8>(total);
+        self.allocationBytes = total;
+    }
+
+    /**
+     * Constructs an owned `GraphicsImage` of `width x height` pixels with an explicit `PixelFormat`.
+     *
+     * @param width  image width in pixels
+     * @param height image height in pixels
+     * @param format pixel storage layout (`PixelFormat`)
+     */
+    construct(u32 width, u32 height, enum format) {
+        u32 bpp = PixelFormat.bytesPerPixel(format);
+        self.width = width;
+        self.height = height;
+        self.format = format;
+        self.strideBytes = width * bpp;
+        self.bindlessSlot = (u32) 0;
+        self.kind = Image.KIND_GRAPHICS;
+        self.flags = Image.FLAG_OWNED;
+        bytes total = ((bytes) self.strideBytes) * ((bytes) height);
+        self.pixels = Array<u8>(total);
+        self.allocationBytes = total;
+    }
+
+    /**
+     * Releases the owned pixel buffer and clears allocation metadata.
+     *
+     * Call before `deconstruct(img)`.
+     *
+     * @param self graphics image instance
+     */
+    #override
+    fn close(self) {
+        self.allocationBytes = (bytes) 0;
+        Image.close(self);
+    }
+}
