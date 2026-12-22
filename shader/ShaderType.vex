@@ -1,0 +1,327 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.shader
+
+/**
+ * Shared GPU Shader IR type descriptor and layout helper.
+ *
+ * Use `ShaderType` inside `vex.graphics.shader.ShaderModule` to represent every
+ * scalar, vector, matrix, array, struct, texture, sampler, and pointer type
+ * shared across shader frontends (WGSL, GLSL, HLSL, Slang, discrete Vex) and
+ * backends (Metal MSL, Vulkan SPIR-V).
+ *
+ * How it works: each type in a `ShaderModule` is stored as a `ShaderType` record
+ * identified by its `u32` index in the module type table. Composite types refer
+ * to element types by `u32` type index (`elemType`) or to a contiguous range of
+ * struct fields (`fieldStart`, `fieldCount`), avoiding recursive pointer graphs.
+ *
+ * Memory, Ownership & `#hotcode`: `ShaderType` owns no heap buffers beyond its
+ * `name` string reference; normal arena deconstruction (`deconstruct`) releases
+ * it cleanly. All predicates (`isScalar`, `isVector`, `isMatrix`, `isNumeric`,
+ * `isInteger`, `isFloat`, `isHandle`) are O(1) and `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Supports 16-bit and 32-bit GPU scalar types (`bool`, `i32`, `u32`, `f32`, `f16`),
+ *   2..4-lane vectors, 2x2..4x4 matrices, fixed and runtime-sized arrays, user
+ *   structs, 2D sampled textures, and samplers.
+ * - 64-bit GPU scalars (`f64`, `i64`, `u64`) and ray-query types are reserved
+ *   for a later IR extension.
+ * - `scalarByteSize` returns `4` for `bool` (matching host-shareable uniform/storage
+ *   alignment) and `0` for `VOID` or opaque handles.
+ *
+ * Example:
+ * ```vex
+ * ShaderType f32Ty = ShaderType.scalar(ShaderType.KIND_F32, "f32");
+ * bool ok = ShaderType.isFloat(f32Ty);
+ * deconstruct(f32Ty);
+ * ```
+ *
+ * @field kind         type category constant (`KIND_*`)
+ * @field elemType     element or scalar component type index in `ShaderModule`
+ * @field vecWidth     vector lane count (`2..4`) or matrix row count (`2..4`)
+ * @field matCols      matrix column count (`2..4`, or `0` for non-matrices)
+ * @field arrayLen     fixed array length (`0` for runtime-sized or non-arrays)
+ * @field fieldStart   first struct field index in `ShaderModule`
+ * @field fieldCount   number of struct fields in `ShaderModule`
+ * @field addressSpace address space constant (`SPACE_*`) for pointers/bindings
+ * @field name         optional human-readable or struct type name
+ * @see vex.graphics.shader.ShaderModule
+ * @see vex.graphics.shader.ShaderValidator
+ * @see vex.graphics.shader.MslBackend
+ */
+class ShaderType {
+    #final u32 KIND_VOID = (u32) 0;
+    #final u32 KIND_BOOL = (u32) 1;
+    #final u32 KIND_I32 = (u32) 2;
+    #final u32 KIND_U32 = (u32) 3;
+    #final u32 KIND_F32 = (u32) 4;
+    #final u32 KIND_F16 = (u32) 5;
+    #final u32 KIND_VEC = (u32) 6;
+    #final u32 KIND_MAT = (u32) 7;
+    #final u32 KIND_ARRAY = (u32) 8;
+    #final u32 KIND_STRUCT = (u32) 9;
+    #final u32 KIND_TEXTURE_2D = (u32) 10;
+    #final u32 KIND_SAMPLER = (u32) 11;
+    #final u32 KIND_PTR = (u32) 12;
+
+    #final u32 SPACE_NONE = (u32) 0;
+    #final u32 SPACE_FUNCTION = (u32) 1;
+    #final u32 SPACE_PRIVATE = (u32) 2;
+    #final u32 SPACE_WORKGROUP = (u32) 3;
+    #final u32 SPACE_UNIFORM = (u32) 4;
+    #final u32 SPACE_STORAGE_READ = (u32) 5;
+    #final u32 SPACE_STORAGE_RW = (u32) 6;
+    #final u32 SPACE_HANDLE = (u32) 7;
+
+    struct {
+        u32 kind,
+        u32 elemType,
+        u32 vecWidth,
+        u32 matCols,
+        u32 arrayLen,
+        u32 fieldStart,
+        u32 fieldCount,
+        u32 addressSpace,
+        string name
+    }
+
+    /**
+     * Constructs a zeroed `ShaderType` with the specified `kind` and `name`.
+     *
+     * @param kind type category constant (`KIND_*`)
+     * @param name human-readable or struct name (may be `""`)
+     */
+    construct(u32 kind, string name) {
+        self.kind = kind;
+        self.elemType = (u32) 0;
+        self.vecWidth = (u32) 0;
+        self.matCols = (u32) 0;
+        self.arrayLen = (u32) 0;
+        self.fieldStart = (u32) 0;
+        self.fieldCount = (u32) 0;
+        self.addressSpace = SPACE_NONE;
+        self.name = name;
+    }
+
+    /**
+     * Creates a scalar or opaque type descriptor (`VOID`, `BOOL`, `I32`, `U32`, `F32`, `F16`, `SAMPLER`).
+     *
+     * @param kind scalar or handle kind constant
+     * @param name canonical type name
+     * @return new `ShaderType` descriptor
+     */
+    ShaderType scalar(u32 kind, string name) {
+        ShaderType t = ShaderType(kind, name);
+        if (kind == KIND_SAMPLER) {
+            t.addressSpace = SPACE_HANDLE;
+        }
+        return t;
+    }
+
+    /**
+     * Creates a vector type descriptor (`vec2<T>`, `vec3<T>`, `vec4<T>`).
+     *
+     * @param elemType index of scalar element type in `ShaderModule`
+     * @param width    number of lanes (`2..4`)
+     * @param name     canonical type name
+     * @return new vector `ShaderType` descriptor
+     */
+    ShaderType vector(u32 elemType, u32 width, string name) {
+        ShaderType t = ShaderType(KIND_VEC, name);
+        t.elemType = elemType;
+        t.vecWidth = width;
+        return t;
+    }
+
+    /**
+     * Creates a matrix type descriptor (`matCxR<T>`).
+     *
+     * @param elemType index of scalar element type in `ShaderModule`
+     * @param cols     number of columns (`2..4`)
+     * @param rows     number of rows (`2..4`)
+     * @param name     canonical type name
+     * @return new matrix `ShaderType` descriptor
+     */
+    ShaderType matrix(u32 elemType, u32 cols, u32 rows, string name) {
+        ShaderType t = ShaderType(KIND_MAT, name);
+        t.elemType = elemType;
+        t.matCols = cols;
+        t.vecWidth = rows;
+        return t;
+    }
+
+    /**
+     * Creates a fixed-size or runtime-sized array type descriptor.
+     *
+     * Pass `arrayLen == 0` for a runtime-sized storage buffer array (`array<T>`).
+     *
+     * @param elemType index of element type in `ShaderModule`
+     * @param arrayLen fixed element count, or `0` for runtime-sized
+     * @param name     canonical type name
+     * @return new array `ShaderType` descriptor
+     */
+    ShaderType arrayType(u32 elemType, u32 arrayLen, string name) {
+        ShaderType t = ShaderType(KIND_ARRAY, name);
+        t.elemType = elemType;
+        t.arrayLen = arrayLen;
+        return t;
+    }
+
+    /**
+     * Creates a 2D sampled texture type descriptor (`texture_2d<T>`).
+     *
+     * @param sampleType index of sampled scalar type (`f32`, `i32`, `u32`)
+     * @param name       canonical type name
+     * @return new texture `ShaderType` descriptor
+     */
+    ShaderType texture2D(u32 sampleType, string name) {
+        ShaderType t = ShaderType(KIND_TEXTURE_2D, name);
+        t.elemType = sampleType;
+        t.addressSpace = SPACE_HANDLE;
+        return t;
+    }
+
+    /**
+     * Creates a user-defined struct type descriptor.
+     *
+     * @param name       struct identifier
+     * @param fieldStart starting index into `ShaderModule` struct-field table
+     * @param fieldCount number of fields owned by this struct
+     * @return new struct `ShaderType` descriptor
+     */
+    ShaderType structType(string name, u32 fieldStart, u32 fieldCount) {
+        ShaderType t = ShaderType(KIND_STRUCT, name);
+        t.fieldStart = fieldStart;
+        t.fieldCount = fieldCount;
+        return t;
+    }
+
+    /**
+     * Returns true when `self` is a scalar type (`bool`, `i32`, `u32`, `f32`, `f16`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for scalar types
+     */
+    #hotcode
+    bool isScalar(self) {
+        return self.kind == KIND_BOOL || self.kind == KIND_I32 ||
+               self.kind == KIND_U32 || self.kind == KIND_F32 ||
+               self.kind == KIND_F16;
+    }
+
+    /**
+     * Returns true when `self` is a numeric scalar (`i32`, `u32`, `f32`, `f16`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for numeric scalar types
+     */
+    #hotcode
+    bool isNumeric(self) {
+        return self.kind == KIND_I32 || self.kind == KIND_U32 ||
+               self.kind == KIND_F32 || self.kind == KIND_F16;
+    }
+
+    /**
+     * Returns true when `self` is an integer scalar (`i32` or `u32`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for integer scalar types
+     */
+    #hotcode
+    bool isInteger(self) {
+        return self.kind == KIND_I32 || self.kind == KIND_U32;
+    }
+
+    /**
+     * Returns true when `self` is a floating-point scalar (`f32` or `f16`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for floating-point scalar types
+     */
+    #hotcode
+    bool isFloat(self) {
+        return self.kind == KIND_F32 || self.kind == KIND_F16;
+    }
+
+    /**
+     * Returns true when `self` is a vector (`vec2..vec4`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for vector types
+     */
+    #hotcode
+    bool isVector(self) {
+        return self.kind == KIND_VEC;
+    }
+
+    /**
+     * Returns true when `self` is a matrix (`mat2x2..mat4x4`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for matrix types
+     */
+    #hotcode
+    bool isMatrix(self) {
+        return self.kind == KIND_MAT;
+    }
+
+    /**
+     * Returns true when `self` is an opaque GPU resource handle (`texture_2d` or `sampler`).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self type descriptor
+     * @return true for opaque handle types
+     */
+    #hotcode
+    bool isHandle(self) {
+        return self.kind == KIND_TEXTURE_2D || self.kind == KIND_SAMPLER;
+    }
+
+    /**
+     * Returns the byte size of a scalar kind (`f16` = 2, `bool`/`i32`/`u32`/`f32` = 4, else 0).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param kind `ShaderType.KIND_*` constant
+     * @return byte size in host-shareable layout, or `0` for non-scalars
+     */
+    #hotcode
+    u32 scalarByteSize(u32 kind) {
+        if (kind == KIND_F16) {
+            return (u32) 2;
+        }
+        if (kind == KIND_BOOL || kind == KIND_I32 || kind == KIND_U32 || kind == KIND_F32) {
+            return (u32) 4;
+        }
+        return (u32) 0;
+    }
+}

@@ -1,0 +1,945 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.shader
+
+#import vex.lang.String
+#import vex.re.StringBuilder
+#import vex.graphics.shader.ShaderType
+#import vex.graphics.shader.ShaderModule
+
+/**
+ * Pure-Vex HLSL and Slang lexer, parser, and shared `ShaderModule` IR builder.
+ *
+ * Use `HlslFrontend.parse(source, moduleName)` to compile HLSL / Slang shaders
+ * (`[numthreads(X,Y,Z)]`, `StructuredBuffer<T>`, `RWStructuredBuffer<T>`,
+ * `cbuffer`, `Texture2D<T>`, `SamplerState`, `groupshared`, `register(tN|uN|bN|sN)`,
+ * and `: SV_*` / `: TEXCOORD*` semantics) into the exact same canonical
+ * `ShaderModule` IR consumed by `ShaderValidator`, `MslBackend`, and `SpirvBackend`.
+ *
+ * How it works: tokenizes HLSL/Slang source into flat token arrays and parses
+ * top-level buffers, constant buffers, structs with semantics, `groupshared`
+ * arrays, `[numthreads(...)]` / `[shader("...")]` entry attributes, and C-style
+ * functions/statements/expressions. HLSL semantics (`SV_DispatchThreadID`,
+ * `SV_GroupIndex`, `SV_VertexID`, `SV_Position`, `TEXCOORD0..7`) and barriers
+ * (`GroupMemoryBarrierWithGroupSync()`) map directly to canonical `ShaderModule`
+ * IR constructs.
+ *
+ * Memory, Ownership & `#hotcode`: allocates token tables and the resulting
+ * `ShaderModule` in the active arena (not `#hotcode`-safe). `isOk` is O(1)
+ * (`#hotcode`-safe). Caller owns the returned `HlslFrontend`.
+ *
+ * Scope and Limitations:
+ * - Supports core HLSL/Slang types (`void`, `bool`, `int`, `uint`, `float`, `half`,
+ *   `float2..float4`, `uint2..uint4`, `int2..int4`, `float4x4`, `StructuredBuffer<T>`,
+ *   `RWStructuredBuffer<T>`, `ConstantBuffer<T>`, `Texture2D<T>`, `SamplerState`),
+ *   `cbuffer`, `groupshared`, `[numthreads(x,y,z)]`, `[shader("compute"|"vertex"|"fragment")]`,
+ *   and `register(bN|tN|uN|sN, spaceG)`.
+ * - Slang generics (`__generic<T>`) and interfaces are reserved for a later pass.
+ *
+ * Example:
+ * ```vex
+ * HlslFrontend res = HlslFrontend.parse(hlslSrc, "scale");
+ * if (HlslFrontend.isOk(res)) {
+ *     ShaderModule mod = HlslFrontend.module(res);
+ * }
+ * deconstruct(res);
+ * ```
+ *
+ * @field ok      true when lexing and parsing succeeded
+ * @field errMsg  first parse error with `line:col`, or `""`
+ * @field mod     populated canonical `ShaderModule` IR
+ * @field tokKind token kind table
+ * @field tokText token lexeme table
+ * @field tokLine 1-based line numbers
+ * @field tokCol  1-based column numbers
+ * @field tokLen  active token count
+ * @field tokCap  allocated token capacity
+ * @field pos     parser cursor
+ * @see vex.graphics.shader.ShaderModule
+ * @see vex.graphics.shader.ShaderCompiler
+ */
+class HlslFrontend {
+    #final u32 TK_EOF = (u32) 0;
+    #final u32 TK_IDENT = (u32) 1;
+    #final u32 TK_INT = (u32) 2;
+    #final u32 TK_UINT = (u32) 3;
+    #final u32 TK_FLOAT = (u32) 4;
+    #final u32 TK_STRING = (u32) 5;
+    #final u32 TK_LPAREN = (u32) 6;
+    #final u32 TK_RPAREN = (u32) 7;
+    #final u32 TK_LBRACE = (u32) 8;
+    #final u32 TK_RBRACE = (u32) 9;
+    #final u32 TK_LBRACK = (u32) 10;
+    #final u32 TK_RBRACK = (u32) 11;
+    #final u32 TK_LT = (u32) 12;
+    #final u32 TK_GT = (u32) 13;
+    #final u32 TK_COMMA = (u32) 14;
+    #final u32 TK_COLON = (u32) 15;
+    #final u32 TK_SEMI = (u32) 16;
+    #final u32 TK_DOT = (u32) 17;
+    #final u32 TK_EQ = (u32) 18;
+    #final u32 TK_PLUS = (u32) 19;
+    #final u32 TK_MINUS = (u32) 20;
+    #final u32 TK_STAR = (u32) 21;
+    #final u32 TK_SLASH = (u32) 22;
+    #final u32 TK_PERCENT = (u32) 23;
+    #final u32 TK_AMP = (u32) 24;
+    #final u32 TK_PIPE = (u32) 25;
+    #final u32 TK_CARET = (u32) 26;
+    #final u32 TK_BANG = (u32) 27;
+    #final u32 TK_TILDE = (u32) 28;
+    #final u32 TK_EQEQ = (u32) 29;
+    #final u32 TK_BANGEQ = (u32) 30;
+    #final u32 TK_LTEQ = (u32) 31;
+    #final u32 TK_GTEQ = (u32) 32;
+    #final u32 TK_AMPAMP = (u32) 33;
+    #final u32 TK_PIPEPIPE = (u32) 34;
+    #final u32 TK_LTLT = (u32) 35;
+    #final u32 TK_GTGT = (u32) 36;
+    #final u32 TK_PLUSEQ = (u32) 37;
+    #final u32 TK_MINUSEQ = (u32) 38;
+    #final u32 TK_STAREQ = (u32) 39;
+    #final u32 TK_SLASHEQ = (u32) 40;
+    #final u32 TK_PLUSPLUS = (u32) 41;
+
+    struct {
+        bool ok,
+        string errMsg,
+        ShaderModule mod,
+        array<u32> tokKind,
+        array<string> tokText,
+        array<u32> tokLine,
+        array<u32> tokCol,
+        u32 tokLen,
+        u32 tokCap,
+        u32 pos
+    }
+
+    /**
+     * Constructs an empty HLSL/Slang frontend state for `moduleName`.
+     *
+     * @param moduleName label assigned to the generated `ShaderModule`
+     */
+    construct(string moduleName) {
+        self.ok = true;
+        self.errMsg = "";
+        self.mod = ShaderModule(moduleName);
+        self.tokCap = (u32) 256;
+        self.tokLen = (u32) 0;
+        self.tokKind = Array((bytes) 256);
+        self.tokText = Array((bytes) 256);
+        self.tokLine = Array((bytes) 256);
+        self.tokCol = Array((bytes) 256);
+        self.pos = (u32) 0;
+    }
+
+    private fn fail(self, string msg) {
+        if (!self.ok) { return; }
+        self.ok = false;
+        StringBuilder sb = StringBuilder((bytes) 96);
+        u32 line = (u32) 1;
+        u32 col = (u32) 1;
+        if (self.pos < self.tokLen) {
+            line = self.tokLine[self.pos];
+            col = self.tokCol[self.pos];
+        }
+        StringBuilder.append(sb, "hlsl:");
+        StringBuilder.appendU64(sb, (u64) line);
+        StringBuilder.append(sb, ":");
+        StringBuilder.appendU64(sb, (u64) col);
+        StringBuilder.append(sb, ": ");
+        StringBuilder.append(sb, msg);
+        self.errMsg = StringBuilder.toString(sb);
+        deconstruct(sb);
+    }
+
+    private fn pushTok(self, u32 kind, string text, u32 line, u32 col) {
+        if (self.tokLen >= self.tokCap) {
+            u32 nextCap = self.tokCap * (u32) 2;
+            array<u32> nk = Array((bytes) nextCap);
+            array<string> nt = Array((bytes) nextCap);
+            array<u32> nl = Array((bytes) nextCap);
+            array<u32> nc = Array((bytes) nextCap);
+            for (bytes i = (bytes) 0; i < (bytes) self.tokLen; i = i + (bytes) 1) {
+                if (i < self.tokKind.len && i < nk.len) { nk[i] = self.tokKind[i]; }
+                if (i < self.tokText.len && i < nt.len) { nt[i] = self.tokText[i]; }
+                if (i < self.tokLine.len && i < nl.len) { nl[i] = self.tokLine[i]; }
+                if (i < self.tokCol.len && i < nc.len) { nc[i] = self.tokCol[i]; }
+            }
+            self.tokKind = nk;
+            self.tokText = nt;
+            self.tokLine = nl;
+            self.tokCol = nc;
+            self.tokCap = nextCap;
+        }
+        u32 idx = self.tokLen;
+        self.tokKind[idx] = kind;
+        self.tokText[idx] = text;
+        self.tokLine[idx] = line;
+        self.tokCol[idx] = col;
+        self.tokLen = idx + (u32) 1;
+    }
+
+    private bool isIdentStart(u8 ch) {
+        return (ch >= (u8) 'a' && ch <= (u8) 'z') ||
+               (ch >= (u8) 'A' && ch <= (u8) 'Z') ||
+               ch == (u8) '_';
+    }
+
+    private bool isDigit(u8 ch) {
+        return ch >= (u8) '0' && ch <= (u8) '9';
+    }
+
+    private fn lex(self, string src) {
+        bytes n = src.len;
+        bytes i = (bytes) 0;
+        u32 line = (u32) 1;
+        u32 col = (u32) 1;
+        while (i < n && self.ok) {
+            u8 ch = (u8) src[i];
+            if (ch == (u8) ' ' || ch == (u8) '\t' || ch == (u8) '\r') {
+                i = i + (bytes) 1;
+                col = col + (u32) 1;
+                continue;
+            }
+            if (ch == (u8) '\n') {
+                i = i + (bytes) 1;
+                line = line + (u32) 1;
+                col = (u32) 1;
+                continue;
+            }
+            if (ch == (u8) '#') {
+                while (i < n && (u8) src[i] != (u8) '\n') { i = i + (bytes) 1; }
+                continue;
+            }
+            if (ch == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '/') {
+                while (i < n && (u8) src[i] != (u8) '\n') { i = i + (bytes) 1; }
+                continue;
+            }
+            if (ch == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '*') {
+                i = i + (bytes) 2;
+                while (i + (bytes) 1 < n) {
+                    if ((u8) src[i] == (u8) '*' && (u8) src[i + (bytes) 1] == (u8) '/') {
+                        i = i + (bytes) 2;
+                        break;
+                    }
+                    if ((u8) src[i] == (u8) '\n') { line = line + (u32) 1; }
+                    i = i + (bytes) 1;
+                }
+                continue;
+            }
+            u32 startCol = col;
+            if (ch == (u8) '"') {
+                i = i + (bytes) 1;
+                col = col + (u32) 1;
+                StringBuilder sb = StringBuilder((bytes) 24);
+                while (i < n && (u8) src[i] != (u8) '"') {
+                    StringBuilder.appendChar(sb, src[i]);
+                    i = i + (bytes) 1;
+                    col = col + (u32) 1;
+                }
+                if (i < n) { i = i + (bytes) 1; col = col + (u32) 1; }
+                HlslFrontend.pushTok(self, TK_STRING, StringBuilder.toString(sb), line, startCol);
+                deconstruct(sb);
+                continue;
+            }
+            if (HlslFrontend.isIdentStart(ch)) {
+                StringBuilder sb = StringBuilder((bytes) 32);
+                while (i < n && (HlslFrontend.isIdentStart((u8) src[i]) || HlslFrontend.isDigit((u8) src[i]))) {
+                    StringBuilder.appendChar(sb, src[i]);
+                    i = i + (bytes) 1;
+                    col = col + (u32) 1;
+                }
+                HlslFrontend.pushTok(self, TK_IDENT, StringBuilder.toString(sb), line, startCol);
+                deconstruct(sb);
+                continue;
+            }
+            if (HlslFrontend.isDigit(ch)) {
+                StringBuilder sb = StringBuilder((bytes) 24);
+                bool isFloat = false;
+                bool isUint = false;
+                while (i < n && HlslFrontend.isDigit((u8) src[i])) {
+                    StringBuilder.appendChar(sb, src[i]);
+                    i = i + (bytes) 1;
+                    col = col + (u32) 1;
+                }
+                if (i < n && (u8) src[i] == (u8) '.') {
+                    isFloat = true;
+                    StringBuilder.appendChar(sb, src[i]);
+                    i = i + (bytes) 1;
+                    col = col + (u32) 1;
+                    while (i < n && HlslFrontend.isDigit((u8) src[i])) {
+                        StringBuilder.appendChar(sb, src[i]);
+                        i = i + (bytes) 1;
+                        col = col + (u32) 1;
+                    }
+                }
+                if (i < n) {
+                    u8 suf = (u8) src[i];
+                    if (suf == (u8) 'u' || suf == (u8) 'U') { isUint = true; i = i + (bytes) 1; col = col + (u32) 1; }
+                    else if (suf == (u8) 'f' || suf == (u8) 'F' || suf == (u8) 'h') { isFloat = true; i = i + (bytes) 1; col = col + (u32) 1; }
+                }
+                HlslFrontend.pushTok(self, isFloat ? TK_FLOAT : (isUint ? TK_UINT : TK_INT), StringBuilder.toString(sb), line, startCol);
+                deconstruct(sb);
+                continue;
+            }
+            u8 nxt = (i + (bytes) 1 < n) ? (u8) src[i + (bytes) 1] : (u8) 0;
+            if (ch == (u8) '=' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_EQEQ, "==", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '!' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_BANGEQ, "!=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '<' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_LTEQ, "<=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '>' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_GTEQ, ">=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '&' && nxt == (u8) '&') { HlslFrontend.pushTok(self, TK_AMPAMP, "&&", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '|' && nxt == (u8) '|') { HlslFrontend.pushTok(self, TK_PIPEPIPE, "||", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '<' && nxt == (u8) '<') { HlslFrontend.pushTok(self, TK_LTLT, "<<", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '>' && nxt == (u8) '>') { HlslFrontend.pushTok(self, TK_GTGT, ">>", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '+' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_PLUSEQ, "+=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '-' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_MINUSEQ, "-=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '*' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_STAREQ, "*=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '/' && nxt == (u8) '=') { HlslFrontend.pushTok(self, TK_SLASHEQ, "/=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            if (ch == (u8) '+' && nxt == (u8) '+') { HlslFrontend.pushTok(self, TK_PLUSPLUS, "++", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+
+            if (ch == (u8) '(') { HlslFrontend.pushTok(self, TK_LPAREN, "(", line, startCol); }
+            else if (ch == (u8) ')') { HlslFrontend.pushTok(self, TK_RPAREN, ")", line, startCol); }
+            else if (ch == (u8) '{') { HlslFrontend.pushTok(self, TK_LBRACE, "{", line, startCol); }
+            else if (ch == (u8) '}') { HlslFrontend.pushTok(self, TK_RBRACE, "}", line, startCol); }
+            else if (ch == (u8) '[') { HlslFrontend.pushTok(self, TK_LBRACK, "[", line, startCol); }
+            else if (ch == (u8) ']') { HlslFrontend.pushTok(self, TK_RBRACK, "]", line, startCol); }
+            else if (ch == (u8) '<') { HlslFrontend.pushTok(self, TK_LT, "<", line, startCol); }
+            else if (ch == (u8) '>') { HlslFrontend.pushTok(self, TK_GT, ">", line, startCol); }
+            else if (ch == (u8) ',') { HlslFrontend.pushTok(self, TK_COMMA, ",", line, startCol); }
+            else if (ch == (u8) ':') { HlslFrontend.pushTok(self, TK_COLON, ":", line, startCol); }
+            else if (ch == (u8) ';') { HlslFrontend.pushTok(self, TK_SEMI, ";", line, startCol); }
+            else if (ch == (u8) '.') { HlslFrontend.pushTok(self, TK_DOT, ".", line, startCol); }
+            else if (ch == (u8) '=') { HlslFrontend.pushTok(self, TK_EQ, "=", line, startCol); }
+            else if (ch == (u8) '+') { HlslFrontend.pushTok(self, TK_PLUS, "+", line, startCol); }
+            else if (ch == (u8) '-') { HlslFrontend.pushTok(self, TK_MINUS, "-", line, startCol); }
+            else if (ch == (u8) '*') { HlslFrontend.pushTok(self, TK_STAR, "*", line, startCol); }
+            else if (ch == (u8) '/') { HlslFrontend.pushTok(self, TK_SLASH, "/", line, startCol); }
+            else if (ch == (u8) '%') { HlslFrontend.pushTok(self, TK_PERCENT, "%", line, startCol); }
+            else if (ch == (u8) '&') { HlslFrontend.pushTok(self, TK_AMP, "&", line, startCol); }
+            else if (ch == (u8) '|') { HlslFrontend.pushTok(self, TK_PIPE, "|", line, startCol); }
+            else if (ch == (u8) '^') { HlslFrontend.pushTok(self, TK_CARET, "^", line, startCol); }
+            else if (ch == (u8) '!') { HlslFrontend.pushTok(self, TK_BANG, "!", line, startCol); }
+            else if (ch == (u8) '~') { HlslFrontend.pushTok(self, TK_TILDE, "~", line, startCol); }
+            else {
+                HlslFrontend.fail(self, "unexpected character in HLSL/Slang source");
+                return;
+            }
+            i = i + (bytes) 1;
+            col = col + (u32) 1;
+        }
+        HlslFrontend.pushTok(self, TK_EOF, "", line, col);
+    }
+
+    private u32 peekKind(self) {
+        if (self.pos >= self.tokLen) { return TK_EOF; }
+        return self.tokKind[self.pos];
+    }
+
+    private string peekText(self) {
+        if (self.pos >= self.tokLen) { return ""; }
+        return self.tokText[self.pos];
+    }
+
+    private bool checkKw(self, string kw) {
+        return HlslFrontend.peekKind(self) == TK_IDENT && String.equals(HlslFrontend.peekText(self), kw);
+    }
+
+    private bool matchKind(self, u32 k) {
+        if (HlslFrontend.peekKind(self) == k) {
+            self.pos = self.pos + (u32) 1;
+            return true;
+        }
+        return false;
+    }
+
+    private fn expectKind(self, u32 k, string msg) {
+        if (!HlslFrontend.matchKind(self, k)) { HlslFrontend.fail(self, msg); }
+    }
+
+    private string expectIdent(self, string msg) {
+        if (HlslFrontend.peekKind(self) != TK_IDENT) {
+            HlslFrontend.fail(self, msg);
+            return "";
+        }
+        string t = self.tokText[self.pos];
+        self.pos = self.pos + (u32) 1;
+        return t;
+    }
+
+    private i64 parseInt(string text) {
+        i64 v = (i64) 0;
+        for (bytes i = (bytes) 0; i < text.len; i = i + (bytes) 1) {
+            u8 c = (u8) text[i];
+            if (c >= (u8) '0' && c <= (u8) '9') {
+                v = v * (i64) 10 + (i64) (c - (u8) '0');
+            }
+        }
+        return v;
+    }
+
+    private u32 parseSuffixNumber(string text) {
+        u32 v = (u32) 0;
+        for (bytes i = (bytes) 0; i < text.len; i = i + (bytes) 1) {
+            u8 c = (u8) text[i];
+            if (c >= (u8) '0' && c <= (u8) '9') {
+                v = v * (u32) 10 + (u32) (c - (u8) '0');
+            }
+        }
+        return v;
+    }
+
+    private u32 mapSemanticBuiltin(string sem) {
+        if (String.equals(sem, "SV_DispatchThreadID")) { return ShaderModule.BUILTIN_GLOBAL_INVOCATION_ID; }
+        if (String.equals(sem, "SV_GroupThreadID")) { return ShaderModule.BUILTIN_LOCAL_INVOCATION_ID; }
+        if (String.equals(sem, "SV_GroupID")) { return ShaderModule.BUILTIN_WORKGROUP_ID; }
+        if (String.equals(sem, "SV_GroupIndex")) { return ShaderModule.BUILTIN_LOCAL_INVOCATION_INDEX; }
+        if (String.equals(sem, "SV_VertexID")) { return ShaderModule.BUILTIN_VERTEX_INDEX; }
+        if (String.equals(sem, "SV_InstanceID")) { return ShaderModule.BUILTIN_INSTANCE_INDEX; }
+        if (String.equals(sem, "SV_Position") || String.equals(sem, "SV_POSITION")) { return ShaderModule.BUILTIN_POSITION; }
+        return ShaderModule.BUILTIN_NONE;
+    }
+
+    private u32 resolveHlslType(self, string name) {
+        if (String.equals(name, "void")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_VOID, "void"); }
+        if (String.equals(name, "bool")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_BOOL, "bool"); }
+        if (String.equals(name, "int")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"); }
+        if (String.equals(name, "uint")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"); }
+        if (String.equals(name, "float")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"); }
+        if (String.equals(name, "half")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_F16, "f16"); }
+        if (String.equals(name, "float2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 2, "vec2f"); }
+        if (String.equals(name, "float3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 3, "vec3f"); }
+        if (String.equals(name, "float4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 4, "vec4f"); }
+        if (String.equals(name, "uint2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), (u32) 2, "vec2u"); }
+        if (String.equals(name, "uint3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), (u32) 3, "vec3u"); }
+        if (String.equals(name, "uint4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), (u32) 4, "vec4u"); }
+        if (String.equals(name, "int2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), (u32) 2, "vec2i"); }
+        if (String.equals(name, "int3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), (u32) 3, "vec3i"); }
+        if (String.equals(name, "int4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), (u32) 4, "vec4i"); }
+        if (String.equals(name, "float2x2")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 2, (u32) 2, "mat2x2f"); }
+        if (String.equals(name, "float3x3")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 3, (u32) 3, "mat3x3f"); }
+        if (String.equals(name, "float4x4")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 4, (u32) 4, "mat4x4f"); }
+        if (String.equals(name, "SamplerState")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_SAMPLER, "sampler"); }
+        return ShaderModule.findTypeByName(self.mod, name);
+    }
+
+    private u32 parsePrimary(self) {
+        u32 k = HlslFrontend.peekKind(self);
+        if (k == TK_INT) {
+            string txt = self.tokText[self.pos];
+            self.pos = self.pos + (u32) 1;
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, HlslFrontend.parseInt(txt), txt);
+        }
+        if (k == TK_UINT) {
+            string txt = self.tokText[self.pos];
+            self.pos = self.pos + (u32) 1;
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_UINT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, HlslFrontend.parseInt(txt), txt);
+        }
+        if (k == TK_FLOAT) {
+            string txt = self.tokText[self.pos];
+            self.pos = self.pos + (u32) 1;
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_FLOAT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, (i64) 0, txt);
+        }
+        if (k == TK_LPAREN) {
+            if (self.pos + (u32) 2 < self.tokLen &&
+                self.tokKind[self.pos + (u32) 1] == TK_IDENT &&
+                self.tokKind[self.pos + (u32) 2] == TK_RPAREN) {
+                u32 castTy = HlslFrontend.resolveHlslType(self, self.tokText[self.pos + (u32) 1]);
+                if (castTy != ShaderModule.INVALID_ID) {
+                    string tyName = self.tokText[self.pos + (u32) 1];
+                    self.pos = self.pos + (u32) 3;
+                    u32 sub = HlslFrontend.parseUnary(self);
+                    u32 argStart = self.mod.argLen;
+                    ShaderModule.addExprArg(self.mod, sub);
+                    return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CONSTRUCT, castTy, ShaderModule.OP_NONE, castTy, (u32) 0, argStart, (u32) 1, (i64) 0, tyName);
+                }
+            }
+            self.pos = self.pos + (u32) 1;
+            u32 inner = HlslFrontend.parseExpr(self);
+            HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+            return inner;
+        }
+        if (k == TK_IDENT) {
+            string name = self.tokText[self.pos];
+            self.pos = self.pos + (u32) 1;
+            if (String.equals(name, "true") || String.equals(name, "false")) {
+                return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_BOOL_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, String.equals(name, "true") ? (i64) 1 : (i64) 0, name);
+            }
+            if (HlslFrontend.matchKind(self, TK_LPAREN)) {
+                array<u32> args = Array((bytes) 16);
+                u32 argc = (u32) 0;
+                if (HlslFrontend.peekKind(self) != TK_RPAREN) {
+                    while (self.ok) {
+                        u32 ae = HlslFrontend.parseExpr(self);
+                        if ((bytes) argc < args.len) { args[argc] = ae; argc = argc + (u32) 1; }
+                        if (!HlslFrontend.matchKind(self, TK_COMMA)) { break; }
+                    }
+                }
+                HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+                u32 argStart = self.mod.argLen;
+                for (bytes ai = (bytes) 0; ai < (bytes) argc; ai = ai + (bytes) 1) {
+                    if (ai < args.len) { ShaderModule.addExprArg(self.mod, args[ai]); }
+                }
+                deconstruct(args);
+                u32 ctorTy = HlslFrontend.resolveHlslType(self, name);
+                if (ctorTy != ShaderModule.INVALID_ID) {
+                    return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CONSTRUCT, ctorTy, ShaderModule.OP_NONE, ctorTy, (u32) 0, argStart, argc, (i64) 0, name);
+                }
+                return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CALL, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, argStart, argc, (i64) 0, name);
+            }
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_IDENT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, (i64) 0, name);
+        }
+        HlslFrontend.fail(self, "expected HLSL expression");
+        return ShaderModule.INVALID_ID;
+    }
+
+    private u32 parsePostfix(self) {
+        u32 e = HlslFrontend.parsePrimary(self);
+        while (self.ok) {
+            if (HlslFrontend.matchKind(self, TK_LBRACK)) {
+                u32 idx = HlslFrontend.parseExpr(self);
+                HlslFrontend.expectKind(self, TK_RBRACK, "expected ']'");
+                e = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INDEX, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, e, idx, (u32) 0, (u32) 0, (i64) 0, "");
+            } else if (HlslFrontend.matchKind(self, TK_DOT)) {
+                string mem = HlslFrontend.expectIdent(self, "expected member");
+                e = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_MEMBER, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, e, (u32) 0, (u32) 0, (u32) 0, (i64) 0, mem);
+            } else {
+                break;
+            }
+        }
+        return e;
+    }
+
+    private u32 parseUnary(self) {
+        u32 k = HlslFrontend.peekKind(self);
+        if (k == TK_MINUS || k == TK_BANG || k == TK_TILDE) {
+            self.pos = self.pos + (u32) 1;
+            u32 op = (k == TK_MINUS) ? ShaderModule.OP_NEG : ((k == TK_BANG) ? ShaderModule.OP_NOT : ShaderModule.OP_BNOT);
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_UNARY, ShaderModule.INVALID_ID, op, HlslFrontend.parseUnary(self), (u32) 0, (u32) 0, (u32) 0, (i64) 0, "");
+        }
+        return HlslFrontend.parsePostfix(self);
+    }
+
+    private u32 binPrec(u32 k) {
+        if (k == TK_PIPEPIPE) { return (u32) 1; }
+        if (k == TK_AMPAMP) { return (u32) 2; }
+        if (k == TK_PIPE) { return (u32) 3; }
+        if (k == TK_CARET) { return (u32) 4; }
+        if (k == TK_AMP) { return (u32) 5; }
+        if (k == TK_EQEQ || k == TK_BANGEQ) { return (u32) 6; }
+        if (k == TK_LT || k == TK_LTEQ || k == TK_GT || k == TK_GTEQ) { return (u32) 7; }
+        if (k == TK_LTLT || k == TK_GTGT) { return (u32) 8; }
+        if (k == TK_PLUS || k == TK_MINUS) { return (u32) 9; }
+        if (k == TK_STAR || k == TK_SLASH || k == TK_PERCENT) { return (u32) 10; }
+        return (u32) 0;
+    }
+
+    private u32 mapBinOp(u32 k) {
+        if (k == TK_PLUS) { return ShaderModule.OP_ADD; }
+        if (k == TK_MINUS) { return ShaderModule.OP_SUB; }
+        if (k == TK_STAR) { return ShaderModule.OP_MUL; }
+        if (k == TK_SLASH) { return ShaderModule.OP_DIV; }
+        if (k == TK_PERCENT) { return ShaderModule.OP_MOD; }
+        if (k == TK_AMP) { return ShaderModule.OP_BAND; }
+        if (k == TK_PIPE) { return ShaderModule.OP_BOR; }
+        if (k == TK_CARET) { return ShaderModule.OP_BXOR; }
+        if (k == TK_LTLT) { return ShaderModule.OP_SHL; }
+        if (k == TK_GTGT) { return ShaderModule.OP_SHR; }
+        if (k == TK_EQEQ) { return ShaderModule.OP_EQ; }
+        if (k == TK_BANGEQ) { return ShaderModule.OP_NEQ; }
+        if (k == TK_LT) { return ShaderModule.OP_LT; }
+        if (k == TK_LTEQ) { return ShaderModule.OP_LTE; }
+        if (k == TK_GT) { return ShaderModule.OP_GT; }
+        if (k == TK_GTEQ) { return ShaderModule.OP_GTE; }
+        if (k == TK_AMPAMP) { return ShaderModule.OP_AND; }
+        if (k == TK_PIPEPIPE) { return ShaderModule.OP_OR; }
+        return ShaderModule.OP_NONE;
+    }
+
+    private u32 parseBinRhs(self, u32 lhs, u32 minPrec) {
+        u32 cur = lhs;
+        while (self.ok) {
+            u32 k = HlslFrontend.peekKind(self);
+            u32 p = HlslFrontend.binPrec(k);
+            if (p == (u32) 0 || p < minPrec) { break; }
+            self.pos = self.pos + (u32) 1;
+            u32 rhs = HlslFrontend.parseUnary(self);
+            while (self.ok) {
+                u32 np = HlslFrontend.binPrec(HlslFrontend.peekKind(self));
+                if (np > p) { rhs = HlslFrontend.parseBinRhs(self, rhs, np); }
+                else { break; }
+            }
+            cur = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_BINARY, ShaderModule.INVALID_ID, HlslFrontend.mapBinOp(k), cur, rhs, (u32) 0, (u32) 0, (i64) 0, "");
+        }
+        return cur;
+    }
+
+    private u32 parseExpr(self) {
+        return HlslFrontend.parseBinRhs(self, HlslFrontend.parseUnary(self), (u32) 1);
+    }
+
+    private u32 parseSimpleStmt(self) {
+        bool isConst = false;
+        if (HlslFrontend.checkKw(self, "const")) {
+            isConst = true;
+            self.pos = self.pos + (u32) 1;
+        }
+        if (HlslFrontend.peekKind(self) == TK_IDENT &&
+            HlslFrontend.resolveHlslType(self, HlslFrontend.peekText(self)) != ShaderModule.INVALID_ID &&
+            self.pos + (u32) 1 < self.tokLen &&
+            self.tokKind[self.pos + (u32) 1] == TK_IDENT) {
+            u32 ty = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected type"));
+            string vname = HlslFrontend.expectIdent(self, "expected variable name");
+            u32 initE = HlslFrontend.matchKind(self, TK_EQ) ? HlslFrontend.parseExpr(self) : ShaderModule.INVALID_ID;
+            return ShaderModule.addStmt(self.mod, isConst ? ShaderModule.STMT_LET : ShaderModule.STMT_VAR, vname, ty, ShaderModule.OP_NONE, initE, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+        }
+        u32 lhs = HlslFrontend.parseExpr(self);
+        u32 k = HlslFrontend.peekKind(self);
+        if (k == TK_PLUSPLUS) {
+            self.pos = self.pos + (u32) 1;
+            u32 one = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, (i64) 1, "1");
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID, ShaderModule.OP_ADD, lhs, one, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+        }
+        if (k == TK_EQ || k == TK_PLUSEQ || k == TK_MINUSEQ || k == TK_STAREQ || k == TK_SLASHEQ) {
+            self.pos = self.pos + (u32) 1;
+            u32 op = ShaderModule.OP_NONE;
+            if (k == TK_PLUSEQ) { op = ShaderModule.OP_ADD; }
+            else if (k == TK_MINUSEQ) { op = ShaderModule.OP_SUB; }
+            else if (k == TK_STAREQ) { op = ShaderModule.OP_MUL; }
+            else if (k == TK_SLASHEQ) { op = ShaderModule.OP_DIV; }
+            u32 rhs = HlslFrontend.parseExpr(self);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID, op, lhs, rhs, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+        }
+        return ShaderModule.addStmt(self.mod, ShaderModule.STMT_EXPR, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, lhs, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+    }
+
+    private u32 parseBlock(self) {
+        HlslFrontend.expectKind(self, TK_LBRACE, "expected '{'");
+        array<u32> stmts = Array((bytes) 256);
+        u32 count = (u32) 0;
+        while (self.ok && HlslFrontend.peekKind(self) != TK_RBRACE && HlslFrontend.peekKind(self) != TK_EOF) {
+            u32 st = HlslFrontend.parseStmt(self);
+            if (st != ShaderModule.INVALID_ID && (bytes) count < stmts.len) {
+                stmts[count] = st;
+                count = count + (u32) 1;
+            }
+        }
+        HlslFrontend.expectKind(self, TK_RBRACE, "expected '}'");
+        u32 start = self.mod.stmtChildLen;
+        for (bytes i = (bytes) 0; i < (bytes) count; i = i + (bytes) 1) {
+            if (i < stmts.len) { ShaderModule.addStmtChild(self.mod, stmts[i]); }
+        }
+        deconstruct(stmts);
+        return ShaderModule.addStmt(self.mod, ShaderModule.STMT_BLOCK, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, start, count, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+    }
+
+    private u32 parseStmt(self) {
+        if (HlslFrontend.peekKind(self) == TK_LBRACE) { return HlslFrontend.parseBlock(self); }
+        if (HlslFrontend.checkKw(self, "return")) {
+            self.pos = self.pos + (u32) 1;
+            u32 val = (HlslFrontend.peekKind(self) != TK_SEMI) ? HlslFrontend.parseExpr(self) : ShaderModule.INVALID_ID;
+            HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_RETURN, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, val, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+        }
+        if (HlslFrontend.checkKw(self, "GroupMemoryBarrierWithGroupSync") || HlslFrontend.checkKw(self, "DeviceMemoryBarrierWithGroupSync")) {
+            bool isDev = HlslFrontend.checkKw(self, "DeviceMemoryBarrierWithGroupSync");
+            self.pos = self.pos + (u32) 1;
+            HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+            HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+            HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_BARRIER, "", ShaderModule.INVALID_ID, isDev ? ShaderModule.BARRIER_STORAGE : ShaderModule.BARRIER_WORKGROUP, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+        }
+        if (HlslFrontend.checkKw(self, "if")) {
+            self.pos = self.pos + (u32) 1;
+            HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+            u32 cond = HlslFrontend.parseExpr(self);
+            HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+            u32 thenB = HlslFrontend.parseBlock(self);
+            u32 elseB = ShaderModule.INVALID_ID;
+            if (HlslFrontend.checkKw(self, "else")) {
+                self.pos = self.pos + (u32) 1;
+                elseB = HlslFrontend.checkKw(self, "if") ? HlslFrontend.parseStmt(self) : HlslFrontend.parseBlock(self);
+            }
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_IF, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, thenB, elseB);
+        }
+        if (HlslFrontend.checkKw(self, "while")) {
+            self.pos = self.pos + (u32) 1;
+            HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+            u32 cond = HlslFrontend.parseExpr(self);
+            HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+            u32 body = HlslFrontend.parseBlock(self);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_WHILE, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, body, ShaderModule.INVALID_ID);
+        }
+        if (HlslFrontend.checkKw(self, "for")) {
+            self.pos = self.pos + (u32) 1;
+            HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+            u32 initS = (HlslFrontend.peekKind(self) != TK_SEMI) ? HlslFrontend.parseSimpleStmt(self) : ShaderModule.INVALID_ID;
+            HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+            u32 condE = (HlslFrontend.peekKind(self) != TK_SEMI) ? HlslFrontend.parseExpr(self) : ShaderModule.INVALID_ID;
+            HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+            u32 stepS = (HlslFrontend.peekKind(self) != TK_RPAREN) ? HlslFrontend.parseSimpleStmt(self) : ShaderModule.INVALID_ID;
+            HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+            u32 body = HlslFrontend.parseBlock(self);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_FOR, "", initS, ShaderModule.OP_NONE, condE, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, body, stepS);
+        }
+        u32 st = HlslFrontend.parseSimpleStmt(self);
+        HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+        return st;
+    }
+
+    private u32 parseRegisterSlot(self) {
+        u32 slot = (u32) 0;
+        if (HlslFrontend.matchKind(self, TK_COLON)) {
+            if (HlslFrontend.checkKw(self, "register")) {
+                self.pos = self.pos + (u32) 1;
+                HlslFrontend.expectKind(self, TK_LPAREN, "expected '(' after register");
+                string regTok = HlslFrontend.expectIdent(self, "expected register slot");
+                slot = HlslFrontend.parseSuffixNumber(regTok);
+                if (HlslFrontend.matchKind(self, TK_COMMA)) {
+                    HlslFrontend.expectIdent(self, "expected register space");
+                }
+                HlslFrontend.expectKind(self, TK_RPAREN, "expected ')' after register");
+            }
+        }
+        return slot;
+    }
+
+    private fn parseTopLevel(self) {
+        while (self.ok && HlslFrontend.peekKind(self) != TK_EOF) {
+            u32 stage = ShaderModule.STAGE_NONE;
+            u32 wgX = (u32) 0;
+            u32 wgY = (u32) 0;
+            u32 wgZ = (u32) 0;
+
+            while (HlslFrontend.matchKind(self, TK_LBRACK)) {
+                string attr = HlslFrontend.expectIdent(self, "expected HLSL/Slang attribute");
+                if (String.equals(attr, "numthreads")) {
+                    stage = ShaderModule.STAGE_COMPUTE;
+                    HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+                    wgX = (u32) HlslFrontend.parseInt(self.tokText[self.pos]); self.pos = self.pos + (u32) 1;
+                    HlslFrontend.expectKind(self, TK_COMMA, "expected ','");
+                    wgY = (u32) HlslFrontend.parseInt(self.tokText[self.pos]); self.pos = self.pos + (u32) 1;
+                    HlslFrontend.expectKind(self, TK_COMMA, "expected ','");
+                    wgZ = (u32) HlslFrontend.parseInt(self.tokText[self.pos]); self.pos = self.pos + (u32) 1;
+                    HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+                } else if (String.equals(attr, "shader")) {
+                    HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+                    string sKind = self.tokText[self.pos];
+                    self.pos = self.pos + (u32) 1;
+                    if (String.equals(sKind, "compute")) { stage = ShaderModule.STAGE_COMPUTE; }
+                    else if (String.equals(sKind, "vertex")) { stage = ShaderModule.STAGE_VERTEX; }
+                    else if (String.equals(sKind, "fragment")) { stage = ShaderModule.STAGE_FRAGMENT; }
+                    HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+                } else if (HlslFrontend.matchKind(self, TK_LPAREN)) {
+                    while (self.ok && HlslFrontend.peekKind(self) != TK_RPAREN && HlslFrontend.peekKind(self) != TK_EOF) {
+                        self.pos = self.pos + (u32) 1;
+                    }
+                    HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+                }
+                HlslFrontend.expectKind(self, TK_RBRACK, "expected ']'");
+            }
+
+            if (HlslFrontend.checkKw(self, "struct")) {
+                self.pos = self.pos + (u32) 1;
+                string sName = HlslFrontend.expectIdent(self, "expected struct name");
+                HlslFrontend.expectKind(self, TK_LBRACE, "expected '{'");
+                u32 fStart = self.mod.sfLen;
+                u32 fCount = (u32) 0;
+                while (self.ok && HlslFrontend.peekKind(self) != TK_RBRACE && HlslFrontend.peekKind(self) != TK_EOF) {
+                    u32 fTy = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected field type"));
+                    string fName = HlslFrontend.expectIdent(self, "expected field name");
+                    u32 fBuiltin = ShaderModule.BUILTIN_NONE;
+                    u32 fLoc = ShaderModule.INVALID_ID;
+                    if (HlslFrontend.matchKind(self, TK_COLON)) {
+                        string sem = HlslFrontend.expectIdent(self, "expected semantic");
+                        fBuiltin = HlslFrontend.mapSemanticBuiltin(sem);
+                        if (fBuiltin == ShaderModule.BUILTIN_NONE) {
+                            fLoc = HlslFrontend.parseSuffixNumber(sem);
+                        }
+                    }
+                    HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+                    ShaderModule.addStructField(self.mod, fName, fTy, fBuiltin, fLoc);
+                    fCount = fCount + (u32) 1;
+                }
+                HlslFrontend.expectKind(self, TK_RBRACE, "expected '}'");
+                HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+                ShaderModule.addType(self.mod, ShaderType.structType(sName, fStart, fCount));
+                continue;
+            }
+
+            if (HlslFrontend.checkKw(self, "cbuffer")) {
+                self.pos = self.pos + (u32) 1;
+                string cbName = HlslFrontend.expectIdent(self, "expected cbuffer name");
+                u32 slot = HlslFrontend.parseRegisterSlot(self);
+                HlslFrontend.expectKind(self, TK_LBRACE, "expected '{'");
+                u32 fStart = self.mod.sfLen;
+                u32 fCount = (u32) 0;
+                while (self.ok && HlslFrontend.peekKind(self) != TK_RBRACE && HlslFrontend.peekKind(self) != TK_EOF) {
+                    u32 fTy = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected cbuffer field type"));
+                    string fName = HlslFrontend.expectIdent(self, "expected cbuffer field name");
+                    HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+                    ShaderModule.addStructField(self.mod, fName, fTy, ShaderModule.BUILTIN_NONE, ShaderModule.INVALID_ID);
+                    fCount = fCount + (u32) 1;
+                }
+                HlslFrontend.expectKind(self, TK_RBRACE, "expected '}'");
+                HlslFrontend.matchKind(self, TK_SEMI);
+                u32 sTy = ShaderModule.addType(self.mod, ShaderType.structType(cbName, fStart, fCount));
+                ShaderModule.addBinding(self.mod, cbName, sTy, ShaderType.SPACE_UNIFORM, (u32) 0, slot, ShaderModule.INVALID_ID, (u32) 0);
+                continue;
+            }
+
+            if (HlslFrontend.checkKw(self, "StructuredBuffer") || HlslFrontend.checkKw(self, "RWStructuredBuffer") ||
+                HlslFrontend.checkKw(self, "ConstantBuffer") || HlslFrontend.checkKw(self, "Texture2D")) {
+                string kindKw = HlslFrontend.expectIdent(self, "expected resource type");
+                HlslFrontend.expectKind(self, TK_LT, "expected '<'");
+                u32 innerTy = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected element type"));
+                HlslFrontend.expectKind(self, TK_GT, "expected '>'");
+                string rName = HlslFrontend.expectIdent(self, "expected resource name");
+                u32 slot = HlslFrontend.parseRegisterSlot(self);
+                HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+                if (String.equals(kindKw, "StructuredBuffer")) {
+                    u32 arrTy = ShaderModule.internArray(self.mod, innerTy, (u32) 0, "array");
+                    ShaderModule.addBinding(self.mod, rName, arrTy, ShaderType.SPACE_STORAGE_READ, (u32) 0, slot, ShaderModule.INVALID_ID, (u32) 0);
+                } else if (String.equals(kindKw, "RWStructuredBuffer")) {
+                    u32 arrTy = ShaderModule.internArray(self.mod, innerTy, (u32) 0, "array");
+                    ShaderModule.addBinding(self.mod, rName, arrTy, ShaderType.SPACE_STORAGE_RW, (u32) 0, slot, ShaderModule.INVALID_ID, (u32) 0);
+                } else if (String.equals(kindKw, "ConstantBuffer")) {
+                    ShaderModule.addBinding(self.mod, rName, innerTy, ShaderType.SPACE_UNIFORM, (u32) 0, slot, ShaderModule.INVALID_ID, (u32) 0);
+                } else {
+                    u32 texTy = ShaderModule.internTexture2D(self.mod, innerTy, "texture_2d");
+                    ShaderModule.addBinding(self.mod, rName, texTy, ShaderType.SPACE_HANDLE, (u32) 0, slot, ShaderModule.INVALID_ID, (u32) 0);
+                }
+                continue;
+            }
+
+            if (HlslFrontend.checkKw(self, "SamplerState")) {
+                self.pos = self.pos + (u32) 1;
+                string sName = HlslFrontend.expectIdent(self, "expected sampler name");
+                u32 slot = HlslFrontend.parseRegisterSlot(self);
+                HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+                u32 sampTy = ShaderModule.internScalar(self.mod, ShaderType.KIND_SAMPLER, "sampler");
+                ShaderModule.addBinding(self.mod, sName, sampTy, ShaderType.SPACE_HANDLE, (u32) 0, slot, ShaderModule.INVALID_ID, (u32) 0);
+                continue;
+            }
+
+            if (HlslFrontend.checkKw(self, "groupshared")) {
+                self.pos = self.pos + (u32) 1;
+                u32 elemTy = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected groupshared type"));
+                string gName = HlslFrontend.expectIdent(self, "expected groupshared name");
+                u32 finalTy = elemTy;
+                if (HlslFrontend.matchKind(self, TK_LBRACK)) {
+                    u32 aLen = (u32) HlslFrontend.parseInt(self.tokText[self.pos]);
+                    self.pos = self.pos + (u32) 1;
+                    HlslFrontend.expectKind(self, TK_RBRACK, "expected ']'");
+                    finalTy = ShaderModule.internArray(self.mod, elemTy, aLen, "array");
+                }
+                HlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
+                ShaderModule.addBinding(self.mod, gName, finalTy, ShaderType.SPACE_WORKGROUP, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, (u32) 0);
+                continue;
+            }
+
+            u32 retTy = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected return type"));
+            string fnName = HlslFrontend.expectIdent(self, "expected function name");
+            HlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
+            u32 pStart = self.mod.paramLen;
+            u32 pCount = (u32) 0;
+            while (self.ok && HlslFrontend.peekKind(self) != TK_RPAREN && HlslFrontend.peekKind(self) != TK_EOF) {
+                u32 pTy = HlslFrontend.resolveHlslType(self, HlslFrontend.expectIdent(self, "expected param type"));
+                string pName = HlslFrontend.expectIdent(self, "expected param name");
+                u32 pBuiltin = ShaderModule.BUILTIN_NONE;
+                u32 pLoc = ShaderModule.INVALID_ID;
+                if (HlslFrontend.matchKind(self, TK_COLON)) {
+                    string sem = HlslFrontend.expectIdent(self, "expected param semantic");
+                    pBuiltin = HlslFrontend.mapSemanticBuiltin(sem);
+                    if (pBuiltin == ShaderModule.BUILTIN_NONE) {
+                        pLoc = HlslFrontend.parseSuffixNumber(sem);
+                    }
+                }
+                ShaderModule.addParam(self.mod, pName, pTy, pBuiltin, pLoc);
+                pCount = pCount + (u32) 1;
+                if (!HlslFrontend.matchKind(self, TK_COMMA)) { break; }
+            }
+            HlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
+            u32 retBuiltin = ShaderModule.BUILTIN_NONE;
+            u32 retLoc = ShaderModule.INVALID_ID;
+            if (HlslFrontend.matchKind(self, TK_COLON)) {
+                string rSem = HlslFrontend.expectIdent(self, "expected return semantic");
+                retBuiltin = HlslFrontend.mapSemanticBuiltin(rSem);
+                if (retBuiltin == ShaderModule.BUILTIN_NONE) {
+                    retLoc = HlslFrontend.parseSuffixNumber(rSem);
+                }
+            }
+            u32 body = HlslFrontend.parseBlock(self);
+            ShaderModule.addFunction(self.mod, fnName, stage, retTy, retBuiltin, retLoc, pStart, pCount, body, wgX, wgY, wgZ);
+        }
+    }
+
+    /**
+     * Parses HLSL or Slang `source` into a shared `ShaderModule` IR.
+     *
+     * @param source     HLSL or Slang shader source
+     * @param moduleName module identifier
+     * @return parse result (`isOk(res)` is true on success)
+     */
+    HlslFrontend parse(string source, string moduleName) {
+        HlslFrontend fe = HlslFrontend(moduleName);
+        if (source.len == (bytes) 0) {
+            HlslFrontend.fail(fe, "empty HLSL/Slang source");
+            return fe;
+        }
+        HlslFrontend.lex(fe, source);
+        if (fe.ok) {
+            HlslFrontend.parseTopLevel(fe);
+        }
+        return fe;
+    }
+
+    /**
+     * Returns true when HLSL/Slang parsing succeeded without error.
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse result
+     * @return true on success
+     */
+    #hotcode
+    bool isOk(self) {
+        return self.ok;
+    }
+
+    /**
+     * Returns the first parse error message, or `""` on success.
+     *
+     * @param self parse result
+     * @return error message
+     */
+    string error(self) {
+        return self.errMsg;
+    }
+
+    /**
+     * Returns the populated canonical `ShaderModule` IR.
+     *
+     * @param self parse result
+     * @return shared `ShaderModule` IR
+     */
+    ShaderModule module(self) {
+        return self.mod;
+    }
+}

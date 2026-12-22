@@ -1,0 +1,545 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.shader
+
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.GraphicsCompute
+#import vex.graphics.shader.ShaderModule
+#import vex.graphics.shader.ShaderValidator
+#import vex.graphics.shader.WgslFrontend
+#import vex.graphics.shader.GlslFrontend
+#import vex.graphics.shader.HlslFrontend
+#import vex.graphics.shader.MslFrontend
+#import vex.graphics.shader.MslBackend
+#import vex.graphics.shader.SpirvBackend
+#import vex.graphics.shader.DiscreteBackend
+
+/**
+ * High-level pure-Vex multi-frontend, multi-backend shader compiler facade.
+ *
+ * Use `ShaderCompiler` as the single entry point from WGSL, GLSL 450, or
+ * HLSL/Slang source through the shared `ShaderModule` IR and `ShaderValidator`
+ * to either Apple Metal Shading Language (`*ToMsl`), binary SPIR-V 1.5
+ * (`*ToSpirv`), or a live `vex.graphics.GraphicsCompute` pipeline (`compileWgslToCompute`).
+ *
+ * How it works: parses the source language with the matching frontend
+ * (`WgslFrontend`, `GlslFrontend`, or `HlslFrontend`) into a canonical
+ * `ShaderModule`, validates it fail-closed with `ShaderValidator.validate`, and
+ * invokes `MslBackend.emit` or `SpirvBackend.emit`.
+ *
+ * Memory, Ownership & `#hotcode`: allocates the intermediate `ShaderModule` and
+ * output MSL string or SPIR-V word buffer in the active arena (not `#hotcode`-safe).
+ * `isOk` and `spirvWordCount` are O(1) (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Supports WGSL, GLSL 450, and HLSL/Slang frontends targeting Apple Metal MSL
+ *   and binary SPIR-V 1.5 (`u32[]` / little-endian `u8[]`).
+ * - `compileWgslToCompute` returns a closed `GraphicsCompute` handle when compilation
+ *   fails or `device` is closed.
+ *
+ * Example:
+ * ```vex
+ * ShaderCompiler msl = ShaderCompiler.compileGlslToMsl(glslSrc, "scale", ShaderModule.STAGE_COMPUTE);
+ * ShaderCompiler spv = ShaderCompiler.compileHlslToSpirv(hlslSrc, "scale");
+ * deconstruct(msl);
+ * deconstruct(spv);
+ * ```
+ *
+ * @field ok         true when parse, validation, and backend emission all succeeded
+ * @field outSrc     emitted text backend shader source (MSL)
+ * @field spvWords   emitted binary SPIR-V 1.5 words (`u32[]`)
+ * @field spvWordLen active word count in `spvWords`
+ * @field errMsg     first error message from frontend, validator, or backend
+ * @field mod        retained `ShaderModule` IR for inspection
+ * @see vex.graphics.shader.ShaderModule
+ * @see vex.graphics.shader.WgslFrontend
+ * @see vex.graphics.shader.GlslFrontend
+ * @see vex.graphics.shader.HlslFrontend
+ * @see vex.graphics.shader.MslBackend
+ * @see vex.graphics.shader.SpirvBackend
+ */
+class ShaderCompiler {
+    struct {
+        bool ok,
+        string outSrc,
+        array<u32> spvWords,
+        u32 spvWordLen,
+        string errMsg,
+        ShaderModule mod
+    }
+
+    /**
+     * Constructs an empty compiler result.
+     *
+     * @param moduleName module label
+     */
+    construct(string moduleName) {
+        self.ok = false;
+        self.outSrc = "";
+        self.spvWords = Array((bytes) 1);
+        self.spvWordLen = (u32) 0;
+        self.errMsg = "";
+        self.mod = ShaderModule(moduleName);
+    }
+
+    /**
+     * Validates `irMod` and emits Apple Metal Shading Language (MSL).
+     *
+     * @param irMod      populated `ShaderModule` IR
+     * @param moduleName module label
+     * @return compilation result (`isOk(res)` is true on success)
+     */
+    ShaderCompiler compileModuleToMsl(ShaderModule irMod, string moduleName) {
+        ShaderCompiler out = ShaderCompiler(moduleName);
+        out.mod = irMod;
+        ShaderValidator rep = ShaderValidator.validate(irMod);
+        if (!ShaderValidator.isValid(rep)) {
+            out.ok = false;
+            out.errMsg = ShaderValidator.firstError(rep);
+            deconstruct(rep);
+            return out;
+        }
+        MslBackend mslRes = MslBackend.emit(irMod);
+        if (!MslBackend.isOk(mslRes)) {
+            out.ok = false;
+            out.errMsg = MslBackend.error(mslRes);
+            deconstruct(mslRes);
+            deconstruct(rep);
+            return out;
+        }
+        out.ok = true;
+        out.outSrc = MslBackend.source(mslRes);
+        out.errMsg = "";
+        deconstruct(mslRes);
+        deconstruct(rep);
+        return out;
+    }
+
+    /**
+     * Validates `irMod` and emits binary SPIR-V 1.5 words (`u32[]`).
+     *
+     * @param irMod      populated `ShaderModule` IR
+     * @param moduleName module label
+     * @return compilation result (`isOk(res)` is true on success)
+     */
+    ShaderCompiler compileModuleToSpirv(ShaderModule irMod, string moduleName) {
+        ShaderCompiler out = ShaderCompiler(moduleName);
+        out.mod = irMod;
+        ShaderValidator rep = ShaderValidator.validate(irMod);
+        if (!ShaderValidator.isValid(rep)) {
+            out.ok = false;
+            out.errMsg = ShaderValidator.firstError(rep);
+            deconstruct(rep);
+            return out;
+        }
+        SpirvBackend spvRes = SpirvBackend.emit(irMod);
+        if (!SpirvBackend.isOk(spvRes)) {
+            out.ok = false;
+            out.errMsg = SpirvBackend.error(spvRes);
+            deconstruct(spvRes);
+            deconstruct(rep);
+            return out;
+        }
+        out.ok = true;
+        out.spvWords = SpirvBackend.words(spvRes);
+        out.spvWordLen = SpirvBackend.wordCount(spvRes);
+        out.errMsg = "";
+        deconstruct(spvRes);
+        deconstruct(rep);
+        return out;
+    }
+
+    /**
+     * Validates `irMod` and emits a pure-Vex `#discrete` class file.
+     *
+     * @param irMod      populated `ShaderModule` IR
+     * @param moduleName module label
+     * @param className  generated `.vex` class name
+     * @return compilation result with `output(res)` holding `.vex` source
+     */
+    ShaderCompiler compileModuleToDiscrete(ShaderModule irMod, string moduleName, string className) {
+        ShaderCompiler out = ShaderCompiler(moduleName);
+        out.mod = irMod;
+        ShaderValidator rep = ShaderValidator.validate(irMod);
+        if (!ShaderValidator.isValid(rep)) {
+            out.ok = false;
+            out.errMsg = ShaderValidator.firstError(rep);
+            deconstruct(rep);
+            return out;
+        }
+        DiscreteBackend db = DiscreteBackend.emit(irMod, className);
+        if (!DiscreteBackend.isOk(db)) {
+            out.ok = false;
+            out.errMsg = DiscreteBackend.error(db);
+            deconstruct(db);
+            deconstruct(rep);
+            return out;
+        }
+        out.ok = true;
+        out.outSrc = DiscreteBackend.source(db);
+        out.errMsg = "";
+        deconstruct(db);
+        deconstruct(rep);
+        return out;
+    }
+
+    /**
+     * Compiles Apple Metal MSL (`.metal`) through `ShaderModule` IR into `#discrete` Vex.
+     *
+     * @param mslSource  Metal shader source text
+     * @param moduleName module identifier
+     * @param className  generated `.vex` class name
+     * @return compilation result with `.vex` source in `output(res)`
+     */
+    ShaderCompiler compileMslToDiscrete(string mslSource, string moduleName, string className) {
+        MslFrontend fe = MslFrontend.parse(mslSource, moduleName);
+        if (!MslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = MslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToDiscrete(MslFrontend.module(fe), moduleName, className);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Round-trips Apple Metal MSL through `ShaderModule` IR and `ShaderValidator` back to MSL.
+     *
+     * @param mslSource  Metal shader source text
+     * @param moduleName module identifier
+     * @return compilation result with normalized MSL in `output(res)`
+     */
+    ShaderCompiler compileMslToMsl(string mslSource, string moduleName) {
+        MslFrontend fe = MslFrontend.parse(mslSource, moduleName);
+        if (!MslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = MslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToMsl(MslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles Apple Metal MSL (`.metal`) through `ShaderModule` IR into binary SPIR-V 1.5.
+     *
+     * @param mslSource  Metal shader source text
+     * @param moduleName module identifier
+     * @return compilation result with `spirvWords` populated
+     */
+    ShaderCompiler compileMslToSpirv(string mslSource, string moduleName) {
+        MslFrontend fe = MslFrontend.parse(mslSource, moduleName);
+        if (!MslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = MslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToSpirv(MslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles WGSL source through `ShaderModule` IR into `#discrete` Vex.
+     *
+     * @param wgslSource WGSL shader source text
+     * @param moduleName module identifier
+     * @param className  generated `.vex` class name
+     * @return compilation result with `.vex` source in `output(res)`
+     */
+    ShaderCompiler compileWgslToDiscrete(string wgslSource, string moduleName, string className) {
+        WgslFrontend fe = WgslFrontend.parse(wgslSource, moduleName);
+        if (!WgslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = WgslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToDiscrete(WgslFrontend.module(fe), moduleName, className);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles GLSL 450 source through `ShaderModule` IR into `#discrete` Vex.
+     *
+     * @param glslSource GLSL 450 shader source text
+     * @param moduleName module identifier
+     * @param stage      shader stage (`ShaderModule.STAGE_*`)
+     * @param className  generated `.vex` class name
+     * @return compilation result with `.vex` source in `output(res)`
+     */
+    ShaderCompiler compileGlslToDiscrete(string glslSource, string moduleName, u32 stage, string className) {
+        GlslFrontend fe = GlslFrontend.parse(glslSource, moduleName, stage);
+        if (!GlslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = GlslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToDiscrete(GlslFrontend.module(fe), moduleName, className);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles HLSL or Slang source through `ShaderModule` IR into `#discrete` Vex.
+     *
+     * @param hlslSource HLSL or Slang shader source text
+     * @param moduleName module identifier
+     * @param className  generated `.vex` class name
+     * @return compilation result with `.vex` source in `output(res)`
+     */
+    ShaderCompiler compileHlslToDiscrete(string hlslSource, string moduleName, string className) {
+        HlslFrontend fe = HlslFrontend.parse(hlslSource, moduleName);
+        if (!HlslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = HlslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToDiscrete(HlslFrontend.module(fe), moduleName, className);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles WGSL source through `ShaderModule` IR into Apple Metal MSL.
+     *
+     * @param wgslSource WGSL shader source text
+     * @param moduleName module identifier
+     * @return compilation result
+     */
+    ShaderCompiler compileWgslToMsl(string wgslSource, string moduleName) {
+        WgslFrontend fe = WgslFrontend.parse(wgslSource, moduleName);
+        if (!WgslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = WgslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToMsl(WgslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles WGSL source through `ShaderModule` IR into binary SPIR-V 1.5.
+     *
+     * @param wgslSource WGSL shader source text
+     * @param moduleName module identifier
+     * @return compilation result with `spirvWords` populated
+     */
+    ShaderCompiler compileWgslToSpirv(string wgslSource, string moduleName) {
+        WgslFrontend fe = WgslFrontend.parse(wgslSource, moduleName);
+        if (!WgslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = WgslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToSpirv(WgslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles GLSL 450 source through `ShaderModule` IR into Apple Metal MSL.
+     *
+     * @param glslSource GLSL 450 shader source text
+     * @param moduleName module identifier
+     * @param stage      shader stage (`ShaderModule.STAGE_*`)
+     * @return compilation result
+     */
+    ShaderCompiler compileGlslToMsl(string glslSource, string moduleName, u32 stage) {
+        GlslFrontend fe = GlslFrontend.parse(glslSource, moduleName, stage);
+        if (!GlslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = GlslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToMsl(GlslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles GLSL 450 source through `ShaderModule` IR into binary SPIR-V 1.5.
+     *
+     * @param glslSource GLSL 450 shader source text
+     * @param moduleName module identifier
+     * @param stage      shader stage (`ShaderModule.STAGE_*`)
+     * @return compilation result with `spirvWords` populated
+     */
+    ShaderCompiler compileGlslToSpirv(string glslSource, string moduleName, u32 stage) {
+        GlslFrontend fe = GlslFrontend.parse(glslSource, moduleName, stage);
+        if (!GlslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = GlslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToSpirv(GlslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles HLSL or Slang source through `ShaderModule` IR into Apple Metal MSL.
+     *
+     * @param hlslSource HLSL or Slang shader source text
+     * @param moduleName module identifier
+     * @return compilation result
+     */
+    ShaderCompiler compileHlslToMsl(string hlslSource, string moduleName) {
+        HlslFrontend fe = HlslFrontend.parse(hlslSource, moduleName);
+        if (!HlslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = HlslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToMsl(HlslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles HLSL or Slang source through `ShaderModule` IR into binary SPIR-V 1.5.
+     *
+     * @param hlslSource HLSL or Slang shader source text
+     * @param moduleName module identifier
+     * @return compilation result with `spirvWords` populated
+     */
+    ShaderCompiler compileHlslToSpirv(string hlslSource, string moduleName) {
+        HlslFrontend fe = HlslFrontend.parse(hlslSource, moduleName);
+        if (!HlslFrontend.isOk(fe)) {
+            ShaderCompiler out = ShaderCompiler(moduleName);
+            out.errMsg = HlslFrontend.error(fe);
+            deconstruct(fe);
+            return out;
+        }
+        ShaderCompiler res = ShaderCompiler.compileModuleToSpirv(HlslFrontend.module(fe), moduleName);
+        deconstruct(fe);
+        return res;
+    }
+
+    /**
+     * Compiles a WGSL compute shader into a live `GraphicsCompute` pipeline on `device`.
+     *
+     * @param device     open `GraphicsDevice`
+     * @param wgslSource WGSL compute shader source text
+     * @param entryName  compute kernel entry-point name
+     * @return compiled `GraphicsCompute` pipeline (check `GraphicsCompute.isOpen(pipe)`)
+     */
+    GraphicsCompute compileWgslToCompute(GraphicsDevice device, string wgslSource, string entryName) {
+        ShaderCompiler res = ShaderCompiler.compileWgslToMsl(wgslSource, entryName);
+        if (!ShaderCompiler.isOk(res)) {
+            deconstruct(res);
+            return GraphicsCompute(device, "", "");
+        }
+        string msl = ShaderCompiler.output(res);
+        deconstruct(res);
+        return GraphicsCompute(device, msl, entryName);
+    }
+
+    /**
+     * Returns true when compilation succeeded end-to-end.
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self compilation result
+     * @return true on success
+     */
+    #hotcode
+    bool isOk(self) {
+        return self.ok;
+    }
+
+    /**
+     * Returns the emitted backend text source string (MSL), or `""`.
+     *
+     * @param self compilation result
+     * @return emitted shader source
+     */
+    string output(self) {
+        return self.outSrc;
+    }
+
+    /**
+     * Returns the emitted SPIR-V 1.5 binary word array (`u32[]`).
+     *
+     * @param self compilation result
+     * @return SPIR-V binary words
+     */
+    array<u32> spirvWords(self) {
+        return self.spvWords;
+    }
+
+    /**
+     * Returns the emitted SPIR-V 1.5 binary as a little-endian `array<u8>` buffer.
+     *
+     * Caller owns the returned slice and must call `deconstruct(...)` when done.
+     *
+     * @param self compilation result
+     * @return little-endian SPIR-V byte array (`spirvWordCount * 4` bytes)
+     */
+    array<u8> spirvBytes(self) {
+        return SpirvBackend.wordsToBytes(self.spvWords, self.spvWordLen);
+    }
+
+    /**
+     * Returns the number of emitted SPIR-V 1.5 words (`0` for text backends).
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self compilation result
+     * @return SPIR-V word count
+     */
+    #hotcode
+    u32 spirvWordCount(self) {
+        return self.spvWordLen;
+    }
+
+    /**
+     * Returns the first diagnostic message on failure, or `""` on success.
+     *
+     * @param self compilation result
+     * @return diagnostic message
+     */
+    string error(self) {
+        return self.errMsg;
+    }
+
+    /**
+     * Returns the underlying `ShaderModule` IR produced during compilation.
+     *
+     * @param self compilation result
+     * @return shared `ShaderModule` IR
+     */
+    ShaderModule module(self) {
+        return self.mod;
+    }
+}

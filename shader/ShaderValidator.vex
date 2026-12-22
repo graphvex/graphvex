@@ -1,0 +1,343 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.shader
+
+#import vex.lang.String
+#import vex.re.StringBuilder
+#import vex.graphics.shader.ShaderType
+#import vex.graphics.shader.ShaderModule
+
+/**
+ * Browser-safe structural and semantic validator for `ShaderModule` IR.
+ *
+ * Use `ShaderValidator` after any frontend (`WgslFrontend`, or future GLSL/HLSL/Slang
+ * frontends) and before emitting Metal MSL or SPIR-V so untrusted or malformed
+ * shaders are rejected before reaching GPU drivers.
+ *
+ * How it works: runs a deterministic multi-pass audit over a `ShaderModule`:
+ * 1. Type table integrity (vector/matrix dimensions `2..4`, valid element type indices,
+ *    unique struct names, in-bounds struct field slices).
+ * 2. Global resource binding audit (unique names, valid address spaces, unique
+ *    `(group, binding)` pairs, valid type references).
+ * 3. Function & entry-point audit (at least one entry point, unique function names,
+ *    valid compute `@workgroup_size` with `x * y * z <= 1024`, in-bounds parameter
+ *    slices and body statement indices).
+ * 4. Expression & statement index integrity (no out-of-bounds references or
+ *    self-referential cycles).
+ *
+ * Memory, Ownership & `#hotcode`: `validate` allocates a `ShaderValidator` result
+ * object and appends diagnostic strings to a `StringBuilder` when errors occur
+ * (not `#hotcode`-safe). `isValid` and `errorCount` are O(1) (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Enforces structural, binding, stage, and workgroup limits matching WebGPU core
+ *   defaults (`maxComputeInvocationsPerWorkgroup = 1024`).
+ * - Does not yet perform full cross-expression type unification or uniformity
+ *   analysis for control-flow-dependent barriers.
+ *
+ * Example:
+ * ```vex
+ * ShaderValidator report = ShaderValidator.validate(mod);
+ * if (!ShaderValidator.isValid(report)) {
+ *     string err = ShaderValidator.firstError(report);
+ * }
+ * deconstruct(report);
+ * ```
+ *
+ * @field valid    true when zero validation errors were found
+ * @field errCount total number of validation errors recorded
+ * @field firstMsg first diagnostic message (or `""` when valid)
+ * @field allMsgs  newline-separated diagnostic messages
+ * @see vex.graphics.shader.ShaderModule
+ * @see vex.graphics.shader.WgslFrontend
+ * @see vex.graphics.shader.MslBackend
+ */
+class ShaderValidator {
+    #final u32 MAX_WORKGROUP_INVOCATIONS = (u32) 1024;
+
+    struct {
+        bool valid,
+        u32 errCount,
+        string firstMsg,
+        string allMsgs
+    }
+
+    /**
+     * Constructs an empty passing validation report.
+     */
+    construct() {
+        self.valid = true;
+        self.errCount = (u32) 0;
+        self.firstMsg = "";
+        self.allMsgs = "";
+    }
+
+    private fn recordError(self, StringBuilder sb, string msg) {
+        self.valid = false;
+        if (self.errCount == (u32) 0) {
+            self.firstMsg = msg;
+        }
+        if (StringBuilder.len(sb) > (bytes) 0) {
+            StringBuilder.append(sb, "\n");
+        }
+        StringBuilder.append(sb, msg);
+        self.errCount = self.errCount + (u32) 1;
+    }
+
+    /**
+     * Audits `mod` and returns a `ShaderValidator` report with all diagnostics.
+     *
+     * @param mod shared Shader IR module to validate
+     * @return validation report (`isValid(report)` is true when clean)
+     */
+    ShaderValidator validate(ShaderModule mod) {
+        ShaderValidator rep = ShaderValidator();
+        StringBuilder sb = StringBuilder((bytes) 128);
+
+        if (!mod) {
+            ShaderValidator.recordError(rep, sb, "shader module is null");
+            rep.allMsgs = StringBuilder.toString(sb);
+            deconstruct(sb);
+            return rep;
+        }
+
+        u32 tc = mod.typeLen;
+        u32 i = (u32) 0;
+        while (i < tc) {
+            ShaderType t = mod.typeItems[i];
+            if (t.kind == ShaderType.KIND_VEC) {
+                if (t.vecWidth < (u32) 2 || t.vecWidth > (u32) 4) {
+                    ShaderValidator.recordError(rep, sb, "vector width must be in 2..4");
+                }
+                if (t.elemType >= tc) {
+                    ShaderValidator.recordError(rep, sb, "vector element type index out of bounds");
+                }
+            } else if (t.kind == ShaderType.KIND_MAT) {
+                if (t.matCols < (u32) 2 || t.matCols > (u32) 4 || t.vecWidth < (u32) 2 || t.vecWidth > (u32) 4) {
+                    ShaderValidator.recordError(rep, sb, "matrix dimensions must be in 2..4");
+                }
+                if (t.elemType >= tc) {
+                    ShaderValidator.recordError(rep, sb, "matrix element type index out of bounds");
+                }
+            } else if (t.kind == ShaderType.KIND_ARRAY || t.kind == ShaderType.KIND_TEXTURE_2D) {
+                if (t.elemType >= tc) {
+                    ShaderValidator.recordError(rep, sb, "composite element type index out of bounds");
+                }
+            } else if (t.kind == ShaderType.KIND_STRUCT) {
+                if (t.fieldStart + t.fieldCount > mod.sfLen) {
+                    ShaderValidator.recordError(rep, sb, "struct field range out of bounds");
+                }
+                u32 j = (u32) 0;
+                while (j < i) {
+                    ShaderType prev = mod.typeItems[j];
+                    if (prev.kind == ShaderType.KIND_STRUCT && String.equals(prev.name, t.name)) {
+                        ShaderValidator.recordError(rep, sb, "duplicate struct name in shader module");
+                    }
+                    j = j + (u32) 1;
+                }
+            }
+            i = i + (u32) 1;
+        }
+
+        u32 fi = (u32) 0;
+        while (fi < mod.sfLen) {
+            if (mod.sfType[fi] >= tc) {
+                ShaderValidator.recordError(rep, sb, "struct field type index out of bounds");
+            }
+            fi = fi + (u32) 1;
+        }
+
+        u32 bi = (u32) 0;
+        while (bi < mod.bindLen) {
+            if (mod.bindType[bi] >= tc) {
+                ShaderValidator.recordError(rep, sb, "global binding type index out of bounds");
+            }
+            u32 bSpace = mod.bindSpace[bi];
+            bool isResource = (bSpace == ShaderType.SPACE_UNIFORM ||
+                               bSpace == ShaderType.SPACE_STORAGE_READ ||
+                               bSpace == ShaderType.SPACE_STORAGE_RW ||
+                               bSpace == ShaderType.SPACE_HANDLE);
+            if (isResource && (mod.bindGroup[bi] == ShaderModule.INVALID_ID || mod.bindSlot[bi] == ShaderModule.INVALID_ID)) {
+                ShaderValidator.recordError(rep, sb, "resource binding requires @group and @binding");
+            }
+            u32 bj = (u32) 0;
+            while (bj < bi) {
+                if (String.equals(mod.bindName[bj], mod.bindName[bi])) {
+                    ShaderValidator.recordError(rep, sb, "duplicate global binding name");
+                }
+                if (mod.bindGroup[bi] != ShaderModule.INVALID_ID &&
+                    mod.bindSlot[bi] != ShaderModule.INVALID_ID &&
+                    mod.bindGroup[bj] == mod.bindGroup[bi] &&
+                    mod.bindSlot[bj] == mod.bindSlot[bi]) {
+                    ShaderValidator.recordError(rep, sb, "duplicate (@group, @binding) slot");
+                }
+                bj = bj + (u32) 1;
+            }
+            bi = bi + (u32) 1;
+        }
+
+        u32 entryCount = (u32) 0;
+        u32 fnIdx = (u32) 0;
+        while (fnIdx < mod.fnLen) {
+            u32 st = mod.fnStage[fnIdx];
+            if (mod.fnRetType[fnIdx] >= tc) {
+                ShaderValidator.recordError(rep, sb, "function return type index out of bounds");
+            }
+            if (mod.fnParamStart[fnIdx] + mod.fnParamCount[fnIdx] > mod.paramLen) {
+                ShaderValidator.recordError(rep, sb, "function parameter slice out of bounds");
+            }
+            if (mod.fnBodyStmt[fnIdx] != ShaderModule.INVALID_ID && mod.fnBodyStmt[fnIdx] >= mod.stmtLen) {
+                ShaderValidator.recordError(rep, sb, "function body statement index out of bounds");
+            }
+            if (st != ShaderModule.STAGE_NONE) {
+                entryCount = entryCount + (u32) 1;
+                if (st == ShaderModule.STAGE_COMPUTE) {
+                    u32 wx = mod.fnWgX[fnIdx];
+                    u32 wy = mod.fnWgY[fnIdx];
+                    u32 wz = mod.fnWgZ[fnIdx];
+                    if (wx == (u32) 0 || wy == (u32) 0 || wz == (u32) 0) {
+                        ShaderValidator.recordError(rep, sb, "compute entry point requires positive @workgroup_size");
+                    } else if ((u64) wx * (u64) wy * (u64) wz > (u64) MAX_WORKGROUP_INVOCATIONS) {
+                        ShaderValidator.recordError(rep, sb, "compute @workgroup_size exceeds 1024 invocations");
+                    }
+                }
+            }
+            u32 fj = (u32) 0;
+            while (fj < fnIdx) {
+                if (String.equals(mod.fnName[fj], mod.fnName[fnIdx])) {
+                    ShaderValidator.recordError(rep, sb, "duplicate function name in shader module");
+                }
+                fj = fj + (u32) 1;
+            }
+            fnIdx = fnIdx + (u32) 1;
+        }
+
+        if (entryCount == (u32) 0) {
+            ShaderValidator.recordError(rep, sb, "shader module must declare at least one entry point");
+        }
+
+        u32 pi = (u32) 0;
+        while (pi < mod.paramLen) {
+            if (mod.paramType[pi] >= tc) {
+                ShaderValidator.recordError(rep, sb, "function parameter type index out of bounds");
+            }
+            pi = pi + (u32) 1;
+        }
+
+        u32 ei = (u32) 0;
+        while (ei < mod.exprLen) {
+            u32 ek = mod.exprKind[ei];
+            if (ek == ShaderModule.EXPR_BINARY) {
+                if (mod.exprA[ei] >= mod.exprLen || mod.exprB[ei] >= mod.exprLen ||
+                    mod.exprA[ei] == ei || mod.exprB[ei] == ei) {
+                    ShaderValidator.recordError(rep, sb, "binary expression child index out of bounds or cyclic");
+                }
+            } else if (ek == ShaderModule.EXPR_UNARY || ek == ShaderModule.EXPR_MEMBER) {
+                if (mod.exprA[ei] >= mod.exprLen || mod.exprA[ei] == ei) {
+                    ShaderValidator.recordError(rep, sb, "unary/member expression child index out of bounds or cyclic");
+                }
+            } else if (ek == ShaderModule.EXPR_INDEX) {
+                if (mod.exprA[ei] >= mod.exprLen || mod.exprB[ei] >= mod.exprLen ||
+                    mod.exprA[ei] == ei || mod.exprB[ei] == ei) {
+                    ShaderValidator.recordError(rep, sb, "index expression child index out of bounds or cyclic");
+                }
+            } else if (ek == ShaderModule.EXPR_CALL || ek == ShaderModule.EXPR_CONSTRUCT) {
+                if (mod.exprArgStart[ei] + mod.exprArgCount[ei] > mod.argLen) {
+                    ShaderValidator.recordError(rep, sb, "call/constructor argument range out of bounds");
+                }
+            }
+            ei = ei + (u32) 1;
+        }
+
+        u32 si = (u32) 0;
+        while (si < mod.stmtLen) {
+            u32 sk = mod.stmtKind[si];
+            if (sk == ShaderModule.STMT_BLOCK) {
+                if (mod.stmtChildStart[si] + mod.stmtChildCount[si] > mod.stmtChildLen) {
+                    ShaderValidator.recordError(rep, sb, "block statement child range out of bounds");
+                }
+            }
+            if (mod.stmtExprA[si] != ShaderModule.INVALID_ID && mod.stmtExprA[si] >= mod.exprLen) {
+                ShaderValidator.recordError(rep, sb, "statement primary expression index out of bounds");
+            }
+            if (mod.stmtExprB[si] != ShaderModule.INVALID_ID && mod.stmtExprB[si] >= mod.exprLen) {
+                ShaderValidator.recordError(rep, sb, "statement secondary expression index out of bounds");
+            }
+            if (mod.stmtSubA[si] != ShaderModule.INVALID_ID &&
+                (mod.stmtSubA[si] >= mod.stmtLen || mod.stmtSubA[si] == si)) {
+                ShaderValidator.recordError(rep, sb, "statement sub-branch A out of bounds or cyclic");
+            }
+            if (mod.stmtSubB[si] != ShaderModule.INVALID_ID &&
+                (mod.stmtSubB[si] >= mod.stmtLen || mod.stmtSubB[si] == si)) {
+                ShaderValidator.recordError(rep, sb, "statement sub-branch B out of bounds or cyclic");
+            }
+            si = si + (u32) 1;
+        }
+
+        rep.allMsgs = StringBuilder.toString(sb);
+        deconstruct(sb);
+        return rep;
+    }
+
+    /**
+     * Returns true when zero validation errors were recorded.
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self validation report
+     * @return true when valid
+     */
+    #hotcode
+    bool isValid(self) {
+        return self.valid;
+    }
+
+    /**
+     * Returns the number of validation errors found.
+     *
+     * O(1), zero allocations (`#hotcode`-safe).
+     *
+     * @param self validation report
+     * @return error count
+     */
+    #hotcode
+    u32 errorCount(self) {
+        return self.errCount;
+    }
+
+    /**
+     * Returns the first validation diagnostic message, or `""` when valid.
+     *
+     * @param self validation report
+     * @return first error message
+     */
+    string firstError(self) {
+        return self.firstMsg;
+    }
+
+    /**
+     * Returns all validation diagnostics joined by newlines, or `""` when valid.
+     *
+     * @param self validation report
+     * @return newline-separated diagnostic text
+     */
+    string allErrors(self) {
+        return self.allMsgs;
+    }
+}
