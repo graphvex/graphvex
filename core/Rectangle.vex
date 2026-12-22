@@ -1,0 +1,145 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+/**
+ * Integer native-pixel rectangle representing the half-open region `[x0, x1) x [y0, y1)`.
+ *
+ * Use `Rectangle` to express clip bounds, dirty regions, subviews, and blit
+ * destinations across `Image`, `Surface`, and `CompositeSurface`.
+ *
+ * Memory & `#hotcode`: `construct` allocates a single handle in the active arena;
+ * query helpers (`isEmpty`, `width`, `height`) perform zero allocations (`#hotcode`-safe).
+ * Always call `deconstruct(rect)` when finished.
+ *
+ * Example:
+ * ```vex
+ * Rectangle r = Rectangle(0, 0, 1280, 1280);
+ * u32 w = Rectangle.width(r);
+ * deconstruct(r);
+ * ```
+ *
+ * @field x0 inclusive left coordinate in native pixels
+ * @field y0 inclusive top coordinate in native pixels
+ * @field x1 exclusive right coordinate in native pixels
+ * @field y1 exclusive bottom coordinate in native pixels
+ * @see vex.graphics.Image
+ * @see vex.graphics.CompositeSurface
+ */
+class Rectangle {
+    struct {
+        i32 x0,
+        i32 y0,
+        i32 x1,
+        i32 y1
+    }
+
+    /**
+     * Constructs an empty rectangle at the origin `[0, 0) x [0, 0)`.
+     */
+    construct() {
+        self.x0 = 0;
+        self.y0 = 0;
+        self.x1 = 0;
+        self.y1 = 0;
+    }
+
+    /**
+     * Constructs a half-open rectangle `[x0, x1) x [y0, y1)`.
+     *
+     * @param x0 inclusive left coordinate
+     * @param y0 inclusive top coordinate
+     * @param x1 exclusive right coordinate
+     * @param y1 exclusive bottom coordinate
+     */
+    construct(i32 x0, i32 y0, i32 x1, i32 y1) {
+        self.x0 = x0;
+        self.y0 = y0;
+        self.x1 = x1;
+        self.y1 = y1;
+    }
+
+    /**
+     * Returns true when the rectangle has zero or negative area.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self rectangle instance
+     * @return true when `x1 <= x0` or `y1 <= y0`
+     */
+    #hotcode
+    bool isEmpty(self) {
+        return self.x1 <= self.x0 || self.y1 <= self.y0;
+    }
+
+    /**
+     * Returns the non-negative width of the rectangle in native pixels.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self rectangle instance
+     * @return width in pixels, or 0 when empty
+     */
+    #hotcode
+    u32 width(self) {
+        if (self.x1 <= self.x0) {
+            return (u32) 0;
+        }
+        return (u32) (self.x1 - self.x0);
+    }
+
+    /**
+     * Returns the non-negative height of the rectangle in native pixels.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self rectangle instance
+     * @return height in pixels, or 0 when empty
+     */
+    #hotcode
+    u32 height(self) {
+        if (self.y1 <= self.y0) {
+            return (u32) 0;
+        }
+        return (u32) (self.y1 - self.y0);
+    }
+
+    /**
+     * Computes the intersection of two rectangles, returning an empty rectangle if disjoint.
+     *
+     * Allocates a new `Rectangle` in the active arena; caller must `deconstruct(...)` it.
+     *
+     * @param a first rectangle
+     * @param b second rectangle
+     * @return newly allocated intersection rectangle
+     */
+    Rectangle intersect(Rectangle a, Rectangle b) {
+        if (a == null || b == null) {
+            return Rectangle(0, 0, 0, 0);
+        }
+        i32 ix0 = a.x0 > b.x0 ? a.x0 : b.x0;
+        i32 iy0 = a.y0 > b.y0 ? a.y0 : b.y0;
+        i32 ix1 = a.x1 < b.x1 ? a.x1 : b.x1;
+        i32 iy1 = a.y1 < b.y1 ? a.y1 : b.y1;
+        if (ix1 <= ix0 || iy1 <= iy0) {
+            return Rectangle(0, 0, 0, 0);
+        }
+        return Rectangle(ix0, iy0, ix1, iy1);
+    }
+}

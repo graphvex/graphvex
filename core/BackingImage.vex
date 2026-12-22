@@ -1,0 +1,212 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.cpu
+
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.PixelFormat
+#import vex.graphics.Image
+
+/**
+ * OS-backed zero-copy image (`IOSurface` on macOS, aligned CPU fallback elsewhere)
+ * inheriting `Image`.
+ *
+ * Use `BackingImage` when an image must cross process/compositor boundaries or bind
+ * zero-copy into Metal as a bindless texture. Supports arbitrary non-power-of-two
+ * (NPOT) dimensions and any orientation (portrait, landscape, square) via 16-byte
+ * aligned row strides without warping or resizing.
+ *
+ * Memory & `#hotcode`: `construct` allocates the OS backing and CPU staging pixels
+ * (not `#hotcode`-safe). Always call `BackingImage.close(img)` before `deconstruct(img)`.
+ *
+ * Example:
+ * ```vex
+ * BackingImage img = BackingImage(37, 83);
+ * Image.setPixel(img, 0, 0, 255, 64, 0, 255);
+ * BackingImage.syncToBacking(img);
+ * u32 slot = BackingImage.registerGpu(img);
+ * BackingImage.close(img);
+ * deconstruct(img);
+ * ```
+ *
+ * @field backingHandle   opaque native OS backing handle (`IOSurface`)
+ * @field backingStride   16-byte aligned row stride reported by the OS backing
+ * @field allocationBytes allocated CPU staging pixel footprint in bytes
+ * @see vex.graphics.Image
+ * @see vex.graphics.cpu.GraphicsImage
+ * @see vex.graphics.GraphicsDevice
+ */
+class BackingImage : Image {
+    struct {
+        u64 backingHandle,
+        u32 backingStride,
+        bytes allocationBytes
+    }
+
+    /**
+     * Constructs an empty, zero-dimension `BackingImage`.
+     */
+    construct() {
+        self.width = (u32) 0;
+        self.height = (u32) 0;
+        self.strideBytes = (u32) 0;
+        self.bindlessSlot = (u32) 0;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.kind = Image.KIND_NONE;
+        self.flags = Image.FLAG_NONE;
+        self.pixels = Array<u8>((bytes) 4);
+        self.backingHandle = (u64) 0;
+        self.backingStride = (u32) 0;
+        self.allocationBytes = (bytes) 4;
+    }
+
+    /**
+     * Constructs an owned RGBA8_UNORM `BackingImage` of arbitrary `width x height` pixels.
+     *
+     * Allocates an OS `IOSurface` (with aligned stride) plus an owned staging buffer.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     */
+    construct(u32 width, u32 height) {
+        self.width = width;
+        self.height = height;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.strideBytes = width * (u32) 4;
+        self.bindlessSlot = (u32) 0;
+        self.kind = Image.KIND_BACKING;
+        self.flags = Image.FLAG_OWNED;
+        self.backingHandle = GraphicsDevice.createRawBacking(width, height, (u32) 4);
+        self.backingStride = GraphicsDevice.rawBackingStride(self.backingHandle);
+        bytes total = ((bytes) self.strideBytes) * ((bytes) height);
+        self.pixels = Array<u8>(total);
+        self.allocationBytes = total;
+    }
+
+    /**
+     * Returns true when this image owns a live OS backing handle.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self backing image instance
+     * @return true when backed by a live OS handle
+     */
+    #hotcode
+    bool hasBacking(self) {
+        return self.backingHandle != (u64) 0;
+    }
+
+    /**
+     * Uploads CPU staging pixels into the OS backing (`IOSurface`).
+     *
+     * @param self backing image instance
+     * @return true on success
+     */
+    bool syncToBacking(self) {
+        if (self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+            return false;
+        }
+        u8[] view = Array.view(self.pixels);
+        return GraphicsDevice.uploadRawBacking(self.backingHandle, view, (bytes) self.strideBytes);
+    }
+
+    /**
+     * Reads pixels back from the OS backing (`IOSurface`) into CPU staging pixels.
+     *
+     * @param self backing image instance
+     * @return true on success
+     */
+    bool syncFromBacking(self) {
+        if (self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+            return false;
+        }
+        u8[] view = Array.view(self.pixels);
+        return GraphicsDevice.readRawBacking(self.backingHandle, view, (bytes) self.strideBytes);
+    }
+
+    /**
+     * Zero-copy registers this `BackingImage` into the runtime bindless texture table.
+     *
+     * Syncs staging pixels into the OS backing first, then registers or replaces
+     * `self.bindlessSlot`.
+     *
+     * @param self backing image instance
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerGpu(self) {
+        if (self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+            return (u32) 0;
+        }
+        if (!BackingImage.syncToBacking(self)) {
+            return (u32) 0;
+        }
+        if (self.bindlessSlot != (u32) 0) {
+            if (!GraphicsDevice.replaceBacking(self.bindlessSlot, self.backingHandle, self.width, self.height, self.format)) {
+                return (u32) 0;
+            }
+            return self.bindlessSlot;
+        }
+        u32 slot = GraphicsDevice.registerBacking(self.backingHandle, self.width, self.height, self.format);
+        self.bindlessSlot = slot;
+        return slot;
+    }
+
+    /**
+     * Atomically swaps this `BackingImage` into an existing bindless slot (`slot > 0`),
+     * replacing whatever texture previously occupied that slot (arbitrary size/orientation).
+     *
+     * @param self backing image instance
+     * @param slot target bindless slot (> 0)
+     * @return true on success
+     */
+    bool swapIntoSlot(self, u32 slot) {
+        if (slot == (u32) 0 || self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+            return false;
+        }
+        if (!BackingImage.syncToBacking(self)) {
+            return false;
+        }
+        bool ok = GraphicsDevice.replaceBacking(slot, self.backingHandle, self.width, self.height, self.format);
+        if (ok) {
+            self.bindlessSlot = slot;
+        }
+        return ok;
+    }
+
+    /**
+     * Releases any registered bindless slot, the native OS backing handle, and CPU staging pixels.
+     *
+     * Call before `deconstruct(img)`.
+     *
+     * @param self backing image instance
+     */
+    #override
+    fn close(self) {
+        if (self.bindlessSlot != (u32) 0) {
+            GraphicsDevice.unregister(self.bindlessSlot);
+            self.bindlessSlot = (u32) 0;
+        }
+        if (self.backingHandle != (u64) 0) {
+            GraphicsDevice.freeRawBacking(self.backingHandle);
+            self.backingHandle = (u64) 0;
+        }
+        self.backingStride = (u32) 0;
+        self.allocationBytes = (bytes) 0;
+        Image.close(self);
+    }
+}
