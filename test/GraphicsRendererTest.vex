@@ -19,6 +19,7 @@
 #package vex.graphics.test
 
 #import vex.graphics.FragmentCompute
+#import vex.graphics.FragmentFunction
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.GraphicsImage
 #import vex.graphics.GraphicsRenderer
@@ -28,17 +29,19 @@
 #import vex.lang.Console
 
 /**
- * End-to-end verification suite for `GraphicsRenderer`, `VertexCompute`, `FragmentCompute`,
- * `GraphicsImage.scissor`, bounded `GraphicsRenderer.render(...)`, and single-writer alias
- * protection.
+ * End-to-end verification suite for `GraphicsRenderer`, `VertexCompute`, `FragmentFunction`,
+ * `FragmentCompute`, `GraphicsImage.scissor`, bounded `GraphicsRenderer.render(...)`, and
+ * single-writer alias protection.
  *
  * Exercises:
- * - 1 `#discrete` vertex function (`vec3<f32>` auto-promoted with `w = 1.0f`) feeding 3
- *   independent `#discrete` fragment functions (`mousePick`, `specular`, `normals`) in one
- *   hardware MRT render pass.
+ * - 1 `#discrete` vertex function (`VertexCompute(fn)`) returning `vec3<f32>` (auto-promoted
+ *   with `w = 1.0f`) feeding 3 independent `#discrete` `FragmentFunction` targets (`mousePick`,
+ *   `specular` with explicit `BLEND_ADDITIVE`, `normals`) bundled in one `FragmentCompute(...)`
+ *   hardware MRT pass.
  * - Bounded rendering via `GraphicsRenderer.render(3, x, y, w, h)` and `render(3, rect<u32>)`.
  * - `GraphicsImage.scissor` region copy between two `GraphicsImage` instances.
- * - Single-writer alias rejection when the same `GraphicsImage` is bound twice in one pass.
+ * - Single-writer alias rejection when the same `GraphicsImage` is bound twice in one
+ *   `FragmentCompute` pass.
  *
  * Scope and Limitations:
  * - GPU draw execution runs when `GraphicsDevice.isMetalAvailable()` is true; on headless or
@@ -46,6 +49,7 @@
  *
  * @see vex.graphics.GraphicsRenderer
  * @see vex.graphics.VertexCompute
+ * @see vex.graphics.FragmentFunction
  * @see vex.graphics.FragmentCompute
  * @see vex.graphics.GraphicsImage
  */
@@ -105,13 +109,14 @@ class GraphicsRendererTest {
         GraphicsImage normImg = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
         GraphicsImage dstImg = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
 
-        VertexCompute vert = VertexCompute.fromDiscrete(GraphicsRendererTest::fullscreenTri);
-        FragmentCompute fPick = FragmentCompute.fromDiscrete(pickImg, GraphicsRendererTest::mousePick);
-        FragmentCompute fSpec = FragmentCompute.fromDiscrete(specImg, GraphicsRendererTest::specular);
-        FragmentCompute fNorm = FragmentCompute.fromDiscrete(normImg, GraphicsRendererTest::normals);
+        VertexCompute vert = VertexCompute(GraphicsRendererTest::fullscreenTri);
+        FragmentFunction fPick = FragmentFunction(pickImg, GraphicsRendererTest::mousePick);
+        FragmentFunction fSpec = FragmentFunction(specImg, GraphicsRendererTest::specular, FragmentFunction.BLEND_ADDITIVE);
+        FragmentFunction fNorm = FragmentFunction(normImg, GraphicsRendererTest::normals);
+        FragmentCompute frag = FragmentCompute(fPick, fSpec, fNorm);
 
         GraphicsRenderer.setVertexCompute(vert);
-        GraphicsRenderer.setFragmentCompute(fPick, fSpec, fNorm);
+        GraphicsRenderer.setFragmentCompute(frag);
         bool mrtOk = GraphicsRenderer.render(3);
 
         rect<u32> clipBounds = Rect<u32>(8, 8, 32, 32);
@@ -120,8 +125,9 @@ class GraphicsRendererTest {
 
         bool scissorOk = GraphicsImage.scissor(pickImg, dstImg, 0, 0, 32, 32, 16, 16);
 
-        FragmentCompute fAlias = FragmentCompute.fromDiscrete(pickImg, GraphicsRendererTest::specular);
-        GraphicsRenderer.setFragmentCompute(fPick, fAlias);
+        FragmentFunction fAlias = FragmentFunction(pickImg, GraphicsRendererTest::specular);
+        FragmentCompute aliasFrag = FragmentCompute(fPick, fAlias);
+        GraphicsRenderer.setFragmentCompute(aliasFrag);
         bool aliasRejected = !GraphicsRenderer.render(3);
 
         Console.print("mrtOk=", mrtOk, " boundedOk=", boundedOk, " boundedCoordsOk=", boundedCoordsOk,
@@ -130,6 +136,8 @@ class GraphicsRendererTest {
 
         GraphicsRenderer.resetState();
         GraphicsRenderer.clearPipelineCache();
+        aliasFrag.close();
+        frag.close();
         fAlias.close();
         fNorm.close();
         fSpec.close();
@@ -139,6 +147,8 @@ class GraphicsRendererTest {
         normImg.close();
         specImg.close();
         pickImg.close();
+        deconstruct(aliasFrag);
+        deconstruct(frag);
         deconstruct(fAlias);
         deconstruct(fNorm);
         deconstruct(fSpec);
