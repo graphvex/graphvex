@@ -1,0 +1,477 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.GraphicsDevice
+#import vex.graphics.PixelFormat
+#import vex.graphics.Raster
+
+/**
+ * Concrete paged CPU RAM / SSD 2D image backed by `vex.graphics.Raster`.
+ *
+ * Use `Image` for decoded files (`ImageIO.readImage`), procedural CPU pixel buffers,
+ * zero-copy rectangular sub-views (`Image.view(img, x, y, w, h)`), and staging uploads
+ * to `GraphicsImage(img)`. For GPU-resident virtual textures and `#discrete` shader
+ * sampling, use `vex.graphics.GraphicsImage`; for OS-handled shared RAM backings, use
+ * `vex.graphics.backing.BackingImage`.
+ *
+ * How it works:
+ * - Composes a concrete `Raster data` holding the pixel buffer, row stride, format, and
+ *   sub-view `bounds`, while mirroring `width`, `height`, `strideBytes`, and `format`
+ *   for O(1) direct field reads.
+ * - Zero-copy sub-views (`view(x, y, w, h)` or `view(region)`) wrap `Raster.view(self.data, ...)`
+ *   with zero pixel allocation or copying.
+ *
+ * Memory, Ownership & `#hotcode`: `construct(w, h)` allocates CPU pixel memory inside
+ * `Raster` (not `#hotcode`-safe). `isValid`, `isSubView`, `byteSize`, `originX`,
+ * `originY`, `regionBounds`, `pixelView`, `getPixel`, `setPixel`, `getColor`, `setColor`,
+ * `clear`, and `scissor` perform zero allocations (`#hotcode`-safe). Call `Image.close(img)`
+ * when finished; closing a sub-view leaves the parent image intact.
+ *
+ * Scope and Limitations:
+ * - Pixel helpers operate on 4-byte-per-pixel RGBA8/BGRA8 layouts; out-of-bounds
+ *   coordinates fail safe (`0` / no-op).
+ * - A sub-view borrows its parent's `Raster` slice; close sub-views before closing the parent.
+ *
+ * Example:
+ * ```vex
+ * Image img = Image(64, 64);
+ * Image.setColor(img, 4, 4, color(1.0f, 0.5f, 0.0f, 1.0f));
+ * Image tile = Image.view(img, 4, 4, 16, 16);
+ * color c = Image.getColor(tile, 0, 0);
+ * Image.close(tile);
+ * Image.close(img);
+ * ```
+ *
+ * @field data         backing `Raster` owning or borrowing the 2D pixel bytes
+ * @field width        logical image width in pixels
+ * @field height       logical image height in pixels
+ * @field strideBytes  row stride in bytes of the backing `Raster`
+ * @field format       pixel storage layout (`PixelFormat`)
+ * @field bindlessSlot active bindless GPU texture slot (0 = unregistered)
+ * @field kind         raster kind discriminator (`Raster.KIND_IMAGE`)
+ * @see vex.graphics.Raster
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.backing.BackingImage
+ * @see vex.graphics.image.ImageIO
+ */
+class Image {
+    struct {
+        Raster data,
+        u32 width,
+        u32 height,
+        u32 strideBytes,
+        PixelFormat format,
+        u32 bindlessSlot,
+        u32 kind
+    }
+
+    private fn syncFromRaster(self, Raster r) {
+        self.data = r;
+        if (r && Raster.isValid(r)) {
+            self.width = r.width;
+            self.height = r.height;
+            self.strideBytes = r.strideBytes;
+            self.format = r.format;
+            self.kind = Raster.KIND_IMAGE;
+        } else {
+            self.width = 0;
+            self.height = 0;
+            self.strideBytes = 0;
+            self.format = PixelFormat.RGBA8_UNORM;
+            self.kind = Raster.KIND_NONE;
+        }
+        self.bindlessSlot = 0;
+    }
+
+    /**
+     * Constructs an empty, zero-dimension `Image`.
+     */
+    construct() {
+        syncFromRaster(self, Raster());
+    }
+
+    /**
+     * Constructs an owned RGBA8_UNORM paged CPU `Image` of `width x height` pixels.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     */
+    construct(u32 width, u32 height) {
+        syncFromRaster(self, Raster(width, height, PixelFormat.RGBA8_UNORM));
+    }
+
+    /**
+     * Constructs an owned paged CPU `Image` of `width x height` pixels with an explicit `PixelFormat`.
+     *
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     * @param format pixel storage layout (`PixelFormat`)
+     */
+    construct(u32 width, u32 height, PixelFormat format) {
+        syncFromRaster(self, Raster(width, height, format));
+    }
+
+    /**
+     * Wraps an existing `Raster` (root or sub-view) in an `Image` handle.
+     *
+     * @param backing existing `Raster`
+     */
+    construct(Raster backing) {
+        syncFromRaster(self, backing);
+    }
+
+    /**
+     * Returns the underlying `Raster` data container.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return underlying `Raster`
+     */
+    #hotcode
+    Raster raster(self) {
+        return self.data;
+    }
+
+    /**
+     * Returns true when this image has non-zero dimensions and a valid backing `Raster`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return true when valid
+     */
+    #hotcode
+    bool isValid(self) {
+        return self.data && Raster.isValid(self.data);
+    }
+
+    /**
+     * Returns true when this image is a zero-copy sub-view into a parent image.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return true when sub-view
+     */
+    #hotcode
+    bool isSubView(self) {
+        return self.data && Raster.isSubView(self.data);
+    }
+
+    /**
+     * Returns the total byte footprint (`strideBytes * height`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return total byte count
+     */
+    #hotcode
+    bytes byteSize(self) {
+        if (!self.data) return 0;
+        return Raster.byteSize(self.data);
+    }
+
+    /**
+     * Returns the X origin in pixels within the root raster (`0` for root images).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return sub-view origin X
+     */
+    #hotcode
+    u32 originX(self) {
+        if (!self.data) return 0;
+        return Raster.originX(self.data);
+    }
+
+    /**
+     * Returns the Y origin in pixels within the root raster (`0` for root images).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return sub-view origin Y
+     */
+    #hotcode
+    u32 originY(self) {
+        if (!self.data) return 0;
+        return Raster.originY(self.data);
+    }
+
+    /**
+     * Returns the pixel region rectangle `(x, y, w, h)` covered by this image.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return region rectangle
+     */
+    #hotcode
+    rect<u32> regionBounds(self) {
+        if (!self.data) return Rect<u32>(0, 0, 0, 0);
+        return Raster.regionBounds(self.data);
+    }
+
+    /**
+     * Creates a zero-copy rectangular sub-view `(x, y, w, h)` into this `Image`.
+     *
+     * @param self source image
+     * @param x    sub-view origin X relative to this image
+     * @param y    sub-view origin Y relative to this image
+     * @param w    sub-view width in pixels
+     * @param h    sub-view height in pixels
+     * @return non-owning sub-view `Image`
+     */
+    Image view(self, u32 x, u32 y, u32 w, u32 h) {
+        if (!self.data) return Image();
+        Raster sub = Raster.view(self.data, x, y, w, h);
+        return Image(sub);
+    }
+
+    /**
+     * Creates a zero-copy sub-view for `region` inside this `Image`.
+     *
+     * @param self   source image
+     * @param region sub-view rectangle `(x, y, w, h)`
+     * @return non-owning sub-view `Image`
+     */
+    #overload
+    Image view(self, rect<u32> region) {
+        return Image.view(self, region.x, region.y, region.w, region.h);
+    }
+
+    /**
+     * Returns a non-owning `u8[]` view over the image's backing pixel buffer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return borrowed pixel byte slice
+     */
+    #hotcode
+    u8[] pixelView(self) {
+        return Raster.pixelView(self.data);
+    }
+
+    /**
+     * Writes an RGBA8 pixel at `(x, y)` (top-down origin, relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @param r    red channel (0..255)
+     * @param g    green channel (0..255)
+     * @param b    blue channel (0..255)
+     * @param a    alpha channel (0..255)
+     */
+    #hotcode
+    fn setPixel(self, u32 x, u32 y, u8 r, u8 g, u8 b, u8 a) {
+        if (!self.data) return;
+        Raster.setPixel(self.data, x, y, r, g, b, a);
+    }
+
+    /**
+     * Reads the packed `0xRRGGBBAA` pixel at `(x, y)` (top-down origin, relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @return packed `0xRRGGBBAA` value, or `0` if out of bounds
+     */
+    #hotcode
+    u32 getPixel(self, u32 x, u32 y) {
+        if (!self.data) return 0;
+        return Raster.getPixel(self.data, x, y);
+    }
+
+    /**
+     * Reads the normalized linear RGBA `color` at `(x, y)` (relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @return normalized `color(r, g, b, a)` in `[0.0f, 1.0f]`
+     */
+    #hotcode
+    color getColor(self, u32 x, u32 y) {
+        if (!self.data) return color(0.0f, 0.0f, 0.0f, 0.0f);
+        return Raster.getColor(self.data, x, y);
+    }
+
+    /**
+     * Writes a normalized RGBA `color` at `(x, y)` (relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @param c    normalized `color(r, g, b, a)` in `[0.0f, 1.0f]`
+     */
+    #hotcode
+    fn setColor(self, u32 x, u32 y, color c) {
+        if (!self.data) return;
+        Raster.setColor(self.data, x, y, c);
+    }
+
+    /**
+     * Fills the entire RGBA8 image (or active sub-view region) with a packed `0xRRGGBBAA` color.
+     *
+     * O(width * height) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      image instance
+     * @param clearRgba packed `0xRRGGBBAA` color
+     */
+    #hotcode
+    fn clear(self, u32 clearRgba) {
+        if (!self.data) return;
+        Raster.clear(self.data, clearRgba);
+    }
+
+    /**
+     * Copies `srcRect` from this `Image` into `dst` at `(dstX, dstY)`.
+     *
+     * @param self    source image
+     * @param dst     destination image
+     * @param srcRect source pixel rectangle `(x, y, w, h)`
+     * @param dstX    destination origin X in pixels
+     * @param dstY    destination origin Y in pixels
+     * @return true when at least one pixel was copied
+     */
+    #hotcode
+    bool scissor(self, Image dst, rect<u32> srcRect, u32 dstX, u32 dstY) {
+        if (!self.data || !dst || !dst.data) return false;
+        return Raster.scissor(self.data, dst.data, srcRect, dstX, dstY);
+    }
+
+    /**
+     * Copies a rectangular pixel region `(srcX, srcY, w, h)` from this `Image` into `dst` at `(dstX, dstY)`.
+     *
+     * @param self source image
+     * @param dst  destination image
+     * @param srcX source origin X in pixels
+     * @param srcY source origin Y in pixels
+     * @param w    region width in pixels
+     * @param h    region height in pixels
+     * @param dstX destination origin X in pixels
+     * @param dstY destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    #overload
+    #hotcode
+    bool scissor(self, Image dst, u32 srcX, u32 srcY, u32 w, u32 h, u32 dstX, u32 dstY) {
+        return Image.scissor(self, dst, Rect<u32>(srcX, srcY, w, h), dstX, dstY);
+    }
+
+    /**
+     * Copies the full overlapping pixel area of this `Image` into `dst` at `(0, 0)`.
+     *
+     * @param self source image
+     * @param dst  destination image
+     * @return true when pixels were copied
+     */
+    #overload
+    #hotcode
+    bool scissor(self, Image dst) {
+        return Image.scissor(self, dst, Rect<u32>(0, 0, self.width, self.height), 0, 0);
+    }
+
+    /**
+     * Registers or updates this image's pixels in the runtime bindless texture table.
+     *
+     * @param self image instance
+     * @return non-zero bindless slot index, or `0` on failure
+     */
+    u32 registerGpu(self) {
+        if (!Image.isValid(self)) return 0;
+        u8[] px = Image.pixelView(self);
+        if (self.bindlessSlot != 0) {
+            if (!GraphicsDevice.replaceRgba(self.bindlessSlot, px, self.width, self.height, (bytes) self.strideBytes, self.format)) {
+                return 0;
+            }
+            return self.bindlessSlot;
+        }
+        u32 slot = GraphicsDevice.registerRgba(px, self.width, self.height, (bytes) self.strideBytes, self.format);
+        self.bindlessSlot = slot;
+        return slot;
+    }
+
+    /**
+     * Atomically swaps this image's pixels into an existing bindless slot (`slot > 0`).
+     *
+     * @param self image instance
+     * @param slot target bindless slot (> 0)
+     * @return true on success
+     */
+    bool swapIntoSlot(self, u32 slot) {
+        if (slot == 0 || !Image.isValid(self)) return false;
+        u8[] px = Image.pixelView(self);
+        bool ok = GraphicsDevice.replaceRgba(slot, px, self.width, self.height, (bytes) self.strideBytes, self.format);
+        if (ok) self.bindlessSlot = slot;
+        return ok;
+    }
+
+    /**
+     * Unregisters this image's bindless GPU slot idempotently.
+     *
+     * @param self image instance
+     */
+    fn unregisterGpu(self) {
+        if (self.bindlessSlot != 0) {
+            GraphicsDevice.unregister(self.bindlessSlot);
+            self.bindlessSlot = 0;
+        }
+    }
+
+    /**
+     * Releases any registered bindless GPU slot and closes the backing `Raster` idempotently.
+     *
+     * Closing a sub-view leaves the parent image's buffer intact.
+     *
+     * @param self image instance
+     * @return true when a live image was closed, false if already closed
+     */
+    bool close(self) {
+        if (self.kind == Raster.KIND_NONE && self.width == 0 && self.height == 0) {
+            return false;
+        }
+        if (self.bindlessSlot != 0) {
+            GraphicsDevice.unregister(self.bindlessSlot);
+            self.bindlessSlot = 0;
+        }
+        if (self.data) {
+            Raster.close(self.data);
+        }
+        self.width = 0;
+        self.height = 0;
+        self.strideBytes = 0;
+        self.kind = Raster.KIND_NONE;
+        return true;
+    }
+}

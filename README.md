@@ -3,7 +3,7 @@
 First-class GPU graphics, 2D image backing, raw `IOSurface` presentation, and `#discrete` MRT rendering for Vex under the `vex.graphics.*` namespace.
 
 ```bash
-python3 tools/vexlang lint library/graphvex/GraphicsRenderer.vex library/graphvex/test/GraphicsRendererTest.vex
+python3 tools/vexlang lint library/graphvex/VertexCompute.vex library/graphvex/FragmentFunction.vex library/graphvex/FragmentCompute.vex library/graphvex/GraphicsRenderer.vex library/graphvex/test/GraphicsRendererTest.vex
 python3 tools/vexlang check library/graphvex/test/GraphicsRendererTest.vex
 ```
 
@@ -19,24 +19,27 @@ All files in this repository declare `#package vex.graphics.*` and compile into 
 
 | File | Role |
 | --- | --- |
+| `Raster.vex` | Concrete 2D pixel data + metadata container (`width`, `height`, `strideBytes`, `format`, `bounds`, `array<u8> pixels`, `u8[] viewSlice`) with zero-copy `view`, `scissor`, `getPixel`/`setPixel`, `getColor`/`setColor`, and `clear`. |
+| `Image.vex` | Concrete paged CPU/SSD image composing `Raster data` + GPU bindless slot hooks, delegating zero-copy `view`, `scissor`, and pixel/color access. |
 | `GraphicsDevice.vex` | Process-wide singleton (`GraphicsDevice.shared()`) owning one GPU device and one command queue per process. |
 | `GraphicsBuffer.vex` | Typed GPU buffer (`Storage`, `Vertex`, `Index`, `Uniform`) with upload/readback and explicit `deconstruct`. |
-| `GraphicsImage.vex` | Renderable, sampleable, scissorable 2D GPU image backed by `BackingImage`. Owns `scissor(...)` and `scissorToSurface(...)`. |
+| `GraphicsImage.vex` | Concrete GPU virtual image backed by `BackingImage` + `virtual<array<u8>> gpuPixels`, zero-copy `view` with generational slot validation, `Image` round-trip (`construct(Image)` / `toImage()`), `scissor(...)`, `scissorToSurface(...)`, and dual CPU/`#discrete` `getColor(x, y)` + `sample(u, v)`. |
 | `GraphicsSurface.vex` | Window-attached presentation target backed by `BackingSurface` (ping-pong `IOSurface`, no `CAMetalLayer`, no swapchain). Paired with `Window` inside `vex.darling.frame.Frame`. |
 | `GraphicsCompute.vex` | General-purpose `#discrete` compute dispatch. |
-| `VertexCompute.vex` | Compiled `#discrete` vertex stage handle (`vec3<f32>` auto-promotes with `w = 1.0f`; integer/bool/enum varyings get `[[flat]]`). |
-| `FragmentCompute.vex` | Pairs a target `GraphicsImage` directly with a `#discrete` fragment function (`FragmentCompute.fromDiscrete(image, fn)`). |
-| `GraphicsRenderer.vex` | Static utility renderer with a `SpinLock`-guarded 64-entry PSO cache, 1-vertex to N-fragment single-pass MRT merging (`_vex_mrt_frag`, up to 8 targets), single-writer alias rejection, and bounded `render(...)` / `renderInstanced(...)` overloads. |
+| `VertexCompute.vex` | First-class `#discrete` vertex stage (`VertexCompute(fn)` for general or `mat4 mvp`-projected `#discrete` functions; `vec3<f32>` auto-promotes with `w = 1.0f`; zero raw shader strings). |
+| `FragmentFunction.vex` | Pairs one target `GraphicsImage` with one `#discrete` fragment function and optional `blendMode` (`FragmentFunction(image, fn[, blendMode])`). |
+| `FragmentCompute.vex` | Bundles 1 to 8 `FragmentFunction` targets (`FragmentCompute(f0, f1, ...)`) into a single hardware MRT fragment stage. |
+| `GraphicsRenderer.vex` | Static utility renderer with a `SpinLock`-guarded 64-entry PSO cache, `setVertexCompute(vert)` / `setFragmentCompute(frag)` single-pass MRT merging (`_vex_mrt_frag`, up to 8 targets), `setFragmentTexture(slot, image)` / `clearFragmentTextures()` fragment texture binding, single-writer alias rejection, and bounded `render(...)` / `renderInstanced(...)` overloads. |
 | `Window.vex` | OS window wrapper migrated off `CAMetalLayer` onto plain `CALayer` + `BackingSurface`. |
 | `Color.vex`, `PixelFormat.vex`, `GraphicsBackend.vex` | Color math, pixel format enum, and backend selector (`Auto`, `Metal`, `Vulkan`, `Cpu`). |
 
 ### Internal & Supporting Directories
 
-- `backing/` (`vex.graphics.backing`): `BackingImage` (contiguous 1024-slot dense table, `MTLStorageModeShared` = `0`, `usage = 7`, GPU blit / CPU fallback `scissor`) and `BackingSurface` (ping-pong `IOSurfaceRef` on plain `CALayer` with `kCAGravityTopLeft`, exact `backingScaleFactor`, disabled implicit actions, and synchronous `CATransaction` + `flush` on every resize step).
-- `native/` (`vex.graphics.native`): `Metal.vex` -- pure Vex Objective-C runtime bridge (`vex.lang.ObjC`) for Metal device/queue, `IOSurface`, blit scissor, and MRT render pipeline/pass encoding.
+- `backing/` (`vex.graphics.backing`): `BackingImage` (OS-handled RAM/IOSurface/Vulkan backing: contiguous 1024-slot dense table, `MTLStorageModeShared` = `0`, `usage = 7`, GPU blit / CPU fallback `scissor`) and `BackingSurface` (ping-pong `IOSurfaceRef` on plain `CALayer` with `kCAGravityTopLeft`, exact `backingScaleFactor`, disabled implicit actions, and synchronous `CATransaction` + `flush` on every resize step).
+- `native/` (`vex.graphics.native`): `Metal.vex` -- pure Vex Objective-C runtime bridge (`vex.lang.ObjC`) for Metal device/queue, `IOSurface`, blit scissor, and MRT render pipeline/pass encoding (including fragment texture slot binding).
 - `shader/` (`vex.graphics.shader`): Shader IR, validation, and frontend/backend utilities (`Msl`, `Glsl`, `Hlsl`, `Wgsl`, `Spirv`, `Discrete`).
-- `core/`, `image/`: Migrated higher-level image/surface helpers and `ImageIO.vex`.
-- `test/`, `tests/`: `GraphicsRendererTest.vex` (1-vertex to 3-fragment MRT, bounded `render`, `GraphicsImage.scissor`, alias rejection) plus migrated `FireTest.vex` and `StormTest.vex`.
+- `core/`, `image/`: Migrated higher-level surface helpers and `ImageIO.vex` (`read`/`write` for `GraphicsImage`, `readImage`/`writeImage` for `Image`).
+- `test/`, `tests/`: `GraphicsRendererTest.vex` (1-vertex to 3-fragment MRT, bounded `render`, `GraphicsImage.scissor`, alias rejection), `test/raster/RasterImageTest.vex` (`Raster`/`Image`/`GraphicsImage` zero-copy views + `#discrete` AIR texture read/sample), plus migrated `FireTest.vex` and `StormTest.vex`.
 
 ## Future Work
 
@@ -44,7 +47,8 @@ All files in this repository declare `#package vex.graphics.*` and compile into 
 
 - **`datamosh` -> `vex.graphics.video`**: Hardware video decode/stream frame handoff landing directly into `BackingImage` / `IOSurface` so video frames bind straight into `GraphicsRenderer` and `GraphicsImage.scissor` with zero CPU copy.
 - **`ramon` -> `vex.physics`**: Independent physics package (springs, scroll physics, motion, collision) kept separate from GPU/Metal state so both UI (`vex.darling`) and 2D/3D scenes can import it directly.
-- **UI & scene layers**: Continued Vex ports for `vex.darling`, compositor, and `meld` on top of `GraphicsImage`, `GraphicsSurface`, and `GraphicsRenderer`.
+- **`meld` -> `vex.graphics.scene`**: Scene graph, lights, cameras, materials, and meshes built above `vex.graphics` so 3D/scene rendering stays decoupled from the core GPU device and MRT layer.
+- **UI layer**: Continued Vex ports for `vex.darling` and compositor on top of `GraphicsImage`, `GraphicsSurface`, and `GraphicsRenderer`.
 - **Cross-platform `BackingSurface`**: X11/Wayland/Win32 shared-memory or headless presentation paths matching the macOS `IOSurface` contract without introducing a swapchain abstraction.
 
 ## Scope and Limitations

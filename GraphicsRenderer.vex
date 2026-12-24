@@ -19,6 +19,7 @@
 #package vex.graphics
 
 #import vex.graphics.FragmentCompute
+#import vex.graphics.FragmentFunction
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.GraphicsBuffer
 #import vex.graphics.GraphicsDevice
@@ -28,16 +29,17 @@
 #import vex.graphics.VertexCompute
 #import vex.graphics.backing.BackingImage
 #import vex.graphics.native.Metal
+#import vex.lang.String
 #import vex.re.SpinLock
-#import vex.re.StringBuilder
 
 /**
  * Process-wide static GPU render pipeline and single-pass MRT utility (`GraphicsRenderer`).
  *
  * Use `GraphicsRenderer` directly without instantiating it: bind one `VertexCompute` stage
- * and 1 to 8 paired `FragmentCompute` targets (`mousePick`, `specular`, `normals`, color,
- * etc.), then call `GraphicsRenderer.render(...)` to execute all targets in one hardware
- * multiple-render-target (MRT) pass on the shared `GraphicsDevice` command queue.
+ * and one `FragmentCompute` stage (bundling 1 to 8 paired `FragmentFunction` targets such as
+ * `mousePick`, `specular`, `normals`, and color), then call `GraphicsRenderer.render(...)`
+ * to execute all targets in one hardware multiple-render-target (MRT) pass on the shared
+ * `GraphicsDevice` command queue.
  *
  * How it works:
  * - Backed by the process-wide `GraphicsDevice.shared()` (1 `MTLCommandQueue` per process
@@ -45,9 +47,10 @@
  * - Protects its 64-entry compiled render PSO cache with a `SpinLock` keyed by
  *   `(vertexHash, fragmentHashes, attachmentFormats, blendModes, hasBounds)` so steady-state
  *   frames hit the cache in O(1) with zero shader recompilation.
- * - When multiple `FragmentCompute` stages are bound (or bounded rendering is active),
- *   synthesizes a merged MSL MRT fragment entry (`_vex_mrt_frag`) writing `[[color(0..N-1)]]`
- *   and optionally clipping pixels outside the active `bounds` rectangle (`(x, y, w, h)`).
+ * - When `FragmentCompute` holds multiple `FragmentFunction` targets (or bounded rendering
+ *   is active), synthesizes a merged MSL MRT fragment entry (`_vex_mrt_frag`) writing
+ *   `[[color(0..N-1)]]` and optionally clipping pixels outside the active `bounds` rectangle
+ *   (`(x, y, w, h)`).
  * - Acquires `BackingImage.beginWrite` on every bound target before drawing and releases
  *   them via `BackingImage.endWrite` afterward, rejecting aliased duplicate targets cleanly.
  * - Image-to-image and image-to-surface region blits (`scissor`) live on `GraphicsImage`,
@@ -60,7 +63,8 @@
  * `drawCount()` and `pipelineCacheCount()` are O(1) (`#hotcode`-safe).
  *
  * Scope and Limitations:
- * - At most 8 simultaneous `FragmentCompute` attachments per MRT render pass.
+ * - At most 8 simultaneous `FragmentFunction` attachments per MRT render pass (enforced at
+ *   compile time by `FragmentCompute(FragmentFunction...8 targets)`).
  * - At most 7 user vertex/fragment `GraphicsBuffer` slots (`0..6`); fragment slot `7` is
  *   reserved internally for the 16-byte render-bounds uniform buffer.
  * - Render execution currently targets Apple Metal directly; Vulkan render-pass execution
@@ -68,13 +72,18 @@
  *
  * Example:
  * ```vex
+ * VertexCompute vert = VertexCompute(MyShader::fullscreenTri);
+ * FragmentFunction pick = FragmentFunction(pickImg, MyShader::mousePick);
+ * FragmentFunction spec = FragmentFunction(specImg, MyShader::specular, FragmentFunction.BLEND_ADDITIVE);
+ * FragmentCompute frag = FragmentCompute(pick, spec);
  * GraphicsRenderer.setVertexCompute(vert);
- * GraphicsRenderer.setFragmentCompute(pickFrag, specFrag, normFrag);
+ * GraphicsRenderer.setFragmentCompute(frag);
  * GraphicsRenderer.render(3);
  * GraphicsRenderer.render(3, 0, 0, 320, 240);
  * ```
  *
  * @see vex.graphics.VertexCompute
+ * @see vex.graphics.FragmentFunction
  * @see vex.graphics.FragmentCompute
  * @see vex.graphics.GraphicsImage
  * @see vex.graphics.GraphicsSurface
@@ -89,6 +98,11 @@ class GraphicsRenderer {
      * Maximum number of user-bindable vertex or fragment buffer slots (`0..6`; slot 7 reserved).
      */
     #final u32 MAX_USER_BUFFERS = 7;
+
+    /**
+     * Maximum number of fragment texture slots (`0..7`) bindable via `setFragmentTexture`.
+     */
+    #final u32 MAX_FRAGMENT_TEXTURES = 8;
 
     /**
      * Maximum number of compiled render pipelines retained in the process-wide PSO cache.
@@ -128,12 +142,13 @@ class GraphicsRenderer {
     u32 psoNextEvict = 0;
 
     VertexCompute activeVertex;
-    array<FragmentCompute> activeFrags;
-    u32 activeFragCount = 0;
+    FragmentCompute activeFragment;
 
     array<u64> activeVertBufs;
     array<u64> activeFragBufs;
+    array<u64> activeFragTexs;
     u32 activeTopology = 3;
+    string lastErr = "";
 
     bool hasViewport = false;
     u32 vpX = 0;
@@ -148,6 +163,8 @@ class GraphicsRenderer {
     u32 bndH = 0;
 
     u64 boundsBufHandle = 0;
+    u64 paramBufHandle = 0;
+    u32 paramBufCap = 0;
     u64 totalDraws = 0;
 
     private fn ensureStateInit() {
@@ -159,14 +176,16 @@ class GraphicsRenderer {
         psoCount = 0;
         psoNextEvict = 0;
         activeVertex = null;
-        activeFrags = Array((u64) MAX_FRAGMENTS);
-        activeFragCount = 0;
+        activeFragment = null;
         activeVertBufs = Array(8);
         activeFragBufs = Array(8);
+        activeFragTexs = Array(8);
         activeTopology = TOPOLOGY_TRIANGLE;
         hasViewport = false;
         hasBounds = false;
         boundsBufHandle = 0;
+        paramBufHandle = 0;
+        paramBufCap = 0;
         totalDraws = 0;
     }
 
@@ -176,19 +195,21 @@ class GraphicsRenderer {
 
     private u64 computePipelineKey(
         VertexCompute vc,
+        FragmentCompute fc,
         u32 fragCount,
         u32[] formats,
         u32[] blends,
         bool bounded
     ) {
         u64 h = 14695981039346656037;
-        h = mixHash(h, VertexCompute.sourceHash(vc));
+        u64 vertHash = vc ? VertexCompute.sourceHash(vc) : 6216472185349379154;
+        h = mixHash(h, vertHash);
         h = mixHash(h, (u64) fragCount);
         h = mixHash(h, bounded ? 1 : 0);
         for (u32 i : [0, fragCount]) {
             if ((bytes) i < formats.len && (bytes) i < blends.len) {
-                FragmentCompute fc = activeFrags[i];
-                h = mixHash(h, FragmentCompute.sourceHash(fc));
+                FragmentFunction ff = FragmentCompute.targetAt(fc, i);
+                if (ff) h = mixHash(h, FragmentFunction.sourceHash(ff));
                 h = mixHash(h, (u64) formats[i]);
                 h = mixHash(h, (u64) blends[i]);
             }
@@ -233,54 +254,68 @@ class GraphicsRenderer {
         SpinLock.unlock(psoLock);
     }
 
-    private string buildMergedMsl(VertexCompute vc, u32 fragCount, bool bounded) {
-        StringBuilder sb = StringBuilder(2048);
-        StringBuilder.append(sb, VertexCompute.mslSource(vc));
-        StringBuilder.append(sb, "\n");
+    private string buildMergedMsl(VertexCompute vc, FragmentCompute fc, u32 fragCount, bool bounded) {
+        string buf = String.buffer(8192);
+        if (vc) {
+            buf += VertexCompute.mslSource(vc);
+            buf += "\n";
+        } else {
+            buf += "#include <metal_stdlib>\nusing namespace metal;\n";
+            buf += "struct _VexDefaultVertOut { float4 pos [[position]]; };\n";
+            buf += "vertex _VexDefaultVertOut _vex_default_fullscreen_vert(uint vid [[vertex_id]]) {\n";
+            buf += "    _VexDefaultVertOut _o;\n";
+            buf += "    if (vid == 0u) { _o.pos = float4(-1.0f, -1.0f, 0.0f, 1.0f); return _o; }\n";
+            buf += "    if (vid == 1u) { _o.pos = float4(3.0f, -1.0f, 0.0f, 1.0f); return _o; }\n";
+            buf += "    _o.pos = float4(-1.0f, 3.0f, 0.0f, 1.0f);\n";
+            buf += "    return _o;\n";
+            buf += "}\n";
+        }
         for (u32 i : [0, fragCount]) {
-            FragmentCompute fc = activeFrags[i];
-            StringBuilder.append(sb, FragmentCompute.mslSource(fc));
-            StringBuilder.append(sb, "\n");
+            FragmentFunction ff = FragmentCompute.targetAt(fc, i);
+            if (ff) {
+                buf += FragmentFunction.mslSource(ff);
+                buf += "\n";
+            }
         }
         if (fragCount > 1 || bounded) {
-            StringBuilder.append(sb, "struct _VexMrtOut {\n");
+            buf += "struct _VexMrtOut {\n";
             for (u32 i : [0, fragCount]) {
-                StringBuilder.append(sb, "    float4 c");
-                StringBuilder.appendU64(sb, (u64) i);
-                StringBuilder.append(sb, " [[color(");
-                StringBuilder.appendU64(sb, (u64) i);
-                StringBuilder.append(sb, ")]];\n");
+                buf += "    float4 c";
+                String.appendU64(buf, (u64) i);
+                buf += " [[color(";
+                String.appendU64(buf, (u64) i);
+                buf += ")]];\n";
             }
-            StringBuilder.append(sb, "};\n");
-            StringBuilder.append(sb, "fragment _VexMrtOut _vex_mrt_frag(float4 _vex_pos [[position]]");
+            buf += "};\n";
+            buf += "fragment _VexMrtOut _vex_mrt_frag(float4 _vex_pos [[position]]";
             if (bounded) {
-                StringBuilder.append(sb, ", constant uint4& _vex_bounds [[buffer(7)]]");
+                buf += ", constant uint4& _vex_bounds [[buffer(7)]]";
             }
-            StringBuilder.append(sb, ") {\n");
+            buf += ") {\n";
             if (bounded) {
-                StringBuilder.append(sb, "    if (_vex_bounds.z > 0u && _vex_bounds.w > 0u) {\n");
-                StringBuilder.append(sb, "        uint _px = (uint)_vex_pos.x;\n");
-                StringBuilder.append(sb, "        uint _py = (uint)_vex_pos.y;\n");
-                StringBuilder.append(sb, "        if (_px < _vex_bounds.x || _py < _vex_bounds.y || _px >= (_vex_bounds.x + _vex_bounds.z) || _py >= (_vex_bounds.y + _vex_bounds.w)) {\n");
-                StringBuilder.append(sb, "            discard_fragment();\n");
-                StringBuilder.append(sb, "        }\n");
-                StringBuilder.append(sb, "    }\n");
+                buf += "    if (_vex_bounds.z > 0u && _vex_bounds.w > 0u) {\n";
+                buf += "        uint _px = (uint)_vex_pos.x;\n";
+                buf += "        uint _py = (uint)_vex_pos.y;\n";
+                buf += "        if (_px < _vex_bounds.x || _py < _vex_bounds.y || _px >= (_vex_bounds.x + _vex_bounds.z) || _py >= (_vex_bounds.y + _vex_bounds.w)) {\n";
+                buf += "            discard_fragment();\n";
+                buf += "        }\n";
+                buf += "    }\n";
             }
-            StringBuilder.append(sb, "    _VexMrtOut _out;\n");
+            buf += "    _VexMrtOut _out;\n";
             for (u32 i : [0, fragCount]) {
-                FragmentCompute fc = activeFrags[i];
-                StringBuilder.append(sb, "    _out.c");
-                StringBuilder.appendU64(sb, (u64) i);
-                StringBuilder.append(sb, " = ");
-                StringBuilder.append(sb, FragmentCompute.entryName(fc));
-                StringBuilder.append(sb, "_eval(_vex_pos);\n");
+                FragmentFunction ff = FragmentCompute.targetAt(fc, i);
+                if (ff) {
+                    buf += "    _out.c";
+                    String.appendU64(buf, (u64) i);
+                    buf += " = ";
+                    buf += FragmentFunction.entryName(ff);
+                    buf += "_eval(_vex_pos);\n";
+                }
             }
-            StringBuilder.append(sb, "    return _out;\n");
-            StringBuilder.append(sb, "}\n");
+            buf += "    return _out;\n";
+            buf += "}\n";
         }
-        string out = StringBuilder.toString(sb);
-        deconstruct(sb);
-        return out;
+        return buf;
     }
 
     private u64 ensureBoundsBuffer(u64 devHandle, u32 x, u32 y, u32 w, u32 h) {
@@ -306,8 +341,44 @@ class GraphicsRenderer {
         raw[14] = (u8) ((h >> 16) & 255);
         raw[15] = (u8) ((h >> 24) & 255);
         Metal.bufferWrite(boundsBufHandle, 0, raw.view(), 0, 16);
-        deconstruct(raw);
         return boundsBufHandle;
+    }
+
+    private string buildVertexOnlyMsl(VertexCompute vc) {
+        if (vc) return VertexCompute.mslSource(vc);
+        string buf = String.buffer(512);
+        buf += "#include <metal_stdlib>\nusing namespace metal;\n";
+        buf += "struct _VexDefaultVertOut { float4 pos [[position]]; };\n";
+        buf += "vertex _VexDefaultVertOut _vex_default_fullscreen_vert(uint vid [[vertex_id]]) {\n";
+        buf += "    _VexDefaultVertOut _o;\n";
+        buf += "    if (vid == 0u) { _o.pos = float4(-1.0f, -1.0f, 0.0f, 1.0f); return _o; }\n";
+        buf += "    if (vid == 1u) { _o.pos = float4(3.0f, -1.0f, 0.0f, 1.0f); return _o; }\n";
+        buf += "    _o.pos = float4(-1.0f, 3.0f, 0.0f, 1.0f);\n";
+        buf += "    return _o;\n";
+        buf += "}\n";
+        return buf;
+    }
+
+    private u64 ensureParamBuffer(u64 devHandle, u8[] raw, u32 len) {
+        u32 need = len < 16 ? 16 : len;
+        if (paramBufHandle == 0 || paramBufCap < need) {
+            if (paramBufHandle != 0) Metal.bufferFree(paramBufHandle);
+            paramBufHandle = Metal.bufferAlloc(devHandle, (bytes) need);
+            paramBufCap = paramBufHandle != 0 ? need : 0;
+        }
+        if (paramBufHandle == 0) return 0;
+        if (len > 0) Metal.bufferWrite(paramBufHandle, 0, raw, 0, (bytes) len);
+        return paramBufHandle;
+    }
+
+    /**
+     * Returns the diagnostic reason for the most recent failed `render(...)` call,
+     * or an empty string if the last render succeeded.
+     *
+     * @return last render error message
+     */
+    string lastError() {
+        return lastErr;
     }
 
     private bool executeRender(
@@ -321,20 +392,33 @@ class GraphicsRenderer {
         u32 rh
     ) {
         ensureStateInit();
-        if (!activeVertex || !VertexCompute.isOpen(activeVertex)) return false;
-        if (activeFragCount == 0 || vertexCount == 0 || instanceCount == 0) return false;
+        lastErr = "";
+        if (activeVertex && !VertexCompute.isOpen(activeVertex)) {
+            lastErr = "GraphicsRenderer.render: active VertexCompute is closed";
+            return false;
+        }
+        if (!activeFragment || !FragmentCompute.isOpen(activeFragment)) {
+            lastErr = "GraphicsRenderer.render: active FragmentCompute is null or closed";
+            return false;
+        }
+        u32 count = FragmentCompute.count(activeFragment);
+        if (count == 0 || vertexCount == 0 || instanceCount == 0) {
+            lastErr = "GraphicsRenderer.render: zero fragment targets, vertexCount, or instanceCount";
+            return false;
+        }
 
         GraphicsDevice dev = GraphicsDevice.shared();
         if (!dev || !GraphicsDevice.isOpen(dev)) {
-            if (dev) deconstruct(dev);
+            lastErr = "GraphicsRenderer.render: GraphicsDevice.shared() is not open (GPU unavailable)";
             return false;
         }
         enum backend = GraphicsDevice.backend(dev);
         u64 devHandle = GraphicsDevice.nativeHandle(dev);
-        deconstruct(dev);
-        if (backend != GraphicsBackend.METAL || devHandle == 0) return false;
+        if (backend != GraphicsBackend.METAL || devHandle == 0) {
+            lastErr = "GraphicsRenderer.render: active GraphicsDevice backend is not Metal";
+            return false;
+        }
 
-        u32 count = activeFragCount;
         if (count > MAX_FRAGMENTS) count = MAX_FRAGMENTS;
         array<u64> texHandles = Array(8);
         array<u32> clearRgbas = Array(8);
@@ -346,14 +430,16 @@ class GraphicsRenderer {
         bool valid = true;
 
         for (u32 i : [0, count]) {
-            FragmentCompute fc = activeFrags[i];
-            if (!fc || !FragmentCompute.isOpen(fc)) {
+            FragmentFunction ff = FragmentCompute.targetAt(activeFragment, i);
+            if (!ff || !FragmentFunction.isOpen(ff)) {
+                lastErr = "GraphicsRenderer.render: FragmentFunction target is null or closed";
                 valid = false;
                 break;
             }
-            GraphicsImage img = FragmentCompute.target(fc);
+            GraphicsImage img = FragmentFunction.target(ff);
             BackingImage bk = GraphicsImage.backing(img);
             if (!bk || !BackingImage.beginWrite(bk)) {
+                lastErr = "GraphicsRenderer.render: target BackingImage missing or aliased (single-writer lock rejected)";
                 valid = false;
                 break;
             }
@@ -362,31 +448,53 @@ class GraphicsRenderer {
                 lockedCount = lockedCount + 1;
             }
             texHandles[i] = BackingImage.textureHandle(bk);
-            clearRgbas[i] = FragmentCompute.clearRgba(fc);
-            loadClears[i] = FragmentCompute.loadClear(fc) ? 1 : 0;
+            clearRgbas[i] = FragmentFunction.clearRgba(ff);
+            loadClears[i] = FragmentFunction.loadClear(ff) ? 1 : 0;
             formats[i] = PixelFormat.ordinal(BackingImage.format(bk));
-            blends[i] = FragmentCompute.blendMode(fc);
+            blends[i] = FragmentFunction.blendMode(ff);
         }
 
         bool ok = false;
         if (valid) {
-            u64 key = computePipelineKey(activeVertex, count, formats.view(), blends.view(), bounded);
+            u64 key = computePipelineKey(activeVertex, activeFragment, count, formats.view(), blends.view(), bounded);
             u64 pso = lookupPso(key);
             if (pso == 0) {
-                string merged = buildMergedMsl(activeVertex, count, bounded);
+                FragmentFunction firstFf = FragmentCompute.targetAt(activeFragment, 0);
+                string vertEntry = activeVertex
+                    ? VertexCompute.entryName(activeVertex)
+                    : "_vex_default_fullscreen_vert";
                 string fragEntry = (count > 1 || bounded)
                     ? "_vex_mrt_frag"
-                    : FragmentCompute.entryName(activeFrags[0]);
-                pso = Metal.renderPipelineCreate(
-                    devHandle,
-                    merged,
-                    VertexCompute.entryName(activeVertex),
-                    fragEntry,
-                    formats.view(),
-                    blends.view(),
-                    count
-                );
-                if (pso != 0) storePso(key, pso);
+                    : FragmentFunction.entryName(firstFf);
+                if (count == 1 && !bounded && firstFf && FragmentFunction.hasMetallib(firstFf)) {
+                    string vertMsl = buildVertexOnlyMsl(activeVertex);
+                    pso = Metal.renderPipelineCreateAir(
+                        devHandle,
+                        vertMsl,
+                        vertEntry,
+                        FragmentFunction.metallibData(firstFf),
+                        fragEntry,
+                        formats.view(),
+                        blends.view(),
+                        count
+                    );
+                } else {
+                    string merged = buildMergedMsl(activeVertex, activeFragment, count, bounded);
+                    pso = Metal.renderPipelineCreate(
+                        devHandle,
+                        merged,
+                        vertEntry,
+                        fragEntry,
+                        formats.view(),
+                        blends.view(),
+                        count
+                    );
+                }
+                if (pso != 0) {
+                    storePso(key, pso);
+                } else {
+                    lastErr = Metal.lastRenderError();
+                }
             }
             if (pso != 0) {
                 u32 fbCount = MAX_USER_BUFFERS;
@@ -395,6 +503,15 @@ class GraphicsRenderer {
                     fbCount = 8;
                 } else {
                     activeFragBufs[7] = 0;
+                }
+                u64 savedSlot0 = activeFragBufs[0];
+                FragmentFunction firstFf = FragmentCompute.targetAt(activeFragment, 0);
+                if (firstFf && FragmentFunction.hasParams(firstFf)) {
+                    activeFragBufs[0] = ensureParamBuffer(
+                        devHandle,
+                        FragmentFunction.paramsView(firstFf),
+                        FragmentFunction.paramsLength(firstFf)
+                    );
                 }
                 ok = Metal.renderPassDraw(
                     devHandle,
@@ -407,25 +524,26 @@ class GraphicsRenderer {
                     MAX_USER_BUFFERS,
                     activeFragBufs.view(),
                     fbCount,
+                    activeFragTexs.view(),
+                    MAX_FRAGMENT_TEXTURES,
                     activeTopology,
                     vertexStart,
                     vertexCount,
                     instanceCount,
                     true
                 );
-                if (ok) totalDraws = totalDraws + 1;
+                activeFragBufs[0] = savedSlot0;
+                if (ok) {
+                    totalDraws = totalDraws + 1;
+                } else {
+                    lastErr = Metal.lastRenderError();
+                }
             }
         }
 
         for (u32 i : [0, lockedCount]) {
             if (i < 8) BackingImage.endWrite(lockedBackings[i]);
         }
-        deconstruct(texHandles);
-        deconstruct(clearRgbas);
-        deconstruct(loadClears);
-        deconstruct(formats);
-        deconstruct(blends);
-        deconstruct(lockedBackings);
         return ok;
     }
 
@@ -440,77 +558,13 @@ class GraphicsRenderer {
     }
 
     /**
-     * Binds 1 `FragmentCompute` target for subsequent `render(...)` calls.
+     * Binds the active `FragmentCompute` MRT stage for subsequent `render(...)` calls.
      *
-     * @param f0 attachment 0 (`[[color(0)]]`)
+     * @param frag open `FragmentCompute` bundling 1 to 8 `FragmentFunction` targets
      */
-    fn setFragmentCompute(FragmentCompute f0) {
+    fn setFragmentCompute(FragmentCompute frag) {
         ensureStateInit();
-        activeFrags[0] = f0;
-        activeFragCount = f0 ? 1 : 0;
-    }
-
-    /**
-     * Binds 2 `FragmentCompute` targets for single-pass MRT rendering.
-     *
-     * @param f0 attachment 0 (`[[color(0)]]`)
-     * @param f1 attachment 1 (`[[color(1)]]`)
-     */
-    #overload
-    fn setFragmentCompute(FragmentCompute f0, FragmentCompute f1) {
-        ensureStateInit();
-        activeFrags[0] = f0;
-        activeFrags[1] = f1;
-        activeFragCount = 2;
-    }
-
-    /**
-     * Binds 3 `FragmentCompute` targets for single-pass MRT rendering.
-     *
-     * @param f0 attachment 0 (`[[color(0)]]`)
-     * @param f1 attachment 1 (`[[color(1)]]`)
-     * @param f2 attachment 2 (`[[color(2)]]`)
-     */
-    #overload
-    fn setFragmentCompute(FragmentCompute f0, FragmentCompute f1, FragmentCompute f2) {
-        ensureStateInit();
-        activeFrags[0] = f0;
-        activeFrags[1] = f1;
-        activeFrags[2] = f2;
-        activeFragCount = 3;
-    }
-
-    /**
-     * Binds 4 `FragmentCompute` targets for single-pass MRT rendering.
-     *
-     * @param f0 attachment 0 (`[[color(0)]]`)
-     * @param f1 attachment 1 (`[[color(1)]]`)
-     * @param f2 attachment 2 (`[[color(2)]]`)
-     * @param f3 attachment 3 (`[[color(3)]]`)
-     */
-    #overload
-    fn setFragmentCompute(FragmentCompute f0, FragmentCompute f1, FragmentCompute f2, FragmentCompute f3) {
-        ensureStateInit();
-        activeFrags[0] = f0;
-        activeFrags[1] = f1;
-        activeFrags[2] = f2;
-        activeFrags[3] = f3;
-        activeFragCount = 4;
-    }
-
-    /**
-     * Binds up to 8 `FragmentCompute` targets from a slice for single-pass MRT rendering.
-     *
-     * @param targets slice of `FragmentCompute` attachments (1..8)
-     */
-    fn setFragmentComputeList(FragmentCompute[] targets) {
-        ensureStateInit();
-        u32 n = (u32) targets.len;
-        if (n > MAX_FRAGMENTS) n = MAX_FRAGMENTS;
-        for (u32 i : [0, n]) {
-            if ((bytes) i < targets.len) activeFrags[i] = targets[i];
-        }
-        activeFragCount = n;
+        activeFragment = frag;
     }
 
     /**
@@ -554,6 +608,33 @@ class GraphicsRenderer {
         ensureStateInit();
         for (u32 i : [0, MAX_USER_BUFFERS]) {
             activeFragBufs[i] = 0;
+        }
+    }
+
+    /**
+     * Binds a `GraphicsImage` texture at fragment texture slot `slot` (`0..7`)
+     * for `#discrete` fragment shaders calling `GraphicsImage.getColor` / `sample`.
+     *
+     * @param slot fragment texture index (`0..7`)
+     * @param img  open `GraphicsImage` (or `null` to unbind)
+     */
+    fn setFragmentTexture(u32 slot, GraphicsImage img) {
+        ensureStateInit();
+        if (slot >= MAX_FRAGMENT_TEXTURES) return;
+        if (!img || !GraphicsImage.isOpen(img)) {
+            activeFragTexs[slot] = 0;
+            return;
+        }
+        activeFragTexs[slot] = GraphicsImage.nativeHandle(img);
+    }
+
+    /**
+     * Unbinds all fragment texture slots (`0..7`).
+     */
+    fn clearFragmentTextures() {
+        ensureStateInit();
+        for (u32 i : [0, MAX_FRAGMENT_TEXTURES]) {
+            activeFragTexs[i] = 0;
         }
     }
 
@@ -671,6 +752,49 @@ class GraphicsRenderer {
     }
 
     /**
+     * Binds both the active `VertexCompute` (or `null` for the built-in 3-vertex fullscreen
+     * triangle) and `FragmentCompute` stages in one call.
+     *
+     * @param vert open `VertexCompute` stage, or `null` for built-in fullscreen triangle
+     * @param frag open `FragmentCompute` MRT stage
+     */
+    fn bind(VertexCompute vert, FragmentCompute frag) {
+        ensureStateInit();
+        activeVertex = vert;
+        activeFragment = frag;
+    }
+
+    /**
+     * Executes the bound pipeline as a 3-vertex fullscreen triangle pass.
+     *
+     * Uses the built-in fullscreen triangle vertex shader when no `VertexCompute` is bound.
+     *
+     * @return true on success
+     */
+    #overload
+    bool render() {
+        ensureStateInit();
+        return executeRender(0, 3, 1, hasBounds, bndX, bndY, bndW, bndH);
+    }
+
+    /**
+     * Binds `vert` (or `null` for the built-in 3-vertex fullscreen triangle) and `frag`,
+     * then executes a render pass for `vertexCount` vertices.
+     *
+     * @param vert        open `VertexCompute` stage, or `null` for built-in fullscreen triangle
+     * @param frag        open `FragmentCompute` MRT stage
+     * @param vertexCount number of vertices to draw (> 0)
+     * @return true on success
+     */
+    #overload
+    bool render(VertexCompute vert, FragmentCompute frag, u32 vertexCount) {
+        ensureStateInit();
+        activeVertex = vert;
+        activeFragment = frag;
+        return executeRender(0, vertexCount, 1, hasBounds, bndX, bndY, bndW, bndH);
+    }
+
+    /**
      * Executes the bound MRT pipeline clipped to the explicit pixel bounds `(x, y, width, height)`.
      *
      * @param vertexCount number of vertices to draw (> 0)
@@ -782,7 +906,6 @@ class GraphicsRenderer {
         GraphicsDevice dev = GraphicsDevice.shared();
         if (!dev) return false;
         bool ok = GraphicsDevice.waitIdle(dev);
-        deconstruct(dev);
         return ok;
     }
 
@@ -810,12 +933,10 @@ class GraphicsRenderer {
     fn resetState() {
         ensureStateInit();
         activeVertex = null;
-        for (u32 i : [0, MAX_FRAGMENTS]) {
-            activeFrags[i] = null;
-        }
-        activeFragCount = 0;
+        activeFragment = null;
         clearVertexBuffers();
         clearFragmentBuffers();
+        clearFragmentTextures();
         clearViewport();
         clearBounds();
         activeTopology = TOPOLOGY_TRIANGLE;

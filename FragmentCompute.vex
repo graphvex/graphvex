@@ -18,289 +18,132 @@
 
 #package vex.graphics
 
-#import vex.graphics.GraphicsImage
-#import vex.lang.String
-#import vex.re.Hash
+#import vex.graphics.FragmentFunction
 
 /**
- * First-class GPU fragment shader stage paired directly with its target `GraphicsImage`.
+ * First-class MRT fragment stage bundling 1 to 8 `FragmentFunction` targets for `GraphicsRenderer`.
  *
- * Use `FragmentCompute` to pair an output `GraphicsImage` (such as color, `mousePick`,
- * `specular`, or `normals`) with a `#discrete` fragment function (`FragmentCompute.fromDiscrete(image, fn)`)
- * or raw Metal Shading Language source (`FragmentCompute(image, mslSource, entryName)`).
- * Pass 1 to 8 `FragmentCompute` instances to `GraphicsRenderer.setFragmentCompute(...)` so
- * `GraphicsRenderer` merges them into a single hardware MRT render pass (`[[color(0..N-1)]]`).
+ * Use `FragmentCompute` to group one or more `FragmentFunction` instances (each pairing a
+ * target `GraphicsImage` with a `#discrete` fragment function and optional blend mode) into
+ * a single hardware multiple-render-target (MRT) stage bound via
+ * `GraphicsRenderer.setFragmentCompute(frag)`.
  *
  * How it works:
- * - Borrows `targetImage` (never frees it on `close`), stores per-attachment clear color
- *   (`clearColor`), load action (`shouldClear`), and blend mode (`blend`), plus the shader
- *   source (`mslSrc`), entry name (`entry`), optional Vulkan SPIR-V path (`vkSpv`), and a
- *   64-bit FNV-1a hash (`hash`) for O(1) PSO cache lookups.
- * - Blend modes: `BLEND_NONE = 0` (overwrite), `BLEND_ALPHA = 1` (standard premul/alpha),
- *   `BLEND_ADDITIVE = 2` (additive glow).
+ * - Accepts 1 to 8 `FragmentFunction` arguments via the compile-time bounded variadic
+ *   constructor `FragmentCompute(f0, f1, ...)`, enforcing the hardware 8-attachment MRT
+ *   limit at compile time.
+ * - Stores borrowed references to each `FragmentFunction` in a fixed 8-slot backing array
+ *   and precomputes a combined 64-bit FNV-1a hash (`hash`) for O(1) PSO cache keying.
  *
  * Memory, Ownership & `#hotcode`:
- * Borrows `targetImage` -- closing `FragmentCompute` does NOT close or free the target
- * `GraphicsImage`. All metadata getters (`isOpen`, `target`, `clearRgba`, `loadClear`,
- * `blendMode`, `mslSource`, `entryName`, `spvPath`, `sourceHash`) and setters
- * (`setClearColor`, `setLoadClear`, `setBlendMode`) are O(1) and `#hotcode`-safe. Call
- * `close(self)` before `deconstruct(fc)`.
+ * Borrows every `FragmentFunction` passed to `construct` -- calling `close(self)` releases
+ * the internal 8-slot reference array without closing the caller's `FragmentFunction` or
+ * `GraphicsImage` objects. `isOpen`, `count`, `targetAt`, and `sourceHash` are O(1) and
+ * `#hotcode`-safe. Call `close(self)` before `deconstruct(fc)`.
  *
  * Scope and Limitations:
- * - Requires an open `GraphicsImage` target and non-empty shader source/entry; invalid
- *   inputs leave the stage closed (`isOpen(fc) == false`).
- * - At most 8 `FragmentCompute` attachments may be bound simultaneously in one
- *   `GraphicsRenderer` MRT pass.
+ * - Requires at least 1 and at most 8 open `FragmentFunction` instances; passing 0 targets
+ *   or any null/closed `FragmentFunction` leaves the stage closed (`isOpen(fc) == false`).
  *
  * Example:
  * ```vex
- * GraphicsImage pickImg = GraphicsImage(800, 600);
- * FragmentCompute pick = FragmentCompute.fromDiscrete(pickImg, MyShader::mousePick);
- * pick.setClearColor(0);
- * GraphicsRenderer.setFragmentCompute(pick);
- * pick.close();
- * deconstruct(pick);
+ * FragmentFunction pick = FragmentFunction(pickImg, MyShader::mousePick);
+ * FragmentFunction spec = FragmentFunction(specImg, MyShader::specular, FragmentFunction.BLEND_ADDITIVE);
+ * FragmentCompute frag = FragmentCompute(pick, spec);
+ * GraphicsRenderer.setFragmentCompute(frag);
  * ```
  *
- * @field open        true when this fragment stage holds a valid target and shader
- * @field targetImage borrowed `GraphicsImage` attachment target
- * @field mslSrc      Metal Shading Language fragment shader source
- * @field entry       fragment shader entry point name
- * @field vkSpv       optional Vulkan SPIR-V module path
- * @field vkEntry     optional Vulkan entry point name
- * @field clearColor  packed `0xRRGGBBAA` clear color used when `shouldClear` is true
- * @field shouldClear true to clear the target at pass start, false to preserve existing pixels
- * @field blend       blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`)
- * @field hash        64-bit FNV-1a fingerprint of source + entry for PSO cache keying
+ * @field open      true when at least one valid `FragmentFunction` is bound
+ * @field items     owned 8-slot array of borrowed `FragmentFunction` attachments
+ * @field itemCount number of active attachments (`1..8`)
+ * @field hash      combined 64-bit FNV-1a fingerprint across all attachments
+ * @see vex.graphics.FragmentFunction
  * @see vex.graphics.VertexCompute
- * @see vex.graphics.GraphicsImage
  * @see vex.graphics.GraphicsRenderer
  */
 class FragmentCompute {
     /**
-     * Blend mode: overwrite destination pixels directly.
+     * Maximum number of simultaneous MRT fragment targets (`8`).
      */
-    #final u32 BLEND_NONE = 0;
-
-    /**
-     * Blend mode: standard alpha blending (`SrcAlpha` / `OneMinusSrcAlpha`).
-     */
-    #final u32 BLEND_ALPHA = 1;
-
-    /**
-     * Blend mode: additive blending (`SrcAlpha` / `One`).
-     */
-    #final u32 BLEND_ADDITIVE = 2;
+    #final u32 MAX_TARGETS = 8;
 
     struct {
         bool open,
-        GraphicsImage targetImage,
-        string mslSrc,
-        string entry,
-        string vkSpv,
-        string vkEntry,
-        u32 clearColor,
-        bool shouldClear,
-        u32 blend,
+        array<FragmentFunction> items,
+        u32 itemCount,
         u64 hash
     }
 
     /**
-     * Pairs `target` with a Metal Shading Language fragment shader source and entry name.
+     * Bundles 1 to 8 `FragmentFunction` targets into a single MRT fragment stage.
      *
-     * Defaults to `loadClear = true`, `clearColor = 0x000000FF`, and `blendMode = BLEND_NONE`.
-     *
-     * @param target    open destination `GraphicsImage` (borrowed)
-     * @param mslSource Metal Shading Language source containing the fragment function
-     * @param entryName fragment function entry point name
+     * @param targets 1 to 8 open `FragmentFunction` attachments (`[[color(0..N-1)]]`)
      */
-    construct(GraphicsImage target, string mslSource, string entryName) {
+    construct(FragmentFunction...8 targets) {
         self.open = false;
-        self.targetImage = null;
-        self.mslSrc = "";
-        self.entry = "";
-        self.vkSpv = "";
-        self.vkEntry = "";
-        self.clearColor = 255;
-        self.shouldClear = true;
-        self.blend = BLEND_NONE;
+        self.items = Array(8);
+        self.itemCount = 0;
         self.hash = 0;
-        if (!target || !GraphicsImage.isOpen(target)) return;
-        if (String.isEmpty(mslSource) || String.isEmpty(entryName)) return;
+        u32 n = (u32) targets.len;
+        if (n == 0 || n > MAX_TARGETS) return;
+        u64 h = 14695981039346656037;
+        for (u32 i : [0, n]) {
+            if ((bytes) i >= targets.len) return;
+            FragmentFunction ff = targets[i];
+            if (!ff || !FragmentFunction.isOpen(ff)) return;
+            self.items[i] = ff;
+            h = (h ^ FragmentFunction.sourceHash(ff)) * 1099511628211;
+        }
+        self.itemCount = n;
+        self.hash = h;
         self.open = true;
-        self.targetImage = target;
-        self.mslSrc = mslSource;
-        self.entry = entryName;
-        self.vkEntry = entryName;
-        self.hash = Hash.mix64(Hash.stringFnv1a(mslSource) ^ Hash.stringFnv1a(entryName));
     }
 
     /**
-     * Builds a `FragmentCompute` stage from compiler-generated Metal MSL and Vulkan SPIR-V
-     * artifacts for a `#discrete` fragment function.
+     * Returns true when this MRT stage holds at least one open `FragmentFunction` target.
      *
-     * @param target    open destination `GraphicsImage` (borrowed)
-     * @param mslSource compiler-generated Metal Shading Language fragment source
-     * @param mslEntry  Metal fragment entry point name
-     * @param spvPath   path to compiler-generated Vulkan SPIR-V fragment module
-     * @param vkEntry   Vulkan fragment entry point name
-     * @return configured `FragmentCompute` stage
-     */
-    FragmentCompute fromCompiled(GraphicsImage target, string mslSource, string mslEntry, string spvPath, string vkEntry) {
-        FragmentCompute fc = FragmentCompute(target, mslSource, mslEntry);
-        if (spvPath) fc.vkSpv = spvPath;
-        if (vkEntry) fc.vkEntry = vkEntry;
-        return fc;
-    }
-
-    /**
-     * Compiles a `#discrete` Vex fragment function directly into a `FragmentCompute` stage
-     * paired with `target` at build time.
-     *
-     * @param target open destination `GraphicsImage` (borrowed)
-     * @param kernel `#discrete` fragment method reference (`Class::method`)
-     * @return compiled `FragmentCompute` stage
-     */
-    #intrinsic
-    FragmentCompute fromDiscrete(GraphicsImage target, any kernel);
-
-    /**
-     * Returns true when this fragment stage holds an open target image and valid shader.
-     *
-     * @param self fragment stage instance
-     * @return true when ready
+     * @param self fragment compute stage instance
+     * @return true when all bound targets are open
      */
     #hotcode
     bool isOpen(self) {
-        if (!self.open || !self.targetImage) return false;
-        return GraphicsImage.isOpen(self.targetImage);
+        if (!self.open || !self.items || self.itemCount == 0) return false;
+        for (u32 i : [0, self.itemCount]) {
+            if (i >= MAX_TARGETS) return false;
+            FragmentFunction ff = self.items[i];
+            if (!ff || !FragmentFunction.isOpen(ff)) return false;
+        }
+        return true;
     }
 
     /**
-     * Returns the borrowed target `GraphicsImage` bound to this fragment stage.
+     * Returns the number of `FragmentFunction` attachments bound in this stage (`0..8`).
      *
-     * @param self fragment stage instance
-     * @return target `GraphicsImage`, or `null` when closed
+     * @param self fragment compute stage instance
+     * @return attachment count
      */
     #hotcode
-    GraphicsImage target(self) {
-        return self.targetImage;
+    u32 count(self) {
+        return self.itemCount;
     }
 
     /**
-     * Returns the packed `0xRRGGBBAA` clear color for this attachment.
+     * Returns the `FragmentFunction` attachment at `index`, or `null` if out of range.
      *
-     * @param self fragment stage instance
-     * @return packed `0xRRGGBBAA` clear color
+     * @param self  fragment compute stage instance
+     * @param index attachment index (`0..count-1`)
+     * @return borrowed `FragmentFunction`, or `null`
      */
     #hotcode
-    u32 clearRgba(self) {
-        return self.clearColor;
+    FragmentFunction targetAt(self, u32 index) {
+        if (!self.items || index >= self.itemCount || index >= MAX_TARGETS) return null;
+        return self.items[index];
     }
 
     /**
-     * Sets the packed `0xRRGGBBAA` clear color for this attachment.
+     * Returns the combined 64-bit FNV-1a cache key hash across all bound attachments.
      *
-     * @param self fragment stage instance
-     * @param rgba packed `0xRRGGBBAA` clear color
-     */
-    #hotcode
-    fn setClearColor(self, u32 rgba) {
-        self.clearColor = rgba;
-    }
-
-    /**
-     * Returns true when this attachment clears at render pass start (`false` preserves prior pixels).
-     *
-     * @param self fragment stage instance
-     * @return true when clearing on load
-     */
-    #hotcode
-    bool loadClear(self) {
-        return self.shouldClear;
-    }
-
-    /**
-     * Controls whether this attachment clears at render pass start (`true`) or loads prior pixels (`false`).
-     *
-     * @param self  fragment stage instance
-     * @param clear true to clear on load, false to preserve existing pixels
-     */
-    #hotcode
-    fn setLoadClear(self, bool clear) {
-        self.shouldClear = clear;
-    }
-
-    /**
-     * Returns the active blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`).
-     *
-     * @param self fragment stage instance
-     * @return blend mode constant
-     */
-    #hotcode
-    u32 blendMode(self) {
-        return self.blend;
-    }
-
-    /**
-     * Sets the blend mode (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`).
-     *
-     * @param self fragment stage instance
-     * @param mode blend mode constant
-     */
-    #hotcode
-    fn setBlendMode(self, u32 mode) {
-        self.blend = mode;
-    }
-
-    /**
-     * Returns the Metal Shading Language source for this fragment stage.
-     *
-     * @param self fragment stage instance
-     * @return MSL source string
-     */
-    #hotcode
-    string mslSource(self) {
-        return self.mslSrc;
-    }
-
-    /**
-     * Returns the Metal fragment entry point name.
-     *
-     * @param self fragment stage instance
-     * @return entry point name
-     */
-    #hotcode
-    string entryName(self) {
-        return self.entry;
-    }
-
-    /**
-     * Returns the optional Vulkan SPIR-V path for this fragment stage.
-     *
-     * @param self fragment stage instance
-     * @return SPIR-V path string
-     */
-    #hotcode
-    string spvPath(self) {
-        return self.vkSpv;
-    }
-
-    /**
-     * Returns the Vulkan fragment entry point name.
-     *
-     * @param self fragment stage instance
-     * @return Vulkan entry point name
-     */
-    #hotcode
-    string vulkanEntryName(self) {
-        return self.vkEntry;
-    }
-
-    /**
-     * Returns the 64-bit FNV-1a cache key hash for this fragment stage.
-     *
-     * @param self fragment stage instance
+     * @param self fragment compute stage instance
      * @return 64-bit fingerprint
      */
     #hotcode
@@ -309,20 +152,23 @@ class FragmentCompute {
     }
 
     /**
-     * Detaches the target reference and clears shader metadata idempotently.
+     * Releases the internal attachment table without closing caller-owned `FragmentFunction`
+     * or `GraphicsImage` instances.
      *
-     * Does NOT close or destroy the borrowed `GraphicsImage`. Call before
-     * `deconstruct(fc)`.
+     * Call before `deconstruct(fc)`.
      *
-     * @param self fragment stage instance
+     * @param self fragment compute stage instance
      */
     fn close(self) {
         self.open = false;
-        self.targetImage = null;
-        self.mslSrc = "";
-        self.entry = "";
-        self.vkSpv = "";
-        self.vkEntry = "";
+        self.itemCount = 0;
         self.hash = 0;
+        if (self.items) {
+            for (u32 i : [0, MAX_TARGETS]) {
+                self.items[i] = null;
+            }
+            deconstruct(self.items);
+            self.items = null;
+        }
     }
 }

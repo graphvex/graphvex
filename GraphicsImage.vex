@@ -20,29 +20,39 @@
 
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.GraphicsSurface
+#import vex.graphics.Image
 #import vex.graphics.PixelFormat
+#import vex.graphics.Raster
 #import vex.graphics.backing.BackingImage
+#import vex.graphics.native.Metal
 
 /**
- * Unified 2D GPU image, render-target attachment, and sampleable texture backed by
- * `vex.graphics.backing.BackingImage`.
+ * Unified 2D GPU image, render-target attachment, and sampleable texture inheriting `Raster`.
  *
- * Use `GraphicsImage` for every 2D pixel buffer in Vex: offscreen render targets, MRT
- * color/pick/normal attachments, sampleable textures, and GPU clear/scissor copies.
- * Every live `GraphicsImage` is backed by one contiguous 2D pixel buffer and tracked in
- * `BackingImage`'s single process-wide contiguous 1024-slot live table so the runtime
- * always knows every live image in O(1).
+ * Use `GraphicsImage` for every 2D GPU pixel buffer in Vex: offscreen render targets,
+ * MRT color/pick/normal attachments, sampleable `#discrete` textures (`tex.getColor(x, y)`
+ * and `tex.sample(u, v)`), zero-copy rectangular atlas sub-views (`tex.view(x, y, w, h)`),
+ * and GPU clear/scissor copies.
  *
- * How it works: wraps an owned `BackingImage` (zero-copy `IOSurfaceRef` + shared
- * `MTLTexture` with `usage = 7` on macOS, or Vulkan backing + texture on Vulkan) and
- * exposes static bindless table helpers (`advanceFrame`, `resourceId`, `tableBuffer`,
- * `bindlessSlotCount`), retiring the legacy `Texture` class.
+ * How it works:
+ * - Inherits shared 2D metadata (`width`, `height`, `strideBytes`, `format`, `kind`,
+ *   `flags`, `bounds`) from `Raster`.
+ * - Owns a `BackingImage` (zero-copy `IOSurfaceRef` + shared `MTLTexture` on macOS, or
+ *   Vulkan backing + texture on Vulkan) paired with a `virtual<array<u8>> gpuPixels`
+ *   handle representing the GPU-resident pixel backing.
+ * - Zero-copy sub-views (`view(x, y, w, h)` or `view(region)`) borrow the parent's
+ *   `BackingImage` with `ownsBacking = false`, `FLAG_SUBVIEW`, and a `(backingSlot,
+ *   backingGen)` generational token verified in `isOpen()` so stale sub-views fail safe
+ *   if the parent is closed.
+ * - `getColor(x, y)` and `sample(u, v)` work both on CPU (O(1) single-pixel `IOSurface`
+ *   read or bounded readback) and inside `#discrete` shaders (lowered by `vexc`'s AIR
+ *   backend directly to `@air.read_texture_2d` / `@air.sample_texture_2d`).
  *
  * Memory, Ownership & `#hotcode`: `construct` allocates native OS/GPU memory (not
  * `#hotcode`-safe). All metadata getters (`isOpen`, `hasIOSurface`, `width`, `height`,
  * `strideBytes`, `byteSize`, `format`, `nativeHandle`, `ioSurfaceHandle`, `slotIndex`,
  * `generation`, `bindlessSlot`, `backing`) are O(1) and `#hotcode`-safe. Always call
- * `close(self)` before `deconstruct(img)`.
+ * `close(self)` before `deconstruct(img)`; closing a sub-view never destroys its parent.
  *
  * Scope and Limitations:
  * - Zero dimensions (`width == 0` or `height == 0`) or a closed `device` leaves the
@@ -53,20 +63,70 @@
  *
  * Example:
  * ```vex
- * GraphicsImage img = GraphicsImage((u32) 64, (u32) 64, PixelFormat.RGBA8_UNORM);
- * img.clear(PixelFormat.packRgba((u8) 10, (u8) 20, (u8) 30, (u8) 255));
+ * GraphicsImage img = GraphicsImage(64, 64, PixelFormat.RGBA8_UNORM);
+ * img.clear(PixelFormat.packRgba(10, 20, 30, 255));
+ * GraphicsImage tile = img.view(8, 8, 16, 16);
+ * tile.close();
+ * deconstruct(tile);
  * img.close();
  * deconstruct(img);
  * ```
  *
- * @field imgBacking owned `BackingImage` holding the native OS/GPU handles
+ * @field imgBacking  owned or borrowed `BackingImage` holding native OS/GPU handles
+ * @field gpuPixels   virtual GPU pixel buffer handle (`virtual<array<u8>>`)
+ * @field ownsBacking true when this instance owns and releases `imgBacking` on `close()`
+ * @field backingSlot contiguous live-table slot recorded for generational sub-view checks
+ * @field backingGen  generation counter recorded for generational sub-view checks
+ * @see vex.graphics.Raster
+ * @see vex.graphics.Image
  * @see vex.graphics.GraphicsDevice
  * @see vex.graphics.PixelFormat
  * @see vex.graphics.backing.BackingImage
  */
+#closeable
 class GraphicsImage {
     struct {
-        BackingImage imgBacking
+        BackingImage imgBacking,
+        virtual<array<u8>> gpuPixels,
+        u32 width,
+        u32 height,
+        u32 strideBytes,
+        u32 bindlessSlot,
+        PixelFormat format,
+        u32 kind,
+        u32 flags,
+        rect<u32> bounds,
+        bool ownsBacking,
+        u32 backingSlot,
+        u32 backingGen
+    }
+
+    private fn syncRasterFromBacking(self, BackingImage bk, bool owned, rect<u32> region) {
+        self.imgBacking = bk;
+        self.ownsBacking = owned;
+        if (bk && BackingImage.isOpen(bk)) {
+            self.width = region.w;
+            self.height = region.h;
+            self.strideBytes = (u32) BackingImage.strideBytes(bk);
+            self.bindlessSlot = BackingImage.bindlessSlot(bk);
+            self.format = BackingImage.format(bk);
+            self.kind = Raster.KIND_GRAPHICS;
+            self.flags = owned ? Raster.FLAG_OWNED : Raster.FLAG_SUBVIEW;
+            self.bounds = region;
+            self.backingSlot = BackingImage.slotIndex(bk);
+            self.backingGen = BackingImage.generation(bk);
+        } else {
+            self.width = 0;
+            self.height = 0;
+            self.strideBytes = 0;
+            self.bindlessSlot = 0;
+            self.format = PixelFormat.RGBA8_UNORM;
+            self.kind = Raster.KIND_NONE;
+            self.flags = Raster.FLAG_NONE;
+            self.bounds = Rect<u32>(0, 0, 0, 0);
+            self.backingSlot = 0;
+            self.backingGen = 0;
+        }
     }
 
     /**
@@ -121,7 +181,8 @@ class GraphicsImage {
      * @param height image height in pixels (> 0)
      */
     construct(u32 width, u32 height) {
-        self.imgBacking = BackingImage(width, height, PixelFormat.RGBA8_UNORM);
+        BackingImage bk = BackingImage(width, height, PixelFormat.RGBA8_UNORM);
+        syncRasterFromBacking(self, bk, true, Rect<u32>(0, 0, width, height));
     }
 
     /**
@@ -133,7 +194,8 @@ class GraphicsImage {
      * @param format pixel format enum
      */
     construct(u32 width, u32 height, PixelFormat format) {
-        self.imgBacking = BackingImage(width, height, format);
+        BackingImage bk = BackingImage(width, height, format);
+        syncRasterFromBacking(self, bk, true, Rect<u32>(0, 0, width, height));
     }
 
     /**
@@ -145,55 +207,173 @@ class GraphicsImage {
      * @param format pixel format enum
      */
     construct(GraphicsDevice device, u32 width, u32 height, PixelFormat format) {
-        self.imgBacking = BackingImage(device, width, height, format);
+        BackingImage bk = BackingImage(device, width, height, format);
+        syncRasterFromBacking(self, bk, true, Rect<u32>(0, 0, width, height));
     }
 
     /**
-     * Returns true when this image holds an active GPU texture allocation.
+     * Allocates a 2D GPU image and uploads pixels from a concrete CPU `Image`.
+     *
+     * @param src source CPU `Image` to upload
+     */
+    construct(Image src) {
+        if (!src || !Image.isValid(src)) {
+            syncRasterFromBacking(self, null, false, Rect<u32>(0, 0, 0, 0));
+            return;
+        }
+        BackingImage bk = BackingImage(src.width, src.height, src.format);
+        syncRasterFromBacking(self, bk, true, Rect<u32>(0, 0, src.width, src.height));
+        if (bk && BackingImage.isOpen(bk)) {
+            u8[] px = Image.pixelView(src);
+            BackingImage.upload(bk, px, (bytes) src.strideBytes);
+        }
+    }
+
+    /**
+     * Constructs a zero-copy non-owning sub-view borrowing `sharedBacking` over `subBounds`.
+     *
+     * @param sharedBacking parent `BackingImage` (borrowed, never freed by sub-view)
+     * @param subBounds     sub-view rectangle `(x, y, w, h)` within the parent backing
+     */
+    construct(BackingImage sharedBacking, rect<u32> subBounds) {
+        syncRasterFromBacking(self, sharedBacking, false, subBounds);
+    }
+
+    /**
+     * Creates a zero-copy rectangular sub-view `(x, y, w, h)` over this `GraphicsImage`.
+     *
+     * Shares the parent's `BackingImage` with generational validity tracking and zero
+     * GPU texture allocation. Clips `(w, h)` to fit within this image's bounds.
+     *
+     * @param self source image
+     * @param x    sub-view origin X relative to this image
+     * @param y    sub-view origin Y relative to this image
+     * @param w    sub-view width in pixels
+     * @param h    sub-view height in pixels
+     * @return non-owning sub-view `GraphicsImage`
+     */
+    GraphicsImage view(self, u32 x, u32 y, u32 w, u32 h) {
+        if (!isOpen(self) || x >= self.width || y >= self.height || w == 0 || h == 0) {
+            return GraphicsImage(null, Rect<u32>(0, 0, 0, 0));
+        }
+        u32 cw = w;
+        if (cw > self.width - x) cw = self.width - x;
+        u32 ch = h;
+        if (ch > self.height - y) ch = self.height - y;
+        u32 absX = self.bounds.x + x;
+        u32 absY = self.bounds.y + y;
+        return GraphicsImage(self.imgBacking, Rect<u32>(absX, absY, cw, ch));
+    }
+
+    /**
+     * Creates a zero-copy sub-view for `region` inside this `GraphicsImage`.
+     *
+     * @param self   source image
+     * @param region sub-view rectangle `(x, y, w, h)`
+     * @return non-owning sub-view `GraphicsImage`
+     */
+    #overload
+    GraphicsImage view(self, rect<u32> region) {
+        return view(self, region.x, region.y, region.w, region.h);
+    }
+
+    /**
+     * Returns true when this image is a zero-copy sub-view (`Raster.FLAG_SUBVIEW`).
      *
      * @param self image instance
-     * @return true when allocated
+     * @return true when sub-view
+     */
+    #hotcode
+    bool isSubView(self) {
+        u32 masked = self.flags & Raster.FLAG_SUBVIEW;
+        return masked != 0;
+    }
+
+    /**
+     * Returns the sub-view X origin in pixels within the parent backing (`0` for roots).
+     *
+     * @param self image instance
+     * @return origin X in pixels
+     */
+    #hotcode
+    u32 originX(self) {
+        return self.bounds.x;
+    }
+
+    /**
+     * Returns the sub-view Y origin in pixels within the parent backing (`0` for roots).
+     *
+     * @param self image instance
+     * @return origin Y in pixels
+     */
+    #hotcode
+    u32 originY(self) {
+        return self.bounds.y;
+    }
+
+    /**
+     * Returns the pixel region rectangle `(x, y, w, h)` covered by this image.
+     *
+     * @param self image instance
+     * @return region rectangle
+     */
+    #hotcode
+    rect<u32> regionBounds(self) {
+        return self.bounds;
+    }
+
+    /**
+     * Returns true when this image holds an active GPU texture allocation (and, for
+     * sub-views, verifies the parent's contiguous slot generation is still live).
+     *
+     * @param self image instance
+     * @return true when allocated and live
      */
     #hotcode
     bool isOpen(self) {
         if (!self.imgBacking) return false;
+        if (!self.ownsBacking) {
+            if (self.backingSlot == 0) return false;
+            if (BackingImage.slotGeneration(self.backingSlot) != self.backingGen) return false;
+            if (BackingImage.slotTextureHandle(self.backingSlot) == 0) return false;
+        }
         return BackingImage.isOpen(self.imgBacking);
     }
 
     /**
-     * Returns true when this image owns a zero-copy `IOSurfaceRef` or Vulkan backing.
+     * Returns true when this image owns or borrows a zero-copy `IOSurfaceRef` or Vulkan backing.
      *
      * @param self image instance
      * @return true when OS-backed
      */
     #hotcode
     bool hasIOSurface(self) {
-        if (!self.imgBacking) return false;
+        if (!isOpen(self)) return false;
         return BackingImage.hasIOSurface(self.imgBacking);
     }
 
     /**
-     * Returns the image width in pixels.
+     * Returns the image width in pixels (or sub-view width when `isSubView`).
      *
      * @param self image instance
      * @return width in pixels
      */
     #hotcode
     u32 width(self) {
-        if (!self.imgBacking) return (u32) 0;
-        return BackingImage.width(self.imgBacking);
+        if (!isOpen(self)) return 0;
+        return self.width;
     }
 
     /**
-     * Returns the image height in pixels.
+     * Returns the image height in pixels (or sub-view height when `isSubView`).
      *
      * @param self image instance
      * @return height in pixels
      */
     #hotcode
     u32 height(self) {
-        if (!self.imgBacking) return (u32) 0;
-        return BackingImage.height(self.imgBacking);
+        if (!isOpen(self)) return 0;
+        return self.height;
     }
 
     /**
@@ -204,7 +384,7 @@ class GraphicsImage {
      */
     #hotcode
     bytes strideBytes(self) {
-        if (!self.imgBacking) return (bytes) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.strideBytes(self.imgBacking);
     }
 
@@ -216,7 +396,7 @@ class GraphicsImage {
      */
     #hotcode
     bytes byteSize(self) {
-        if (!self.imgBacking) return (bytes) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.byteSize(self.imgBacking);
     }
 
@@ -228,7 +408,7 @@ class GraphicsImage {
      */
     #hotcode
     PixelFormat format(self) {
-        if (!self.imgBacking) return PixelFormat.RGBA8_UNORM;
+        if (!isOpen(self)) return PixelFormat.RGBA8_UNORM;
         return BackingImage.format(self.imgBacking);
     }
 
@@ -236,11 +416,11 @@ class GraphicsImage {
      * Returns the opaque native Metal or Vulkan texture handle.
      *
      * @param self image instance
-     * @return native texture handle, or 0 when closed
+     * @return native texture handle, or `0` when closed
      */
     #hotcode
     u64 nativeHandle(self) {
-        if (!self.imgBacking) return (u64) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.textureHandle(self.imgBacking);
     }
 
@@ -248,11 +428,11 @@ class GraphicsImage {
      * Returns the opaque native `IOSurfaceRef` or Vulkan backing handle.
      *
      * @param self image instance
-     * @return native backing handle, or 0 if none
+     * @return native backing handle, or `0` if none
      */
     #hotcode
     u64 ioSurfaceHandle(self) {
-        if (!self.imgBacking) return (u64) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.ioSurfaceHandle(self.imgBacking);
     }
 
@@ -260,11 +440,11 @@ class GraphicsImage {
      * Returns the 1-based slot index in the contiguous live-image table (`0` when closed).
      *
      * @param self image instance
-     * @return 1-based slot index, or 0 when closed
+     * @return 1-based slot index, or `0` when closed
      */
     #hotcode
     u32 slotIndex(self) {
-        if (!self.imgBacking) return (u32) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.slotIndex(self.imgBacking);
     }
 
@@ -276,7 +456,7 @@ class GraphicsImage {
      */
     #hotcode
     u32 generation(self) {
-        if (!self.imgBacking) return (u32) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.generation(self.imgBacking);
     }
 
@@ -288,7 +468,7 @@ class GraphicsImage {
      */
     #hotcode
     u32 bindlessSlot(self) {
-        if (!self.imgBacking) return (u32) 0;
+        if (!isOpen(self)) return 0;
         return BackingImage.bindlessSlot(self.imgBacking);
     }
 
@@ -300,7 +480,111 @@ class GraphicsImage {
      */
     #hotcode
     BackingImage backing(self) {
+        if (!isOpen(self)) return null;
         return self.imgBacking;
+    }
+
+    /**
+     * Reads the normalized RGBA `color` at integer pixel coordinate `(x, y)`.
+     *
+     * Inside `#discrete` shaders, `vexc`'s AIR backend lowers `tex.getColor(x, y)`
+     * directly to hardware `@air.read_texture_2d.v4f32`. On CPU, performs an O(1)
+     * `IOSurface` pixel read (honoring sub-view origin) or bounded readback fallback.
+     *
+     * @param self source image
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @return normalized `color(r, g, b, a)` in `[0.0f, 1.0f]`
+     */
+    color getColor(self, u32 x, u32 y) {
+        if (!isOpen(self) || x >= self.width || y >= self.height) {
+            return color(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        u32 ax = self.bounds.x + x;
+        u32 ay = self.bounds.y + y;
+        u64 surf = BackingImage.ioSurfaceHandle(self.imgBacking);
+        if (surf != 0) {
+            u32 rgba = Metal.ioSurfaceReadPixel(surf, ax, ay);
+            f32 inv = 1.0f / 255.0f;
+            return color(
+                ((f32) PixelFormat.red(rgba)) * inv,
+                ((f32) PixelFormat.green(rgba)) * inv,
+                ((f32) PixelFormat.blue(rgba)) * inv,
+                ((f32) PixelFormat.alpha(rgba)) * inv
+            );
+        }
+        u32 bw = BackingImage.width(self.imgBacking);
+        u32 bh = BackingImage.height(self.imgBacking);
+        bytes rowBytes = ((bytes) bw) * 4;
+        array<u8> tmp = Array((u64) (rowBytes * (bytes) bh));
+        color out = color(0.0f, 0.0f, 0.0f, 0.0f);
+        if (BackingImage.readback(self.imgBacking, tmp.view(), rowBytes)) {
+            bytes off = ((bytes) ay) * rowBytes + ((bytes) ax) * 4;
+            if (off + 3 < tmp.len) {
+                f32 inv = 1.0f / 255.0f;
+                out = color(
+                    ((f32) tmp[off]) * inv,
+                    ((f32) tmp[off + 1]) * inv,
+                    ((f32) tmp[off + 2]) * inv,
+                    ((f32) tmp[off + 3]) * inv
+                );
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Samples the normalized RGBA `color` at UV coordinates `(u, v)` in `[0.0f, 1.0f]`.
+     *
+     * Inside `#discrete` shaders, `vexc`'s AIR backend lowers `tex.sample(u, v)` directly
+     * to hardware texture sampling. On CPU, clamps `(u, v)` to `[0.0f, 1.0f]` and reads
+     * the nearest texel via `getColor`.
+     *
+     * @param self source image
+     * @param u    horizontal UV coordinate in `[0.0f, 1.0f]`
+     * @param v    vertical UV coordinate in `[0.0f, 1.0f]`
+     * @return normalized `color(r, g, b, a)`
+     */
+    color sample(self, f32 u, f32 v) {
+        if (!isOpen(self) || self.width == 0 || self.height == 0) {
+            return color(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        f32 cu = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+        f32 cv = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+        u32 px = (u32) (cu * (f32) (self.width - 1));
+        u32 py = (u32) (cv * (f32) (self.height - 1));
+        return getColor(self, px, py);
+    }
+
+    /**
+     * Reads back this GPU `GraphicsImage` (or its sub-view region) into a newly
+     * allocated concrete CPU `Image`.
+     *
+     * Caller owns the returned `Image` and must call `Image.close(img)` and
+     * `deconstruct(img)`.
+     *
+     * @param self source GPU image
+     * @return newly allocated CPU `Image` (empty if closed)
+     */
+    Image toImage(self) {
+        if (!isOpen(self) || self.width == 0 || self.height == 0) {
+            return Image();
+        }
+        u32 bw = BackingImage.width(self.imgBacking);
+        u32 bh = BackingImage.height(self.imgBacking);
+        u32 bpp = PixelFormat.bytesPerPixel(self.format);
+        bytes fullRow = (bytes) (bw * bpp);
+        if (!GraphicsImage.isSubView(self) && self.width == bw && self.height == bh) {
+            Image dst = Image(self.width, self.height, self.format);
+            BackingImage.readback(self.imgBacking, Image.pixelView(dst), fullRow);
+            return dst;
+        }
+        Image full = Image(bw, bh, self.format);
+        BackingImage.readback(self.imgBacking, Image.pixelView(full), fullRow);
+        Image dst = Image(self.width, self.height, self.format);
+        Image.scissor(full, dst, self.bounds.x, self.bounds.y, self.width, self.height, 0, 0);
+        Image.close(full);
+        return dst;
     }
 
     /**
@@ -312,7 +596,7 @@ class GraphicsImage {
      * @return true on success
      */
     bool upload(self, u8[] pixels, bytes rowStrideBytes) {
-        if (!self.imgBacking) return false;
+        if (!isOpen(self)) return false;
         return BackingImage.upload(self.imgBacking, pixels, rowStrideBytes);
     }
 
@@ -325,7 +609,7 @@ class GraphicsImage {
      * @return true on success
      */
     bool readback(self, u8[] outPixels, bytes rowStrideBytes) {
-        if (!self.imgBacking) return false;
+        if (!isOpen(self)) return false;
         return BackingImage.readback(self.imgBacking, outPixels, rowStrideBytes);
     }
 
@@ -337,7 +621,7 @@ class GraphicsImage {
      * @return true on success
      */
     bool clear(self, u32 rgba) {
-        if (!self.imgBacking) return false;
+        if (!isOpen(self)) return false;
         return BackingImage.clear(self.imgBacking, rgba);
     }
 
@@ -358,8 +642,17 @@ class GraphicsImage {
      * @return true when pixels were copied
      */
     bool scissor(self, GraphicsImage dst, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
-        if (!self.imgBacking || !dst || !dst.imgBacking) return false;
-        return BackingImage.scissor(self.imgBacking, dst.imgBacking, srcX, srcY, width, height, dstX, dstY);
+        if (!isOpen(self) || !dst || !isOpen(dst)) return false;
+        return BackingImage.scissor(
+            self.imgBacking,
+            dst.imgBacking,
+            self.bounds.x + srcX,
+            self.bounds.y + srcY,
+            width,
+            height,
+            dst.bounds.x + dstX,
+            dst.bounds.y + dstY
+        );
     }
 
     /**
@@ -374,8 +667,7 @@ class GraphicsImage {
      */
     #overload
     bool scissor(self, GraphicsImage dst, rect<u32> srcRect, u32 dstX, u32 dstY) {
-        if (!self.imgBacking || !dst || !dst.imgBacking) return false;
-        return BackingImage.scissor(self.imgBacking, dst.imgBacking, srcRect, dstX, dstY);
+        return scissor(self, dst, srcRect.x, srcRect.y, srcRect.w, srcRect.h, dstX, dstY);
     }
 
     /**
@@ -387,8 +679,7 @@ class GraphicsImage {
      */
     #overload
     bool scissor(self, GraphicsImage dst) {
-        if (!self.imgBacking || !dst || !dst.imgBacking) return false;
-        return BackingImage.scissor(self.imgBacking, dst.imgBacking);
+        return scissor(self, dst, 0, 0, self.width, self.height, 0, 0);
     }
 
     /**
@@ -406,10 +697,19 @@ class GraphicsImage {
      * @return true when pixels were copied
      */
     bool scissorToSurface(self, GraphicsSurface dstSurface, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
-        if (!self.imgBacking || !dstSurface) return false;
+        if (!isOpen(self) || !dstSurface) return false;
         BackingImage dstBack = GraphicsSurface.backImage(dstSurface);
         if (!dstBack) return false;
-        return BackingImage.scissor(self.imgBacking, dstBack, srcX, srcY, width, height, dstX, dstY);
+        return BackingImage.scissor(
+            self.imgBacking,
+            dstBack,
+            self.bounds.x + srcX,
+            self.bounds.y + srcY,
+            width,
+            height,
+            dstX,
+            dstY
+        );
     }
 
     /**
@@ -425,10 +725,7 @@ class GraphicsImage {
      */
     #overload
     bool scissorToSurface(self, GraphicsSurface dstSurface, rect<u32> srcRect, u32 dstX, u32 dstY) {
-        if (!self.imgBacking || !dstSurface) return false;
-        BackingImage dstBack = GraphicsSurface.backImage(dstSurface);
-        if (!dstBack) return false;
-        return BackingImage.scissor(self.imgBacking, dstBack, srcRect, dstX, dstY);
+        return scissorToSurface(self, dstSurface, srcRect.x, srcRect.y, srcRect.w, srcRect.h, dstX, dstY);
     }
 
     /**
@@ -441,21 +738,20 @@ class GraphicsImage {
      */
     #overload
     bool scissorToSurface(self, GraphicsSurface dstSurface) {
-        if (!self.imgBacking || !dstSurface) return false;
-        BackingImage dstBack = GraphicsSurface.backImage(dstSurface);
-        if (!dstBack) return false;
-        return BackingImage.scissor(self.imgBacking, dstBack);
+        return scissorToSurface(self, dstSurface, 0, 0, self.width, self.height, 0, 0);
     }
 
     /**
      * Zero-copy registers or refreshes this image in the runtime bindless table.
      *
      * @param self image instance
-     * @return non-zero bindless slot index, or 0 on failure
+     * @return non-zero bindless slot index, or `0` on failure
      */
     u32 registerBindless(self) {
-        if (!self.imgBacking) return (u32) 0;
-        return BackingImage.registerBindless(self.imgBacking);
+        if (!isOpen(self)) return 0;
+        u32 slot = BackingImage.registerBindless(self.imgBacking);
+        self.bindlessSlot = slot;
+        return slot;
     }
 
     /**
@@ -466,8 +762,10 @@ class GraphicsImage {
      * @return true on success
      */
     bool swapIntoBindlessSlot(self, u32 slot) {
-        if (!self.imgBacking) return false;
-        return BackingImage.swapIntoBindlessSlot(self.imgBacking, slot);
+        if (!isOpen(self)) return false;
+        bool ok = BackingImage.swapIntoBindlessSlot(self.imgBacking, slot);
+        if (ok) self.bindlessSlot = slot;
+        return ok;
     }
 
     /**
@@ -476,21 +774,37 @@ class GraphicsImage {
      * @param self image instance
      */
     fn unregisterBindless(self) {
-        if (self.imgBacking) BackingImage.unregisterBindless(self.imgBacking);
+        if (isOpen(self)) BackingImage.unregisterBindless(self.imgBacking);
+        self.bindlessSlot = 0;
     }
 
     /**
-     * Releases the underlying `BackingImage` and its contiguous table slot idempotently.
+     * Releases the underlying `BackingImage` (when owned) and resets raster metadata
+     * idempotently. Closing a sub-view leaves the parent backing intact.
      *
      * Call before `deconstruct(img)`.
      *
      * @param self image instance
+     * @return true when a live image or sub-view was closed, false if already closed
      */
-    fn close(self) {
-        if (self.imgBacking) {
+    #override
+    bool close(self) {
+        if (!self.imgBacking) return false;
+        if (self.ownsBacking) {
             BackingImage.close(self.imgBacking);
             deconstruct(self.imgBacking);
-            self.imgBacking = null;
         }
+        self.imgBacking = null;
+        self.ownsBacking = false;
+        self.backingSlot = 0;
+        self.backingGen = 0;
+        self.width = 0;
+        self.height = 0;
+        self.strideBytes = 0;
+        self.bindlessSlot = 0;
+        self.kind = Raster.KIND_NONE;
+        self.flags = Raster.FLAG_NONE;
+        self.bounds = Rect<u32>(0, 0, 0, 0);
+        return true;
     }
 }

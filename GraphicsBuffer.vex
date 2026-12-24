@@ -52,10 +52,10 @@
  *
  * Example:
  * ```vex
- * GraphicsBuffer buf = GraphicsBuffer((bytes) 64);
+ * GraphicsBuffer buf = GraphicsBuffer(64);
  * array<u8> data = Array(4);
- * data[0] = (u8) 42;
- * buf.write((bytes) 0, data, (bytes) 0, (bytes) 4);
+ * data[0] = 42;
+ * buf.write(0, data, 0, 4);
  * buf.close();
  * deconstruct(buf);
  * deconstruct(data);
@@ -91,10 +91,10 @@ class GraphicsBuffer {
      * @param sizeBytes buffer capacity in bytes (> 0)
      */
     construct(bytes sizeBytes) {
-        self.handle = (u64) 0;
-        self.byteSize = (bytes) 0;
+        self.handle = 0;
+        self.byteSize = 0;
         self.backendKind = GraphicsBackend.NONE;
-        if (sizeBytes == (bytes) 0) return;
+        if (sizeBytes == 0) return;
         GraphicsDevice device = GraphicsDevice.shared();
         if (!GraphicsDevice.isOpen(device)) {
             deconstruct(device);
@@ -105,14 +105,14 @@ class GraphicsBuffer {
         deconstruct(device);
         if (b == GraphicsBackend.METAL) {
             u64 bh = Metal.bufferAlloc(dh, sizeBytes);
-            if (bh != (u64) 0) {
+            if (bh != 0) {
                 self.handle = bh;
                 self.byteSize = Metal.bufferSize(bh);
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
             u64 bh = vulkan_buffer_alloc(dh, sizeBytes);
-            if (bh != (u64) 0) {
+            if (bh != 0) {
                 self.handle = bh;
                 self.byteSize = vulkan_buffer_size(bh);
                 self.backendKind = b;
@@ -129,22 +129,22 @@ class GraphicsBuffer {
      * @param sizeBytes buffer capacity in bytes (> 0)
      */
     construct(GraphicsDevice device, bytes sizeBytes) {
-        self.handle = (u64) 0;
-        self.byteSize = (bytes) 0;
+        self.handle = 0;
+        self.byteSize = 0;
         self.backendKind = GraphicsBackend.NONE;
-        if (!device || !GraphicsDevice.isOpen(device) || sizeBytes == (bytes) 0) return;
+        if (!device || !GraphicsDevice.isOpen(device) || sizeBytes == 0) return;
         enum b = GraphicsDevice.backend(device);
         u64 dh = GraphicsDevice.nativeHandle(device);
         if (b == GraphicsBackend.METAL) {
             u64 bh = Metal.bufferAlloc(dh, sizeBytes);
-            if (bh != (u64) 0) {
+            if (bh != 0) {
                 self.handle = bh;
                 self.byteSize = Metal.bufferSize(bh);
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
             u64 bh = vulkan_buffer_alloc(dh, sizeBytes);
-            if (bh != (u64) 0) {
+            if (bh != 0) {
                 self.handle = bh;
                 self.byteSize = vulkan_buffer_size(bh);
                 self.backendKind = b;
@@ -162,7 +162,7 @@ class GraphicsBuffer {
      */
     #hotcode
     bool isOpen(self) {
-        return self.handle != (u64) 0;
+        return self.handle != 0;
     }
 
     /**
@@ -202,7 +202,7 @@ class GraphicsBuffer {
      * @return true on success
      */
     bool write(self, bytes dstOffset, u8[] src, bytes srcOffset, bytes len) {
-        if (self.handle == (u64) 0) return false;
+        if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
         }
@@ -223,7 +223,7 @@ class GraphicsBuffer {
      * @return true on success
      */
     bool read(self, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len) {
-        if (self.handle == (u64) 0) return false;
+        if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
         }
@@ -241,15 +241,15 @@ class GraphicsBuffer {
      * @param self buffer instance
      */
     fn close(self) {
-        if (self.handle != (u64) 0) {
+        if (self.handle != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.bufferFree(self.handle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 vulkan_buffer_free(self.handle);
             }
-            self.handle = (u64) 0;
+            self.handle = 0;
         }
-        self.byteSize = (bytes) 0;
+        self.byteSize = 0;
         self.backendKind = GraphicsBackend.NONE;
     }
 }

@@ -99,10 +99,10 @@ class GraphicsDevice {
     /**
      * Dummy white fallback bindless slot index (always 0).
      */
-    #final u32 DUMMY_SLOT = (u32) 0;
+    #final u32 DUMMY_SLOT = 0;
 
-    u64 sharedMetalHandle = (u64) 0;
-    u64 sharedVulkanHandle = (u64) 0;
+    u64 sharedMetalHandle = 0;
+    u64 sharedVulkanHandle = 0;
 
     struct {
         u64 handle,
@@ -110,14 +110,14 @@ class GraphicsDevice {
     }
 
     private u64 ensureMetalSingleton() {
-        if (sharedMetalHandle == (u64) 0 && Metal.isAvailable()) {
+        if (sharedMetalHandle == 0 && Metal.isAvailable()) {
             sharedMetalHandle = Metal.deviceCreate();
         }
         return sharedMetalHandle;
     }
 
     private u64 ensureVulkanSingleton() {
-        if (sharedVulkanHandle == (u64) 0 && vulkan_is_available()) {
+        if (sharedVulkanHandle == 0 && vulkan_is_available()) {
             sharedVulkanHandle = vulkan_device_create();
         }
         return sharedVulkanHandle;
@@ -353,13 +353,13 @@ class GraphicsDevice {
      * resources have been closed.
      */
     fn shutdown() {
-        if (sharedMetalHandle != (u64) 0) {
+        if (sharedMetalHandle != 0) {
             Metal.deviceDestroy(sharedMetalHandle);
-            sharedMetalHandle = (u64) 0;
+            sharedMetalHandle = 0;
         }
-        if (sharedVulkanHandle != (u64) 0) {
+        if (sharedVulkanHandle != 0) {
             vulkan_device_destroy(sharedVulkanHandle);
-            sharedVulkanHandle = (u64) 0;
+            sharedVulkanHandle = 0;
         }
     }
 
@@ -370,16 +370,16 @@ class GraphicsDevice {
      * Reuses the existing process-wide command queue instead of creating a new one.
      */
     construct() {
-        self.handle = (u64) 0;
+        self.handle = 0;
         self.backendKind = GraphicsBackend.NONE;
         u64 mh = ensureMetalSingleton();
-        if (mh != (u64) 0) {
+        if (mh != 0) {
             self.handle = mh;
             self.backendKind = GraphicsBackend.METAL;
             return;
         }
         u64 vh = ensureVulkanSingleton();
-        if (vh != (u64) 0) {
+        if (vh != 0) {
             self.handle = vh;
             self.backendKind = GraphicsBackend.VULKAN;
         }
@@ -392,17 +392,17 @@ class GraphicsDevice {
      * @param requested backend enum constant (`GraphicsBackend.METAL` or `GraphicsBackend.VULKAN`)
      */
     construct(enum requested) {
-        self.handle = (u64) 0;
+        self.handle = 0;
         self.backendKind = GraphicsBackend.NONE;
         if (requested == GraphicsBackend.METAL) {
             u64 mh = ensureMetalSingleton();
-            if (mh != (u64) 0) {
+            if (mh != 0) {
                 self.handle = mh;
                 self.backendKind = GraphicsBackend.METAL;
             }
         } else if (requested == GraphicsBackend.VULKAN) {
             u64 vh = ensureVulkanSingleton();
-            if (vh != (u64) 0) {
+            if (vh != 0) {
                 self.handle = vh;
                 self.backendKind = GraphicsBackend.VULKAN;
             }
@@ -419,7 +419,7 @@ class GraphicsDevice {
      */
     #hotcode
     bool isOpen(self) {
-        return self.handle != (u64) 0;
+        return self.handle != 0;
     }
 
     /**
@@ -455,7 +455,7 @@ class GraphicsDevice {
      * @return device name string, or `"none"` if closed
      */
     string name(self) {
-        if (self.handle == (u64) 0) return "none";
+        if (self.handle == 0) return "none";
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceName(self.handle);
         if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_name(self.handle);
         return "none";
@@ -468,10 +468,10 @@ class GraphicsDevice {
      * @return maximum buffer bytes, or 0 if closed
      */
     u64 maxBufferBytes(self) {
-        if (self.handle == (u64) 0) return (u64) 0;
+        if (self.handle == 0) return 0;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceMaxBufferBytes(self.handle);
         if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_max_buffer_bytes(self.handle);
-        return (u64) 0;
+        return 0;
     }
 
     /**
@@ -481,7 +481,7 @@ class GraphicsDevice {
      * @return true when unified memory is active
      */
     bool hasUnifiedMemory(self) {
-        if (self.handle == (u64) 0) return false;
+        if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceHasUnifiedMemory(self.handle);
         if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_has_unified_memory(self.handle);
         return false;
@@ -494,7 +494,7 @@ class GraphicsDevice {
      * @return true on success
      */
     bool waitIdle(self) {
-        if (self.handle == (u64) 0) return false;
+        if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceWaitIdle(self.handle);
         if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_wait_idle(self.handle);
         return false;
@@ -509,7 +509,7 @@ class GraphicsDevice {
      * @param self device instance
      */
     fn close(self) {
-        self.handle = (u64) 0;
+        self.handle = 0;
         self.backendKind = GraphicsBackend.NONE;
     }
 }

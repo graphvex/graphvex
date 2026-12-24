@@ -75,20 +75,20 @@ class PixelFormat {
     #hotcode
     u32 ordinal(PixelFormat fmt) {
         switch (fmt) {
-            case PixelFormat.RGBA8_UNORM:  return (u32) 0;
-            case PixelFormat.RGBA8_SRGB:   return (u32) 1;
-            case PixelFormat.RGBA16_FLOAT: return (u32) 2;
-            case PixelFormat.RGBA32_FLOAT: return (u32) 3;
-            case PixelFormat.RG16_FLOAT:   return (u32) 4;
-            case PixelFormat.R16_UNORM:    return (u32) 5;
-            case PixelFormat.R32_FLOAT:    return (u32) 6;
-            case PixelFormat.R32_UINT:     return (u32) 7;
-            case PixelFormat.D32_FLOAT:    return (u32) 8;
-            case PixelFormat.D32_FLOAT_S8: return (u32) 9;
-            case PixelFormat.R8_UNORM:     return (u32) 10;
-            case PixelFormat.NV12:         return (u32) 11;
-            case PixelFormat.BGRA8_UNORM:  return (u32) 12;
-            case PixelFormat.BGRA8_SRGB:   return (u32) 13;
+            case PixelFormat.RGBA8_UNORM:  return 0;
+            case PixelFormat.RGBA8_SRGB:   return 1;
+            case PixelFormat.RGBA16_FLOAT: return 2;
+            case PixelFormat.RGBA32_FLOAT: return 3;
+            case PixelFormat.RG16_FLOAT:   return 4;
+            case PixelFormat.R16_UNORM:    return 5;
+            case PixelFormat.R32_FLOAT:    return 6;
+            case PixelFormat.R32_UINT:     return 7;
+            case PixelFormat.D32_FLOAT:    return 8;
+            case PixelFormat.D32_FLOAT_S8: return 9;
+            case PixelFormat.R8_UNORM:     return 10;
+            case PixelFormat.NV12:         return 11;
+            case PixelFormat.BGRA8_UNORM:  return 12;
+            case PixelFormat.BGRA8_SRGB:   return 13;
         }
     }
 
@@ -103,20 +103,20 @@ class PixelFormat {
     #hotcode
     u32 bytesPerPixel(PixelFormat fmt) {
         switch (fmt) {
-            case PixelFormat.RGBA8_UNORM:  return (u32) 4;
-            case PixelFormat.RGBA8_SRGB:   return (u32) 4;
-            case PixelFormat.RGBA16_FLOAT: return (u32) 8;
-            case PixelFormat.RGBA32_FLOAT: return (u32) 16;
-            case PixelFormat.RG16_FLOAT:   return (u32) 4;
-            case PixelFormat.R16_UNORM:    return (u32) 2;
-            case PixelFormat.R32_FLOAT:    return (u32) 4;
-            case PixelFormat.R32_UINT:     return (u32) 4;
-            case PixelFormat.D32_FLOAT:    return (u32) 4;
-            case PixelFormat.D32_FLOAT_S8: return (u32) 8;
-            case PixelFormat.R8_UNORM:     return (u32) 1;
-            case PixelFormat.NV12:         return (u32) 2;
-            case PixelFormat.BGRA8_UNORM:  return (u32) 4;
-            case PixelFormat.BGRA8_SRGB:   return (u32) 4;
+            case PixelFormat.RGBA8_UNORM:  return 4;
+            case PixelFormat.RGBA8_SRGB:   return 4;
+            case PixelFormat.RGBA16_FLOAT: return 8;
+            case PixelFormat.RGBA32_FLOAT: return 16;
+            case PixelFormat.RG16_FLOAT:   return 4;
+            case PixelFormat.R16_UNORM:    return 2;
+            case PixelFormat.R32_FLOAT:    return 4;
+            case PixelFormat.R32_UINT:     return 4;
+            case PixelFormat.D32_FLOAT:    return 4;
+            case PixelFormat.D32_FLOAT_S8: return 8;
+            case PixelFormat.R8_UNORM:     return 1;
+            case PixelFormat.NV12:         return 2;
+            case PixelFormat.BGRA8_UNORM:  return 4;
+            case PixelFormat.BGRA8_SRGB:   return 4;
         }
     }
 
@@ -146,7 +146,7 @@ class PixelFormat {
      */
     #hotcode
     u8 red(u32 rgba) {
-        return (u8) ((rgba >> 24) & (u32) 255);
+        return (u8) ((rgba >> 24) & 255);
     }
 
     /**
@@ -159,7 +159,7 @@ class PixelFormat {
      */
     #hotcode
     u8 green(u32 rgba) {
-        return (u8) ((rgba >> 16) & (u32) 255);
+        return (u8) ((rgba >> 16) & 255);
     }
 
     /**
@@ -172,7 +172,7 @@ class PixelFormat {
      */
     #hotcode
     u8 blue(u32 rgba) {
-        return (u8) ((rgba >> 8) & (u32) 255);
+        return (u8) ((rgba >> 8) & 255);
     }
 
     /**
@@ -185,6 +185,6 @@ class PixelFormat {
      */
     #hotcode
     u8 alpha(u32 rgba) {
-        return (u8) (rgba & (u32) 255);
+        return (u8) (rgba & 255);
     }
 }

@@ -25,14 +25,14 @@
  * built-in `color` (16-byte linear RGBA) and `rgba8` (4-byte packed `0xRRGGBBAA`)
  * primitives.
  *
- * Use `Color` for named color constants, channel clamping (`clamp01`), packing
+ * Use `Color` for named color constants, packing
  * between `color` and `rgba8`, converting from HSV / CMYK / OKLCH, linear
  * interpolation (`lerp`), and Rec. 709 `luminance`.
  *
  * How it works: exposes `#final color` palette constants initialized from
  * `0xRRGGBBAA` hex literals alongside stateless `#hotcode` pure functions.
  * `fromHSV`, `fromCMYK`, `fromOKLCH`, and `lerp` clamp output channels into
- * `[0.0f, 1.0f]` via `Color.clamp01`.
+ * `[0.0f, 1.0f]` via `Math.clamp`.
  *
  * Memory, Ownership & `#hotcode`: stateless utility class -- zero runtime
  * allocations (`#hotcode`-safe across every method). Never instantiated or
@@ -201,23 +201,6 @@ class Color {
     #final color yellowOrange = 0xFFAE42FF;
 
     /**
-     * Clamps a floating-point channel value to the `[0.0f, 1.0f]` unit range.
-     *
-     * @param x input channel value
-     * @return clamped value in `[0.0f, 1.0f]`
-     */
-    #hotcode
-    f32 clamp01(f32 x) {
-        if (x < 0.0f) {
-            return 0.0f;
-        }
-        if (x > 1.0f) {
-            return 1.0f;
-        }
-        return x;
-    }
-
-    /**
      * Constructs a 16-byte `color` from normalized `[0.0f, 1.0f]` RGBA channels.
      *
      * @param r red channel
@@ -229,10 +212,10 @@ class Color {
     #hotcode
     color rgba(f32 r, f32 g, f32 b, f32 a) {
         color out = 0x000000FF;
-        out.r = Color.clamp01(r);
-        out.g = Color.clamp01(g);
-        out.b = Color.clamp01(b);
-        out.a = Color.clamp01(a);
+        out.r = Math.clamp(r, 0.0f, 1.0f);
+        out.g = Math.clamp(g, 0.0f, 1.0f);
+        out.b = Math.clamp(b, 0.0f, 1.0f);
+        out.a = Math.clamp(a, 0.0f, 1.0f);
         return out;
     }
 
@@ -283,8 +266,8 @@ class Color {
      */
     #hotcode
     color fromHSV(f32 h, f32 s, f32 v, f32 a) {
-        f32 sc = Color.clamp01(s);
-        f32 vc = Color.clamp01(v);
+        f32 sc = Math.clamp(s, 0.0f, 1.0f);
+        f32 vc = Math.clamp(v, 0.0f, 1.0f);
         f32 c = vc * sc;
         f32 hue = h;
         while (hue < 0.0f) {
@@ -334,10 +317,10 @@ class Color {
      */
     #hotcode
     color fromCMYK(f32 c, f32 m, f32 y, f32 k, f32 a) {
-        f32 invK = 1.0f - Color.clamp01(k);
-        f32 r = (1.0f - Color.clamp01(c)) * invK;
-        f32 g = (1.0f - Color.clamp01(m)) * invK;
-        f32 b = (1.0f - Color.clamp01(y)) * invK;
+        f32 invK = 1.0f - Math.clamp(k, 0.0f, 1.0f);
+        f32 r = (1.0f - Math.clamp(c, 0.0f, 1.0f)) * invK;
+        f32 g = (1.0f - Math.clamp(m, 0.0f, 1.0f)) * invK;
+        f32 b = (1.0f - Math.clamp(y, 0.0f, 1.0f)) * invK;
         return Color.rgba(r, g, b, a);
     }
 
@@ -380,7 +363,7 @@ class Color {
      */
     #hotcode
     color lerp(color a, color b, f32 t) {
-        f32 tc = Color.clamp01(t);
+        f32 tc = Math.clamp(t, 0.0f, 1.0f);
         f32 inv = 1.0f - tc;
         return Color.rgba(
             a.r * inv + b.r * tc,

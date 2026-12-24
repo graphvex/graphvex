@@ -1,0 +1,565 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.PixelFormat
+
+/**
+ * Concrete 2D pixel raster buffer and zero-copy sub-view primitive (`vex.graphics.Raster`).
+ *
+ * Use `Raster` as the raw 2D pixel data container underneath `Image` (paged CPU/SSD),
+ * or directly whenever you need an in-memory 2D pixel buffer with row stride, format,
+ * rectangular sub-views (`view(x, y, w, h)`), pixel read/write, and `scissor` blits.
+ *
+ * How it works:
+ * - Owned root rasters allocate a contiguous `array<u8> pixels` buffer (`ownsPixels = true`,
+ *   `FLAG_OWNED`) and record `bounds = Rect<u32>(0, 0, width, height)`.
+ * - Zero-copy sub-views (`view(x, y, w, h)` or `view(region)`) share the parent's `u8[]`
+ *   slice and `strideBytes` with `ownsPixels = false` and `FLAG_SUBVIEW`, offsetting all
+ *   pixel reads, writes, clears, and scissors by `(bounds.x, bounds.y)` without copying.
+ *
+ * Memory, Ownership & `#hotcode`: `construct(w, h)` allocates CPU pixel memory (not
+ * `#hotcode`-safe). `isValid`, `isSubView`, `byteSize`, `originX`, `originY`,
+ * `regionBounds`, `pixelView`, `getPixel`, `setPixel`, `getColor`, `setColor`, `clear`,
+ * and `scissor` perform zero allocations (`#hotcode`-safe). Call `close(self)` when done.
+ *
+ * Scope and Limitations:
+ * - Pixel helpers (`getPixel`, `setPixel`, `getColor`, `setColor`, `clear`, `scissor`)
+ *   operate on 4-byte-per-pixel RGBA8/BGRA8 layouts; out-of-bounds accesses fail safe.
+ * - Sub-views borrow their parent's pixel slice; close sub-views before closing the parent.
+ *
+ * Example:
+ * ```vex
+ * Raster r = Raster(64, 64);
+ * Raster.setPixel(r, 4, 4, 255, 128, 0, 255);
+ * Raster tile = Raster.view(r, 4, 4, 16, 16);
+ * u32 px = Raster.getPixel(tile, 0, 0);
+ * Raster.close(tile);
+ * Raster.close(r);
+ * ```
+ *
+ * @field width       logical raster width in pixels
+ * @field height      logical raster height in pixels
+ * @field strideBytes row stride in bytes of the backing buffer
+ * @field format      pixel storage layout (`PixelFormat`)
+ * @field flags       bitmask of `FLAG_*` constants
+ * @field bounds      sub-view pixel region `(x, y, w, h)` within the root raster
+ * @field pixels      owned contiguous pixel byte buffer (empty on sub-views)
+ * @field viewSlice   borrowed byte slice for sub-views
+ * @field ownsPixels  true when this raster owns `pixels`
+ * @see vex.graphics.Image
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.PixelFormat
+ */
+class Raster {
+    /**
+     * Kind discriminator for an uninitialized or closed raster.
+     */
+    #final u32 KIND_NONE = 0;
+
+    /**
+     * Kind discriminator for a GPU/virtual `GraphicsImage`.
+     */
+    #final u32 KIND_GRAPHICS = 1;
+
+    /**
+     * Kind discriminator for an OS-handled RAM `BackingImage`.
+     */
+    #final u32 KIND_BACKING = 2;
+
+    /**
+     * Kind discriminator for a paged CPU/SSD `Image`.
+     */
+    #final u32 KIND_IMAGE = 3;
+
+    /**
+     * Empty flag mask.
+     */
+    #final u32 FLAG_NONE = 0;
+
+    /**
+     * Marks a zero-copy sub-view borrowing a rectangular region of a parent raster.
+     */
+    #final u32 FLAG_SUBVIEW = 1;
+
+    /**
+     * Marks a raster whose backing memory may be purged under memory pressure.
+     */
+    #final u32 FLAG_PURGEABLE = 2;
+
+    /**
+     * Marks a raster that owns its underlying pixel storage.
+     */
+    #final u32 FLAG_OWNED = 4;
+
+    struct {
+        u32 width,
+        u32 height,
+        u32 strideBytes,
+        PixelFormat format,
+        u32 flags,
+        rect<u32> bounds,
+        array<u8> pixels,
+        u8[] viewSlice,
+        bool ownsPixels
+    }
+
+    /**
+     * Constructs an empty, zero-dimension `Raster`.
+     */
+    construct() {
+        self.width = 0;
+        self.height = 0;
+        self.strideBytes = 0;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.flags = FLAG_NONE;
+        self.bounds = Rect<u32>(0, 0, 0, 0);
+        self.pixels = Array(4);
+        self.viewSlice = Array.view(self.pixels);
+        self.ownsPixels = true;
+    }
+
+    /**
+     * Constructs an owned RGBA8_UNORM `Raster` of `width x height` pixels.
+     *
+     * @param width  raster width in pixels (> 0)
+     * @param height raster height in pixels (> 0)
+     */
+    construct(u32 width, u32 height) {
+        self.width = width;
+        self.height = height;
+        self.format = PixelFormat.RGBA8_UNORM;
+        self.strideBytes = width * 4;
+        self.flags = FLAG_OWNED;
+        self.bounds = Rect<u32>(0, 0, width, height);
+        bytes total = ((bytes) self.strideBytes) * ((bytes) height);
+        self.pixels = Array(total > 0 ? (u64) total : 4);
+        self.viewSlice = Array.view(self.pixels);
+        self.ownsPixels = true;
+    }
+
+    /**
+     * Constructs an owned `Raster` of `width x height` pixels with an explicit `PixelFormat`.
+     *
+     * @param width  raster width in pixels (> 0)
+     * @param height raster height in pixels (> 0)
+     * @param format pixel storage layout (`PixelFormat`)
+     */
+    construct(u32 width, u32 height, PixelFormat format) {
+        u32 bpp = PixelFormat.bytesPerPixel(format);
+        self.width = width;
+        self.height = height;
+        self.format = format;
+        self.strideBytes = width * bpp;
+        self.flags = FLAG_OWNED;
+        self.bounds = Rect<u32>(0, 0, width, height);
+        bytes total = ((bytes) self.strideBytes) * ((bytes) height);
+        self.pixels = Array(total > 0 ? (u64) total : 4);
+        self.viewSlice = Array.view(self.pixels);
+        self.ownsPixels = true;
+    }
+
+    /**
+     * Constructs a zero-copy non-owning sub-view over `externalSlice` bounded by `subBounds`.
+     *
+     * @param width         sub-view width in pixels
+     * @param height        sub-view height in pixels
+     * @param strideBytes   parent row stride in bytes
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @param externalSlice borrowed parent pixel byte slice
+     * @param subBounds     sub-view origin and size within the root raster
+     */
+    construct(u32 width, u32 height, u32 strideBytes, PixelFormat format, u8[] externalSlice, rect<u32> subBounds) {
+        self.width = width;
+        self.height = height;
+        self.strideBytes = strideBytes;
+        self.format = format;
+        self.flags = FLAG_SUBVIEW;
+        self.bounds = subBounds;
+        self.viewSlice = externalSlice;
+        self.ownsPixels = false;
+    }
+
+    /**
+     * Returns true when this raster has non-zero dimensions and a non-zero row stride.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return true when valid
+     */
+    #hotcode
+    bool isValid(self) {
+        return self.width > 0 && self.height > 0 && self.strideBytes > 0;
+    }
+
+    /**
+     * Returns true when this raster is a zero-copy sub-view (`FLAG_SUBVIEW`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return true when sub-view
+     */
+    #hotcode
+    bool isSubView(self) {
+        u32 masked = self.flags & FLAG_SUBVIEW;
+        return masked != 0;
+    }
+
+    /**
+     * Returns the total byte footprint of the raster (`strideBytes * height`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return total byte count
+     */
+    #hotcode
+    bytes byteSize(self) {
+        return ((bytes) self.strideBytes) * ((bytes) self.height);
+    }
+
+    /**
+     * Returns the X origin in pixels within the root raster (`0` for root rasters).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return sub-view origin X in pixels
+     */
+    #hotcode
+    u32 originX(self) {
+        return self.bounds.x;
+    }
+
+    /**
+     * Returns the Y origin in pixels within the root raster (`0` for root rasters).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return sub-view origin Y in pixels
+     */
+    #hotcode
+    u32 originY(self) {
+        return self.bounds.y;
+    }
+
+    /**
+     * Returns the pixel region rectangle `(x, y, w, h)` covered by this raster.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return region rectangle
+     */
+    #hotcode
+    rect<u32> regionBounds(self) {
+        return self.bounds;
+    }
+
+    /**
+     * Returns a non-owning `u8[]` view over the raster's backing pixel buffer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @return borrowed pixel byte slice
+     */
+    #hotcode
+    u8[] pixelView(self) {
+        if (self.ownsPixels) {
+            return Array.view(self.pixels);
+        }
+        return self.viewSlice;
+    }
+
+    /**
+     * Creates a zero-copy rectangular sub-view `(x, y, w, h)` into this `Raster`.
+     *
+     * Clips `(w, h)` to fit within this raster's bounds and shares the underlying
+     * pixel slice without copying any bytes.
+     *
+     * @param self source raster
+     * @param x    sub-view origin X relative to this raster
+     * @param y    sub-view origin Y relative to this raster
+     * @param w    sub-view width in pixels
+     * @param h    sub-view height in pixels
+     * @return non-owning sub-view `Raster`
+     */
+    Raster view(self, u32 x, u32 y, u32 w, u32 h) {
+        if (x >= self.width || y >= self.height || w == 0 || h == 0) {
+            return Raster(0, 0, 0, self.format, self.viewSlice, Rect<u32>(0, 0, 0, 0));
+        }
+        u32 cw = w;
+        if (cw > self.width - x) cw = self.width - x;
+        u32 ch = h;
+        if (ch > self.height - y) ch = self.height - y;
+        u32 absX = self.bounds.x + x;
+        u32 absY = self.bounds.y + y;
+        u8[] backing = Raster.pixelView(self);
+        return Raster(cw, ch, self.strideBytes, self.format, backing, Rect<u32>(absX, absY, cw, ch));
+    }
+
+    /**
+     * Creates a zero-copy sub-view for `region` inside this `Raster`.
+     *
+     * @param self   source raster
+     * @param region sub-view rectangle `(x, y, w, h)`
+     * @return non-owning sub-view `Raster`
+     */
+    #overload
+    Raster view(self, rect<u32> region) {
+        return Raster.view(self, region.x, region.y, region.w, region.h);
+    }
+
+    /**
+     * Writes an RGBA8 pixel at `(x, y)` (top-down origin, relative to sub-view bounds).
+     * Out-of-bounds coordinates are ignored.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @param r    red channel (0..255)
+     * @param g    green channel (0..255)
+     * @param b    blue channel (0..255)
+     * @param a    alpha channel (0..255)
+     */
+    #hotcode
+    fn setPixel(self, u32 x, u32 y, u8 r, u8 g, u8 b, u8 a) {
+        if (x >= self.width || y >= self.height) return;
+        u8[] buf = Raster.pixelView(self);
+        u32 ax = self.bounds.x + x;
+        u32 ay = self.bounds.y + y;
+        bytes off = (((bytes) ay) * ((bytes) self.strideBytes)) + (((bytes) ax) * 4);
+        if (off + 3 >= buf.len) return;
+        buf[off] = r;
+        buf[off + 1] = g;
+        buf[off + 2] = b;
+        buf[off + 3] = a;
+    }
+
+    /**
+     * Reads the packed `0xRRGGBBAA` pixel at `(x, y)` (top-down origin, relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @return packed `0xRRGGBBAA` value, or `0` if out of bounds
+     */
+    #hotcode
+    u32 getPixel(self, u32 x, u32 y) {
+        if (x >= self.width || y >= self.height) return 0;
+        u8[] buf = Raster.pixelView(self);
+        u32 ax = self.bounds.x + x;
+        u32 ay = self.bounds.y + y;
+        bytes off = (((bytes) ay) * ((bytes) self.strideBytes)) + (((bytes) ax) * 4);
+        if (off + 3 >= buf.len) return 0;
+        return PixelFormat.packRgba(
+            buf[off],
+            buf[off + 1],
+            buf[off + 2],
+            buf[off + 3]
+        );
+    }
+
+    /**
+     * Reads the normalized linear RGBA `color` at `(x, y)` (relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @return normalized `color(r, g, b, a)` in `[0.0f, 1.0f]`
+     */
+    #hotcode
+    color getColor(self, u32 x, u32 y) {
+        u32 rgba = Raster.getPixel(self, x, y);
+        f32 inv = 1.0f / 255.0f;
+        return color(
+            ((f32) PixelFormat.red(rgba)) * inv,
+            ((f32) PixelFormat.green(rgba)) * inv,
+            ((f32) PixelFormat.blue(rgba)) * inv,
+            ((f32) PixelFormat.alpha(rgba)) * inv
+        );
+    }
+
+    /**
+     * Writes a normalized RGBA `color` at `(x, y)` (relative to sub-view bounds).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self raster instance
+     * @param x    column index in `[0, width)`
+     * @param y    row index in `[0, height)`
+     * @param c    normalized `color(r, g, b, a)` in `[0.0f, 1.0f]`
+     */
+    #hotcode
+    fn setColor(self, u32 x, u32 y, color c) {
+        f32 cr = c.r < 0.0f ? 0.0f : (c.r > 1.0f ? 1.0f : c.r);
+        f32 cg = c.g < 0.0f ? 0.0f : (c.g > 1.0f ? 1.0f : c.g);
+        f32 cb = c.b < 0.0f ? 0.0f : (c.b > 1.0f ? 1.0f : c.b);
+        f32 ca = c.a < 0.0f ? 0.0f : (c.a > 1.0f ? 1.0f : c.a);
+        Raster.setPixel(
+            self,
+            x,
+            y,
+            (u8) ((cr * 255.0f) + 0.5f),
+            (u8) ((cg * 255.0f) + 0.5f),
+            (u8) ((cb * 255.0f) + 0.5f),
+            (u8) ((ca * 255.0f) + 0.5f)
+        );
+    }
+
+    /**
+     * Fills the entire RGBA8 raster (or active sub-view region) with a packed `0xRRGGBBAA` color.
+     *
+     * O(width * height) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      raster instance
+     * @param clearRgba packed `0xRRGGBBAA` color
+     */
+    #hotcode
+    fn clear(self, u32 clearRgba) {
+        u8 r = PixelFormat.red(clearRgba);
+        u8 g = PixelFormat.green(clearRgba);
+        u8 b = PixelFormat.blue(clearRgba);
+        u8 a = PixelFormat.alpha(clearRgba);
+        u8[] buf = Raster.pixelView(self);
+        for (u32 y : [0, self.height]) {
+            bytes rowOff = ((bytes) (self.bounds.y + y)) * ((bytes) self.strideBytes);
+            for (u32 x : [0, self.width]) {
+                bytes o = rowOff + (((bytes) (self.bounds.x + x)) * 4);
+                if (o + 3 < buf.len) {
+                    buf[o] = r;
+                    buf[o + 1] = g;
+                    buf[o + 2] = b;
+                    buf[o + 3] = a;
+                }
+            }
+        }
+    }
+
+    /**
+     * Copies `srcRect` from this `Raster` into `dst` at `(dstX, dstY)`.
+     *
+     * Clips automatically to both source and destination bounds and honors sub-view origins.
+     *
+     * @param self    source raster
+     * @param dst     destination raster
+     * @param srcRect source pixel rectangle `(x, y, w, h)`
+     * @param dstX    destination origin X in pixels
+     * @param dstY    destination origin Y in pixels
+     * @return true when at least one pixel was copied
+     */
+    #hotcode
+    bool scissor(self, Raster dst, rect<u32> srcRect, u32 dstX, u32 dstY) {
+        if (!dst || srcRect.w == 0 || srcRect.h == 0) return false;
+        if (srcRect.x >= self.width || srcRect.y >= self.height) return false;
+        if (dstX >= dst.width || dstY >= dst.height) return false;
+        u32 cw = srcRect.w;
+        if (cw > self.width - srcRect.x) cw = self.width - srcRect.x;
+        if (cw > dst.width - dstX) cw = dst.width - dstX;
+        u32 ch = srcRect.h;
+        if (ch > self.height - srcRect.y) ch = self.height - srcRect.y;
+        if (ch > dst.height - dstY) ch = dst.height - dstY;
+        if (cw == 0 || ch == 0) return false;
+
+        u8[] srcBuf = Raster.pixelView(self);
+        u8[] dstBuf = Raster.pixelView(dst);
+        u32 sx0 = self.bounds.x + srcRect.x;
+        u32 sy0 = self.bounds.y + srcRect.y;
+        u32 dx0 = dst.bounds.x + dstX;
+        u32 dy0 = dst.bounds.y + dstY;
+        bytes sStride = (bytes) self.strideBytes;
+        bytes dStride = (bytes) dst.strideBytes;
+        for (u32 row : [0, ch]) {
+            bytes sRow = ((bytes) (sy0 + row)) * sStride;
+            bytes dRow = ((bytes) (dy0 + row)) * dStride;
+            for (u32 col : [0, cw]) {
+                bytes so = sRow + (((bytes) (sx0 + col)) * 4);
+                bytes doff = dRow + (((bytes) (dx0 + col)) * 4);
+                if (so + 3 < srcBuf.len && doff + 3 < dstBuf.len) {
+                    dstBuf[doff] = srcBuf[so];
+                    dstBuf[doff + 1] = srcBuf[so + 1];
+                    dstBuf[doff + 2] = srcBuf[so + 2];
+                    dstBuf[doff + 3] = srcBuf[so + 3];
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Copies a rectangular pixel region `(srcX, srcY, w, h)` from this `Raster` into `dst` at `(dstX, dstY)`.
+     *
+     * @param self source raster
+     * @param dst  destination raster
+     * @param srcX source origin X in pixels
+     * @param srcY source origin Y in pixels
+     * @param w    region width in pixels
+     * @param h    region height in pixels
+     * @param dstX destination origin X in pixels
+     * @param dstY destination origin Y in pixels
+     * @return true when pixels were copied
+     */
+    #overload
+    #hotcode
+    bool scissor(self, Raster dst, u32 srcX, u32 srcY, u32 w, u32 h, u32 dstX, u32 dstY) {
+        return Raster.scissor(self, dst, Rect<u32>(srcX, srcY, w, h), dstX, dstY);
+    }
+
+    /**
+     * Copies the full overlapping pixel area of this `Raster` into `dst` at `(0, 0)`.
+     *
+     * @param self source raster
+     * @param dst  destination raster
+     * @return true when pixels were copied
+     */
+    #overload
+    #hotcode
+    bool scissor(self, Raster dst) {
+        return Raster.scissor(self, dst, Rect<u32>(0, 0, self.width, self.height), 0, 0);
+    }
+
+    /**
+     * Resets raster metadata idempotently. Closing a sub-view leaves the parent buffer intact.
+     *
+     * @param self raster instance
+     * @return true when a valid raster was closed, false if already closed
+     */
+    bool close(self) {
+        if (self.width == 0 && self.height == 0 && self.strideBytes == 0) {
+            return false;
+        }
+        self.ownsPixels = false;
+        self.width = 0;
+        self.height = 0;
+        self.strideBytes = 0;
+        self.flags = FLAG_NONE;
+        self.bounds = Rect<u32>(0, 0, 0, 0);
+        return true;
+    }
+}

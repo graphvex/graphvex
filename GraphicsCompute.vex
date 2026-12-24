@@ -57,7 +57,7 @@
  * ```vex
  * GraphicsDevice dev = GraphicsDevice.shared();
  * GraphicsCompute pipe = GraphicsCompute(dev, mslSource, "scale_u32");
- * pipe.dispatch1D(inBuf, outBuf, null, (u32) 64);
+ * pipe.dispatch1D(inBuf, outBuf, null, 64);
  * pipe.close();
  * deconstruct(pipe);
  * dev.close();
@@ -95,22 +95,22 @@ class GraphicsCompute {
      * @param entryName compute kernel entry point name
      */
     construct(GraphicsDevice device, string source, string entryName) {
-        self.handle = (u64) 0;
-        self.devHandle = (u64) 0;
+        self.handle = 0;
+        self.devHandle = 0;
         self.backendKind = GraphicsBackend.NONE;
         if (!device || !GraphicsDevice.isOpen(device) || source == null || entryName == null) return;
         enum b = GraphicsDevice.backend(device);
         u64 dh = GraphicsDevice.nativeHandle(device);
         if (b == GraphicsBackend.METAL) {
             u64 ph = Metal.computePipelineCreate(dh, source, entryName);
-            if (ph != (u64) 0) {
+            if (ph != 0) {
                 self.handle = ph;
                 self.devHandle = dh;
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
             u64 ph = vulkan_compute_pipeline_create(dh, source, entryName);
-            if (ph != (u64) 0) {
+            if (ph != 0) {
                 self.handle = ph;
                 self.devHandle = dh;
                 self.backendKind = b;
@@ -157,7 +157,7 @@ class GraphicsCompute {
      */
     #hotcode
     bool isOpen(self) {
-        return self.handle != (u64) 0;
+        return self.handle != 0;
     }
 
     /**
@@ -172,10 +172,10 @@ class GraphicsCompute {
      * @return true on success
      */
     bool dispatch1D(self, GraphicsBuffer buf0, GraphicsBuffer buf1, GraphicsBuffer buf2, u32 threads) {
-        if (self.handle == (u64) 0 || self.devHandle == (u64) 0 || threads == (u32) 0) return false;
-        u64 h0 = buf0 ? GraphicsBuffer.nativeHandle(buf0) : (u64) 0;
-        u64 h1 = buf1 ? GraphicsBuffer.nativeHandle(buf1) : (u64) 0;
-        u64 h2 = buf2 ? GraphicsBuffer.nativeHandle(buf2) : (u64) 0;
+        if (self.handle == 0 || self.devHandle == 0 || threads == 0) return false;
+        u64 h0 = buf0 ? GraphicsBuffer.nativeHandle(buf0) : 0;
+        u64 h1 = buf1 ? GraphicsBuffer.nativeHandle(buf1) : 0;
+        u64 h2 = buf2 ? GraphicsBuffer.nativeHandle(buf2) : 0;
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
         }
@@ -193,15 +193,15 @@ class GraphicsCompute {
      * @param self pipeline instance
      */
     fn close(self) {
-        if (self.handle != (u64) 0) {
+        if (self.handle != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.computePipelineDestroy(self.handle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 vulkan_compute_pipeline_destroy(self.handle);
             }
-            self.handle = (u64) 0;
+            self.handle = 0;
         }
-        self.devHandle = (u64) 0;
+        self.devHandle = 0;
         self.backendKind = GraphicsBackend.NONE;
     }
 }

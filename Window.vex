@@ -57,7 +57,7 @@
  *
  * Example:
  * ```vex
- * Window win = Window("Darling", (u32) 960, (u32) 600);
+ * Window win = Window("Darling", 960, 600);
  * GraphicsSurface surf = GraphicsSurface(Window.layerHandle(win), Window.width(win), Window.height(win), Window.scale(win));
  * while (Window.poll(win)) {
  *     if (Window.didResize(win)) {
@@ -104,12 +104,12 @@ class Window {
      * @param height initial logical height in points (clamped to >= 1)
      */
     construct(string title, u32 width, u32 height) {
-        u32 w = width > (u32) 0 ? width : (u32) 640;
-        u32 h = height > (u32) 0 ? height : (u32) 480;
-        self.nsApp = (u64) 0;
-        self.nsWindow = (u64) 0;
-        self.contentView = (u64) 0;
-        self.layer = (u64) 0;
+        u32 w = width > 0 ? width : 640;
+        u32 h = height > 0 ? height : 480;
+        self.nsApp = 0;
+        self.nsWindow = 0;
+        self.contentView = 0;
+        self.layer = 0;
         self.logicalW = w;
         self.logicalH = h;
         self.backingScale = 1.0d;
@@ -120,28 +120,28 @@ class Window {
 
         u64 clsApp = ObjC.getClass("NSApplication");
         u64 app = ObjC.send0(clsApp, ObjC.sel("sharedApplication"));
-        if (app == (u64) 0) {
+        if (app == 0) {
             ObjC.poolPop(pool);
             return;
         }
-        ObjC.sendBool1(app, ObjC.sel("setActivationPolicy:"), (u64) 0);
+        ObjC.sendBool1(app, ObjC.sel("setActivationPolicy:"), 0);
 
         u64 clsWin = ObjC.getClass("NSWindow");
         u64 allocWin = ObjC.send0(clsWin, ObjC.sel("alloc"));
-        u64 styleMask = (u64) 15;
-        u64 backingBuffered = (u64) 2;
+        u64 styleMask = 15;
+        u64 backingBuffered = 2;
         u64 win = ObjC.sendInitRect(
             allocWin,
             ObjC.sel("initWithContentRect:styleMask:backing:defer:"),
             100.0d, 100.0d, (f64) w, (f64) h,
-            styleMask, backingBuffered, (u64) 0
+            styleMask, backingBuffered, 0
         );
-        if (win == (u64) 0) {
+        if (win == 0) {
             ObjC.poolPop(pool);
             return;
         }
 
-        ObjC.send1(win, ObjC.sel("setReleasedWhenClosed:"), (u64) 0);
+        ObjC.send1(win, ObjC.sel("setReleasedWhenClosed:"), 0);
         u64 nsTitle = ObjC.nsString(title);
         ObjC.send1(win, ObjC.sel("setTitle:"), nsTitle);
 
@@ -153,30 +153,30 @@ class Window {
         u64 clsLayer = ObjC.getClass("CALayer");
         u64 rawLayer = ObjC.send0(clsLayer, ObjC.sel("layer"));
         u64 plainLayer = ObjC.retain(rawLayer);
-        if (plainLayer != (u64) 0) {
+        if (plainLayer != 0) {
             ObjC.send1(plainLayer, ObjC.sel("setContentsGravity:"), ObjC.nsString("topLeft"));
             ObjC.sendSetF64(plainLayer, ObjC.sel("setContentsScale:"), scale);
-            ObjC.send1(plainLayer, ObjC.sel("setOpaque:"), (u64) 1);
+            ObjC.send1(plainLayer, ObjC.sel("setOpaque:"), 1);
             u64 clsDict = ObjC.getClass("NSMutableDictionary");
             u64 clsNull = ObjC.getClass("NSNull");
-            if (clsDict != (u64) 0 && clsNull != (u64) 0) {
+            if (clsDict != 0 && clsNull != 0) {
                 u64 nsNull = ObjC.send0(clsNull, ObjC.sel("null"));
-                u64 actions = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), (u64) 3);
+                u64 actions = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), 3);
                 u64 selSet = ObjC.sel("setObject:forKey:");
                 ObjC.send2(actions, selSet, nsNull, ObjC.nsString("contents"));
                 ObjC.send2(actions, selSet, nsNull, ObjC.nsString("bounds"));
                 ObjC.send2(actions, selSet, nsNull, ObjC.nsString("position"));
                 ObjC.send1(plainLayer, ObjC.sel("setActions:"), actions);
             }
-            if (view != (u64) 0) {
+            if (view != 0) {
                 ObjC.send1(view, ObjC.sel("setLayer:"), plainLayer);
-                ObjC.send1(view, ObjC.sel("setWantsLayer:"), (u64) 1);
+                ObjC.send1(view, ObjC.sel("setWantsLayer:"), 1);
             }
         }
 
         ObjC.send0(win, ObjC.sel("center"));
-        ObjC.send1(win, ObjC.sel("makeKeyAndOrderFront:"), (u64) 0);
-        ObjC.send1(app, ObjC.sel("activateIgnoringOtherApps:"), (u64) 1);
+        ObjC.send1(win, ObjC.sel("makeKeyAndOrderFront:"), 0);
+        ObjC.send1(app, ObjC.sel("activateIgnoringOtherApps:"), 1);
         ObjC.send0(app, ObjC.sel("finishLaunching"));
 
         self.nsApp = app;
@@ -199,7 +199,7 @@ class Window {
      */
     bool poll(self) {
         self.resizedThisTick = false;
-        if (!self.open || self.nsApp == (u64) 0 || self.nsWindow == (u64) 0) {
+        if (!self.open || self.nsApp == 0 || self.nsWindow == 0) {
             return false;
         }
         u64 pool = ObjC.poolPush();
@@ -208,12 +208,12 @@ class Window {
         u64 selSend = ObjC.sel("sendEvent:");
         u64 maskAny = (u64) -1;
 
-        u32 drained = (u32) 0;
-        while (drained < (u32) 256) {
-            u64 ev = ObjC.send4(self.nsApp, selNext, maskAny, (u64) 0, mode, (u64) 1);
-            if (ev == (u64) 0) break;
+        u32 drained = 0;
+        while (drained < 256) {
+            u64 ev = ObjC.send4(self.nsApp, selNext, maskAny, 0, mode, 1);
+            if (ev == 0) break;
             ObjC.send1(self.nsApp, selSend, ev);
-            drained = drained + (u32) 1;
+            drained = drained + 1;
         }
         ObjC.send0(self.nsApp, ObjC.sel("updateWindows"));
 
@@ -224,12 +224,12 @@ class Window {
             return false;
         }
 
-        if (self.contentView != (u64) 0) {
+        if (self.contentView != 0) {
             vec4<f64> bounds = ObjC.sendRect(self.contentView, ObjC.sel("bounds"));
             f64 scale = ObjC.sendF64(self.nsWindow, ObjC.sel("backingScaleFactor"));
             if (scale <= 0.0d) scale = 1.0d;
-            u32 bw = bounds.z > 1.0d ? (u32) bounds.z : (u32) 1;
-            u32 bh = bounds.w > 1.0d ? (u32) bounds.w : (u32) 1;
+            u32 bw = bounds.z > 1.0d ? (u32) bounds.z : 1;
+            u32 bh = bounds.w > 1.0d ? (u32) bounds.w : 1;
             f64 scaleDiff = scale - self.backingScale;
             bool scaleChanged = scaleDiff > 0.001d || scaleDiff < -0.001d;
             if (bw != self.logicalW || bh != self.logicalH || scaleChanged) {
@@ -237,7 +237,7 @@ class Window {
                 self.logicalH = bh;
                 self.backingScale = scale;
                 self.resizedThisTick = true;
-                if (self.layer != (u64) 0) {
+                if (self.layer != 0) {
                     ObjC.sendSetF64(self.layer, ObjC.sel("setContentsScale:"), scale);
                 }
             }
@@ -254,7 +254,7 @@ class Window {
      * @param title new UTF-8 title string
      */
     fn setTitle(self, string title) {
-        if (!self.open || self.nsWindow == (u64) 0) return;
+        if (!self.open || self.nsWindow == 0) return;
         u64 pool = ObjC.poolPush();
         u64 nsTitle = ObjC.nsString(title);
         ObjC.send1(self.nsWindow, ObjC.sel("setTitle:"), nsTitle);
@@ -295,7 +295,7 @@ class Window {
     #getter
     u32 pixelWidth(self) {
         f64 raw = (f64) self.logicalW * self.backingScale + 0.5d;
-        return raw >= 1.0d ? (u32) raw : (u32) 1;
+        return raw >= 1.0d ? (u32) raw : 1;
     }
 
     /**
@@ -308,7 +308,7 @@ class Window {
     #getter
     u32 pixelHeight(self) {
         f64 raw = (f64) self.logicalH * self.backingScale + 0.5d;
-        return raw >= 1.0d ? (u32) raw : (u32) 1;
+        return raw >= 1.0d ? (u32) raw : 1;
     }
 
     /**
@@ -393,16 +393,16 @@ class Window {
         self.open = false;
         self.resizedThisTick = false;
         u64 pool = ObjC.poolPush();
-        if (self.nsWindow != (u64) 0) {
+        if (self.nsWindow != 0) {
             ObjC.send0(self.nsWindow, ObjC.sel("close"));
             ObjC.release(self.nsWindow);
-            self.nsWindow = (u64) 0;
+            self.nsWindow = 0;
         }
-        if (self.layer != (u64) 0) {
+        if (self.layer != 0) {
             ObjC.release(self.layer);
-            self.layer = (u64) 0;
+            self.layer = 0;
         }
-        self.contentView = (u64) 0;
+        self.contentView = 0;
         ObjC.poolPop(pool);
     }
 }

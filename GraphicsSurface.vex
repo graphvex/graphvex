@@ -46,8 +46,8 @@
  *
  * Example:
  * ```vex
- * GraphicsSurface surf = GraphicsSurface(Window.layerHandle(win), (u32) 800, (u32) 600, Window.scale(win));
- * surf.clearAndPresent(PixelFormat.packRgba((u8) 14, (u8) 16, (u8) 22, (u8) 255));
+ * GraphicsSurface surf = GraphicsSurface(Window.layerHandle(win), 800, 600, Window.scale(win));
+ * surf.clearAndPresent(PixelFormat.packRgba(14, 16, 22, 255));
  * surf.close();
  * deconstruct(surf);
  * ```
@@ -139,9 +139,9 @@ class GraphicsSurface {
      */
     #hotcode
     u64 backTextureHandle(self) {
-        if (!self.backing) return (u64) 0;
+        if (!self.backing) return 0;
         BackingImage back = BackingSurface.backBuffer(self.backing);
-        if (!back) return (u64) 0;
+        if (!back) return 0;
         return BackingImage.textureHandle(back);
     }
 
@@ -153,9 +153,9 @@ class GraphicsSurface {
      */
     #hotcode
     u64 backIOSurfaceHandle(self) {
-        if (!self.backing) return (u64) 0;
+        if (!self.backing) return 0;
         BackingImage back = BackingSurface.backBuffer(self.backing);
-        if (!back) return (u64) 0;
+        if (!back) return 0;
         return BackingImage.ioSurfaceHandle(back);
     }
 
@@ -239,7 +239,7 @@ class GraphicsSurface {
      */
     #hotcode
     u32 width(self) {
-        if (!self.backing) return (u32) 0;
+        if (!self.backing) return 0;
         return BackingSurface.width(self.backing);
     }
 
@@ -251,7 +251,7 @@ class GraphicsSurface {
      */
     #hotcode
     u32 height(self) {
-        if (!self.backing) return (u32) 0;
+        if (!self.backing) return 0;
         return BackingSurface.height(self.backing);
     }
 
@@ -263,7 +263,7 @@ class GraphicsSurface {
      */
     #hotcode
     u32 pixelWidth(self) {
-        if (!self.backing) return (u32) 0;
+        if (!self.backing) return 0;
         return BackingSurface.pixelWidth(self.backing);
     }
 
@@ -275,7 +275,7 @@ class GraphicsSurface {
      */
     #hotcode
     u32 pixelHeight(self) {
-        if (!self.backing) return (u32) 0;
+        if (!self.backing) return 0;
         return BackingSurface.pixelHeight(self.backing);
     }
 
@@ -299,7 +299,7 @@ class GraphicsSurface {
      */
     #hotcode
     u64 presentCount(self) {
-        if (!self.backing) return (u64) 0;
+        if (!self.backing) return 0;
         return BackingSurface.presentCount(self.backing);
     }
 
@@ -311,7 +311,7 @@ class GraphicsSurface {
      */
     #hotcode
     u32 activeBackIndex(self) {
-        if (!self.backing) return (u32) 0;
+        if (!self.backing) return 0;
         return BackingSurface.activeBackIndex(self.backing);
     }
 

@@ -1,0 +1,471 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics
+
+#import vex.graphics.GraphicsImage
+#import vex.lang.String
+#import vex.re.Hash
+
+/**
+ * Single GPU fragment shader stage paired with its destination `GraphicsImage` and blend mode.
+ *
+ * Use `FragmentFunction` to pair one output `GraphicsImage` (such as color, `mousePick`,
+ * `specular`, or `normals`) with one `#discrete` fragment function and an optional blend
+ * mode (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`). Bundle 1 to 8 `FragmentFunction`
+ * instances inside a `FragmentCompute` to execute true hardware multiple-render-target
+ * (MRT) rendering in a single `GraphicsRenderer` pass.
+ *
+ * How it works:
+ * - `FragmentFunction(target, MyShader::frag)` and `FragmentFunction(target, MyShader::frag, blendMode)`
+ *   are lowered directly at compile time by `vexc` into `FragmentFunction._fromCompiled(...)`,
+ *   compiling the `#discrete` Vex function to Metal Shading Language / Vulkan SPIR-V with no
+ *   raw shader strings in user code.
+ * - Borrows `targetImage` (never closes or frees it on `close`), and tracks per-attachment
+ *   clear color (`clearColor`), load action (`shouldClear`), blend mode (`blend`), and a
+ *   64-bit FNV-1a fingerprint (`hash`) for O(1) PSO cache lookups.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Borrows `targetImage` -- closing `FragmentFunction` does NOT close or destroy the target
+ * `GraphicsImage`. All metadata getters (`isOpen`, `target`, `clearRgba`, `loadClear`,
+ * `blendMode`, `mslSource`, `entryName`, `spvPath`, `vulkanEntryName`, `sourceHash`) and
+ * setters (`setClearColor`, `setLoadClear`, `setBlendMode`) are O(1) and `#hotcode`-safe.
+ * Call `close(self)` before `deconstruct(ff)`.
+ *
+ * Scope and Limitations:
+ * - Only `#discrete` functions returning `color` (or GPU `vec4<f32>`) are accepted; non-discrete
+ *   functions are rejected at compile time.
+ * - Requires an open `GraphicsImage`; passing a null or closed image leaves the stage closed
+ *   (`isOpen(ff) == false`).
+ *
+ * Example:
+ * ```vex
+ * GraphicsImage pickImg = GraphicsImage(800, 600);
+ * FragmentFunction pick = FragmentFunction(pickImg, MyShader::mousePick);
+ * FragmentFunction spec = FragmentFunction(specImg, MyShader::specular, FragmentFunction.BLEND_ADDITIVE);
+ * FragmentCompute frag = FragmentCompute(pick, spec);
+ * ```
+ *
+ * @field open        true when this fragment function holds an open target and compiled shader
+ * @field targetImage borrowed `GraphicsImage` attachment target
+ * @field mslSrc      compiler-generated Metal Shading Language fragment source
+ * @field entry       Metal fragment entry point name
+ * @field vkSpv       optional Vulkan SPIR-V module path
+ * @field vkEntry     optional Vulkan fragment entry point name
+ * @field clearColor  packed `0xRRGGBBAA` clear color used when `shouldClear` is true
+ * @field shouldClear true to clear the target at pass start, false to preserve prior pixels
+ * @field blend       blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`)
+ * @field hash        64-bit FNV-1a fingerprint of source + entry for PSO cache keying
+ * @see vex.graphics.FragmentCompute
+ * @see vex.graphics.VertexCompute
+ * @see vex.graphics.GraphicsImage
+ * @see vex.graphics.GraphicsRenderer
+ */
+class FragmentFunction {
+    /**
+     * Blend mode: overwrite destination pixels directly.
+     */
+    #final u32 BLEND_NONE = 0;
+
+    /**
+     * Blend mode: standard alpha blending (`SrcAlpha` / `OneMinusSrcAlpha`).
+     */
+    #final u32 BLEND_ALPHA = 1;
+
+    /**
+     * Blend mode: additive blending (`SrcAlpha` / `One`).
+     */
+    #final u32 BLEND_ADDITIVE = 2;
+
+    struct {
+        bool open,
+        GraphicsImage targetImage,
+        string mslSrc,
+        string entry,
+        string vkSpv,
+        string vkEntry,
+        u32 clearColor,
+        bool shouldClear,
+        u32 blend,
+        u64 hash,
+        array<u8> paramsData,
+        u32 paramsLen,
+        string airMetallib
+    }
+
+    /**
+     * Pairs `target` with a `#discrete` fragment function using `BLEND_NONE`.
+     *
+     * Lowered at compile time by `vexc` into GPU shader bytecode for `fragment`.
+     *
+     * @param target   open destination `GraphicsImage` (borrowed)
+     * @param fragment `#discrete` fragment function returning `color`
+     */
+    #intrinsic
+    construct(GraphicsImage target, #discrete color(#scalar T...) fragment);
+
+    /**
+     * Pairs `target` with a `#discrete` fragment function and explicit blend mode.
+     *
+     * Lowered at compile time by `vexc` into GPU shader bytecode for `fragment`.
+     *
+     * @param target    open destination `GraphicsImage` (borrowed)
+     * @param fragment  `#discrete` fragment function returning `color`
+     * @param blendMode blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`)
+     */
+    #intrinsic
+    construct(GraphicsImage target, #discrete color(#scalar T...) fragment, u32 blendMode);
+
+    /**
+     * Pairs `target` with a `#discrete` fragment function and packed uniform `param` data using `BLEND_NONE`.
+     *
+     * Lowered at compile time by `vexc` into GPU shader bytecode for `fragment` and uploads
+     * `params` to fragment uniform buffer slot `0`.
+     *
+     * @param target   open destination `GraphicsImage` (borrowed)
+     * @param fragment `#discrete` fragment function returning `color`
+     * @param params   packed `param` pack instance matching the shader's uniform signature
+     */
+    #intrinsic
+    construct(GraphicsImage target, #discrete color(#scalar T...) fragment, any params);
+
+    /**
+     * Pairs `target` with a `#discrete` fragment function, packed uniform `param` data, and blend mode.
+     *
+     * Lowered at compile time by `vexc` into GPU shader bytecode for `fragment` and uploads
+     * `params` to fragment uniform buffer slot `0`.
+     *
+     * @param target    open destination `GraphicsImage` (borrowed)
+     * @param fragment  `#discrete` fragment function returning `color`
+     * @param params    packed `param` pack instance matching the shader's uniform signature
+     * @param blendMode blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`)
+     */
+    #intrinsic
+    construct(GraphicsImage target, #discrete color(#scalar T...) fragment, any params, u32 blendMode);
+
+    private construct(
+        GraphicsImage target,
+        string mslSource,
+        string mslEntry,
+        string spvPath,
+        string vkEntry,
+        u32 blendMode,
+        u8[] params,
+        string airMetallib
+    ) {
+        self.open = false;
+        self.targetImage = null;
+        self.mslSrc = "";
+        self.entry = "";
+        self.vkSpv = "";
+        self.vkEntry = "";
+        self.clearColor = 255;
+        self.shouldClear = true;
+        self.blend = blendMode;
+        self.hash = 0;
+        self.paramsData = null;
+        self.paramsLen = 0;
+        self.airMetallib = "";
+        if (!target || !GraphicsImage.isOpen(target)) return;
+        if ((String.isEmpty(mslSource) && String.isEmpty(airMetallib)) || String.isEmpty(mslEntry)) return;
+        self.open = true;
+        self.targetImage = target;
+        self.mslSrc = mslSource;
+        self.entry = mslEntry;
+        if (spvPath) self.vkSpv = spvPath;
+        self.vkEntry = vkEntry ? vkEntry : mslEntry;
+        if (airMetallib) self.airMetallib = airMetallib;
+        self.hash = Hash.mix64(Hash.stringFnv1a(mslSource) ^ Hash.stringFnv1a(mslEntry));
+        if (params.len > 0) {
+            self.paramsData = Array((u64) params.len);
+            self.paramsLen = (u32) params.len;
+            for (u32 i : [0, self.paramsLen]) {
+                if ((bytes) i < params.len) self.paramsData[i] = params[i];
+            }
+        }
+    }
+
+    /**
+     * Compiler-internal factory invoked by `vexc` when lowering `FragmentFunction(target, fn[, params][, blendMode])`.
+     *
+     * @param target      open destination `GraphicsImage` (borrowed)
+     * @param mslSource   compiler-generated Metal Shading Language fragment source
+     * @param mslEntry    Metal fragment entry point name
+     * @param spvPath     path to compiler-generated Vulkan SPIR-V fragment module
+     * @param vkEntry     Vulkan fragment entry point name
+     * @param blendMode   blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`)
+     * @param params      packed uniform parameter bytes (`params.len == 0` when none)
+     * @param airMetallib optional precompiled Metal AIR `.metallib` binary payload
+     * @return configured `FragmentFunction` attachment
+     */
+    internal FragmentFunction _fromCompiled(
+        GraphicsImage target,
+        string mslSource,
+        string mslEntry,
+        string spvPath,
+        string vkEntry,
+        u32 blendMode,
+        u8[] params,
+        string airMetallib
+    ) {
+        return FragmentFunction(target, mslSource, mslEntry, spvPath, vkEntry, blendMode, params, airMetallib);
+    }
+
+    /**
+     * Returns true when this fragment function carries a precompiled Metal AIR `.metallib` payload.
+     *
+     * @param self fragment function instance
+     * @return true when precompiled AIR `.metallib` bytes are embedded
+     */
+    #hotcode
+    bool hasMetallib(self) {
+        return self.airMetallib.len > 0;
+    }
+
+    /**
+     * Returns the embedded precompiled Metal AIR `.metallib` binary payload.
+     *
+     * @param self fragment function instance
+     * @return raw `.metallib` bytes (empty when unavailable)
+     */
+    #hotcode
+    string metallibData(self) {
+        return self.airMetallib;
+    }
+
+    /**
+     * Returns true when this fragment function holds an open target image and compiled shader.
+     *
+     * @param self fragment function instance
+     * @return true when ready
+     */
+    #hotcode
+    bool isOpen(self) {
+        if (!self.open || !self.targetImage) return false;
+        return GraphicsImage.isOpen(self.targetImage);
+    }
+
+    /**
+     * Returns the borrowed target `GraphicsImage` bound to this fragment function.
+     *
+     * @param self fragment function instance
+     * @return target `GraphicsImage`, or `null` when closed
+     */
+    #hotcode
+    GraphicsImage target(self) {
+        return self.targetImage;
+    }
+
+    /**
+     * Returns the packed `0xRRGGBBAA` clear color for this attachment.
+     *
+     * @param self fragment function instance
+     * @return packed `0xRRGGBBAA` clear color
+     */
+    #hotcode
+    u32 clearRgba(self) {
+        return self.clearColor;
+    }
+
+    /**
+     * Sets the packed `0xRRGGBBAA` clear color for this attachment.
+     *
+     * @param self fragment function instance
+     * @param rgba packed `0xRRGGBBAA` clear color
+     */
+    #hotcode
+    fn setClearColor(self, u32 rgba) {
+        self.clearColor = rgba;
+    }
+
+    /**
+     * Returns true when this attachment clears at render pass start (`false` preserves prior pixels).
+     *
+     * @param self fragment function instance
+     * @return true when clearing on load
+     */
+    #hotcode
+    bool loadClear(self) {
+        return self.shouldClear;
+    }
+
+    /**
+     * Controls whether this attachment clears at render pass start (`true`) or preserves prior pixels (`false`).
+     *
+     * @param self  fragment function instance
+     * @param clear true to clear on load, false to preserve existing pixels
+     */
+    #hotcode
+    fn setLoadClear(self, bool clear) {
+        self.shouldClear = clear;
+    }
+
+    /**
+     * Returns the active blend mode constant (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`).
+     *
+     * @param self fragment function instance
+     * @return blend mode constant
+     */
+    #hotcode
+    u32 blendMode(self) {
+        return self.blend;
+    }
+
+    /**
+     * Sets the blend mode (`BLEND_NONE`, `BLEND_ALPHA`, or `BLEND_ADDITIVE`).
+     *
+     * @param self fragment function instance
+     * @param mode blend mode constant
+     */
+    #hotcode
+    fn setBlendMode(self, u32 mode) {
+        self.blend = mode;
+    }
+
+    /**
+     * Returns the compiler-generated Metal Shading Language source for this fragment function.
+     *
+     * @param self fragment function instance
+     * @return MSL source string
+     */
+    #hotcode
+    string mslSource(self) {
+        return self.mslSrc;
+    }
+
+    /**
+     * Returns the Metal fragment entry point name.
+     *
+     * @param self fragment function instance
+     * @return entry point name
+     */
+    #hotcode
+    string entryName(self) {
+        return self.entry;
+    }
+
+    /**
+     * Returns the optional Vulkan SPIR-V path for this fragment function.
+     *
+     * @param self fragment function instance
+     * @return SPIR-V path string
+     */
+    #hotcode
+    string spvPath(self) {
+        return self.vkSpv;
+    }
+
+    /**
+     * Returns the Vulkan fragment entry point name.
+     *
+     * @param self fragment function instance
+     * @return Vulkan entry point name
+     */
+    #hotcode
+    string vulkanEntryName(self) {
+        return self.vkEntry;
+    }
+
+    /**
+     * Returns the 64-bit FNV-1a cache key hash for this fragment function.
+     *
+     * @param self fragment function instance
+     * @return 64-bit fingerprint
+     */
+    #hotcode
+    u64 sourceHash(self) {
+        return self.hash;
+    }
+
+    /**
+     * Returns true when this fragment function carries packed uniform `param` bytes.
+     *
+     * @param self fragment function instance
+     * @return true when `paramsLen > 0`
+     */
+    #hotcode
+    bool hasParams(self) {
+        return self.paramsLen > 0;
+    }
+
+    /**
+     * Returns the byte length of the packed uniform `param` buffer (`0` when none).
+     *
+     * @param self fragment function instance
+     * @return packed uniform byte count
+     */
+    #hotcode
+    u32 paramsLength(self) {
+        return self.paramsLen;
+    }
+
+    /**
+     * Returns a non-owning byte view over the packed uniform `param` buffer.
+     *
+     * @param self fragment function instance
+     * @return packed uniform byte view
+     */
+    #hotcode
+    u8[] paramsView(self) {
+        return self.paramsData.view();
+    }
+
+    /**
+     * Replaces the packed uniform `param` bytes for subsequent render passes without recreating the PSO.
+     *
+     * @param self   fragment function instance
+     * @param params packed uniform byte slice
+     */
+    fn setParamBytes(self, u8[] params) {
+        if (self.paramsLen > 0) {
+            deconstruct(self.paramsData);
+            self.paramsData = null;
+            self.paramsLen = 0;
+        }
+        if (params.len > 0) {
+            self.paramsData = Array((u64) params.len);
+            self.paramsLen = (u32) params.len;
+            for (u32 i : [0, self.paramsLen]) {
+                if ((bytes) i < params.len) self.paramsData[i] = params[i];
+            }
+        }
+    }
+
+    /**
+     * Detaches the target reference and clears shader metadata idempotently.
+     *
+     * Does NOT close or destroy the borrowed `GraphicsImage`. Call before
+     * `deconstruct(ff)`.
+     *
+     * @param self fragment function instance
+     */
+    fn close(self) {
+        if (self.paramsLen > 0) {
+            deconstruct(self.paramsData);
+            self.paramsData = null;
+            self.paramsLen = 0;
+        }
+        self.open = false;
+        self.targetImage = null;
+        self.mslSrc = "";
+        self.entry = "";
+        self.vkSpv = "";
+        self.vkEntry = "";
+        self.hash = 0;
+    }
+}
