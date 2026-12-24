@@ -19,23 +19,24 @@
 #package vex.graphics.image
 
 #import vex.io.File
+#import vex.graphics.GraphicsImage
 #import vex.graphics.Image
-#import vex.graphics.cpu.GraphicsImage
+#import vex.graphics.PixelFormat
 
 /**
  * Pure vexlang PNG image encoder and decoder operating on `vex.graphics.Image`.
  *
  * Use `ImageIO.write(path, img)` to persist any RGBA8 `Image`, `GraphicsImage`,
  * `Surface`, or `CompositeSurface` to disk as a standards-compliant PNG file
- * (RFC 2083 + RFC 1950 uncompressed DEFLATE stored blocks with CRC-32 and
- * Adler-32 checksums), and `ImageIO.read(path)` to load a PNG written by
- * `ImageIO` back into a new `GraphicsImage`. Zero C or OS image-codec shims are
- * required.
+ * (RFC 2083 + RFC 1950 uncompressed DEFLATE stored blocks with <= 64 KiB IDAT
+ * chunks, CRC-32, and Adler-32 checksums), and `ImageIO.read(path)` to load a
+ * PNG written by `ImageIO` back into a new `GraphicsImage`. Zero C or OS
+ * image-codec shims are required.
  *
- * Memory & `#hotcode`: `write` allocates a temporary output `array<u8>` buffer
- * and frees it before returning; `read` allocates and returns a new
- * `GraphicsImage` owned by the caller (call `GraphicsImage.close(img)` and
- * `deconstruct(img)` when done). Not `#hotcode`-safe.
+ * Memory & `#hotcode`: `write` allocates temporary `array<u8>` buffers and frees
+ * them before returning; `read` allocates and returns a new `GraphicsImage`
+ * owned by the caller (call `GraphicsImage.close(img)` and `deconstruct(img)`
+ * when done). Not `#hotcode`-safe.
  *
  * Example:
  * ```vex
@@ -55,32 +56,32 @@
 class ImageIO {
 
     private fn putBe32(u8[] out, bytes pos, u32 v) {
-        if (pos + (bytes) 4 > out.len) {
+        if (pos + 4 > out.len) {
             return;
         }
-        out[pos] = (u8) ((v >> 24) & (u32) 255);
-        out[pos + (bytes) 1] = (u8) ((v >> 16) & (u32) 255);
-        out[pos + (bytes) 2] = (u8) ((v >> 8) & (u32) 255);
-        out[pos + (bytes) 3] = (u8) (v & (u32) 255);
+        out[pos] = (u8) ((v >> 24) & 255);
+        out[pos + 1] = (u8) ((v >> 16) & 255);
+        out[pos + 2] = (u8) ((v >> 8) & 255);
+        out[pos + 3] = (u8) (v & 255);
     }
 
     private u32 getBe32(u8[] data, bytes pos) {
-        if (pos + (bytes) 4 > data.len) {
-            return (u32) 0;
+        if (pos + 4 > data.len) {
+            return 0;
         }
         u32 b0 = (u32) data[pos];
-        u32 b1 = (u32) data[pos + (bytes) 1];
-        u32 b2 = (u32) data[pos + (bytes) 2];
-        u32 b3 = (u32) data[pos + (bytes) 3];
+        u32 b1 = (u32) data[pos + 1];
+        u32 b2 = (u32) data[pos + 2];
+        u32 b3 = (u32) data[pos + 3];
         return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
     }
 
     private u32 crc32Step(u32 crc, u8 b) {
         u32 c = crc ^ ((u32) b);
-        for (u32 k = (u32) 0; k < (u32) 8; k = k + (u32) 1) {
-            u32 lsb = c & (u32) 1;
-            if (lsb != (u32) 0) {
-                c = (c >> 1) ^ (u32) 3988292384;
+        for (u32 k = 0; k < 8; k = k + 1) {
+            u32 lsb = c & 1;
+            if (lsb != 0) {
+                c = (c >> 1) ^ 3988292384;
             } else {
                 c = c >> 1;
             }
@@ -91,148 +92,178 @@ class ImageIO {
     private u32 crc32Range(u8[] data, bytes start, bytes len) {
         bytes end = start + len;
         if (end > data.len) {
-            return (u32) 0;
+            return 0;
         }
-        u32 c = (u32) 4294967295;
-        for (bytes idx = start; idx < end; idx = idx + (bytes) 1) {
+        u32 c = 4294967295;
+        for (bytes idx = start; idx < end; idx = idx + 1) {
             c = crc32Step(c, data[idx]);
         }
-        return c ^ (u32) 4294967295;
+        return c ^ 4294967295;
+    }
+
+    private bool writeRawRgba(string path, u8[] px, u32 w, u32 h, bytes strideBytes) {
+        if (!path || w == 0 || h == 0 || px.len == 0) {
+            return false;
+        }
+        bytes rowBytes = ((bytes) w) * 4;
+        bytes rawLen = ((bytes) h) * (rowBytes + 1);
+        bytes maxBlock = 65535;
+        bytes numBlocks = (rawLen + maxBlock - 1) / maxBlock;
+        if (numBlocks == 0) {
+            numBlocks = 1;
+        }
+        bytes zlibLen = 2 + rawLen + (numBlocks * 5) + 4;
+        bytes maxIdat = 65536;
+        bytes numIdat = (zlibLen + maxIdat - 1) / maxIdat;
+        if (numIdat == 0) {
+            numIdat = 1;
+        }
+        bytes totalLen = 8 + 25 + (numIdat * 12) + zlibLen + 12;
+
+        array<u8> zlibArr = Array(zlibLen);
+        u8[] zlib = Array.view(zlibArr);
+        bytes zp = 0;
+
+        zlib[zp] = 120; zp = zp + 1;
+        zlib[zp] = 1;   zp = zp + 1;
+
+        u32 adlerA = 1;
+        u32 adlerB = 0;
+        bytes rawPos = 0;
+        bytes scanStride = rowBytes + 1;
+
+        for (bytes blk = 0; blk < numBlocks; blk = blk + 1) {
+            bytes rem = rawLen - rawPos;
+            bytes bLen = rem > maxBlock ? maxBlock : rem;
+            bool isFinal = (blk + 1) == numBlocks;
+            if (zp + 5 > zlib.len) {
+                break;
+            }
+            u32 len16 = (u32) bLen;
+            u32 nlen16 = (~len16) & 65535;
+            zlib[zp] = isFinal ? 1 : 0;
+            zlib[zp + 1] = (u8) (len16 & 255);
+            zlib[zp + 2] = (u8) ((len16 >> 8) & 255);
+            zlib[zp + 3] = (u8) (nlen16 & 255);
+            zlib[zp + 4] = (u8) ((nlen16 >> 8) & 255);
+            zp = zp + 5;
+
+            bytes bEnd = zp + bLen;
+            if (bEnd > zlib.len) {
+                break;
+            }
+            for (bytes i = 0; i < bLen; i = i + 1) {
+                bytes g = rawPos + i;
+                bytes y = g / scanStride;
+                bytes xInScan = g % scanStride;
+                u8 val = 0;
+                if (xInScan > 0) {
+                    bytes pxIdx = (y * strideBytes) + (xInScan - 1);
+                    if (pxIdx < px.len) {
+                        val = px[pxIdx];
+                    }
+                }
+                bytes outIdx = zp + i;
+                if (outIdx < zlib.len) {
+                    zlib[outIdx] = val;
+                }
+                adlerA = (adlerA + (u32) val) % 65521;
+                adlerB = (adlerB + adlerA) % 65521;
+            }
+            zp = bEnd;
+            rawPos = rawPos + bLen;
+        }
+
+        u32 adler = (adlerB << 16) | adlerA;
+        putBe32(zlib, zp, adler);
+
+        array<u8> outArr = Array(totalLen);
+        u8[] out = Array.view(outArr);
+        bytes p = 0;
+
+        out[p] = 137; p = p + 1;
+        out[p] = 80;  p = p + 1;
+        out[p] = 78;  p = p + 1;
+        out[p] = 71;  p = p + 1;
+        out[p] = 13;  p = p + 1;
+        out[p] = 10;  p = p + 1;
+        out[p] = 26;  p = p + 1;
+        out[p] = 10;  p = p + 1;
+
+        putBe32(out, p, 13); p = p + 4;
+        bytes ihdrStart = p;
+        out[p] = 73; p = p + 1;
+        out[p] = 72; p = p + 1;
+        out[p] = 68; p = p + 1;
+        out[p] = 82; p = p + 1;
+        putBe32(out, p, w); p = p + 4;
+        putBe32(out, p, h); p = p + 4;
+        out[p] = 8; p = p + 1;
+        out[p] = 6; p = p + 1;
+        out[p] = 0; p = p + 1;
+        out[p] = 0; p = p + 1;
+        out[p] = 0; p = p + 1;
+        u32 ihdrCrc = crc32Range(out, ihdrStart, 17);
+        putBe32(out, p, ihdrCrc); p = p + 4;
+
+        bytes zOff = 0;
+        while (zOff < zlibLen) {
+            bytes zRem = zlibLen - zOff;
+            bytes cLen = zRem > maxIdat ? maxIdat : zRem;
+            putBe32(out, p, (u32) cLen); p = p + 4;
+            bytes idatStart = p;
+            if (p + 4 > out.len) {
+                break;
+            }
+            out[p] = 73;
+            out[p + 1] = 68;
+            out[p + 2] = 65;
+            out[p + 3] = 84;
+            p = p + 4;
+            for (bytes ci = 0; ci < cLen; ci = ci + 1) {
+                bytes srcIdx = zOff + ci;
+                bytes dstIdx = p + ci;
+                if (srcIdx < zlib.len && dstIdx < out.len) {
+                    out[dstIdx] = zlib[srcIdx];
+                }
+            }
+            p = p + cLen;
+            u32 idatCrc = crc32Range(out, idatStart, 4 + cLen);
+            putBe32(out, p, idatCrc); p = p + 4;
+            zOff = zOff + cLen;
+        }
+        deconstruct(zlibArr);
+
+        putBe32(out, p, 0); p = p + 4;
+        bytes iendStart = p;
+        if (p + 4 <= out.len) {
+            out[p] = 73;
+            out[p + 1] = 69;
+            out[p + 2] = 78;
+            out[p + 3] = 68;
+            p = p + 4;
+        }
+        u32 iendCrc = crc32Range(out, iendStart, 4);
+        putBe32(out, p, iendCrc);
+
+        bool ok = File.writeAllBytes(path, out);
+        deconstruct(outArr);
+        return ok;
     }
 
     /**
-     * Writes an RGBA8 `Image` (or `GraphicsImage` / `CompositeSurface`) to `path` as a PNG file.
-     *
-     * Encodes an 8-bit RGBA PNG (`colorType = 6`, `bitDepth = 8`) using uncompressed
-     * DEFLATE stored blocks (max 65535 bytes per block), Adler-32, and chunk CRC-32.
+     * Writes an RGBA8 `Image` (or `CompositeSurface`) to `path` as a PNG file.
      *
      * @param path destination filesystem path (e.g. `"fire_cpu.png"`)
      * @param img  source RGBA8 image to encode
      * @return true when the file was written successfully
      */
     bool writePng(string path, Image img) {
-        if (path == null || img == null || !Image.isValid(img)) {
+        if (!path || !img || !Image.isValid(img)) {
             return false;
         }
-        u32 w = img.width;
-        u32 h = img.height;
-        bytes rowBytes = ((bytes) w) * (bytes) 4;
-        bytes rawLen = ((bytes) h) * (rowBytes + (bytes) 1);
-        bytes maxBlock = (bytes) 65535;
-        bytes numBlocks = (rawLen + maxBlock - (bytes) 1) / maxBlock;
-        if (numBlocks == (bytes) 0) {
-            numBlocks = (bytes) 1;
-        }
-        bytes zlibLen = (bytes) 2 + rawLen + (numBlocks * (bytes) 5) + (bytes) 4;
-        bytes totalLen = (bytes) 8 + (bytes) 25 + (bytes) 12 + zlibLen + (bytes) 12;
-
-        array<u8> outArr = Array(totalLen);
-        u8[] out = Array.view(outArr);
-        bytes p = (bytes) 0;
-
-        out[p] = (u8) 137; p = p + (bytes) 1;
-        out[p] = (u8) 80;  p = p + (bytes) 1;
-        out[p] = (u8) 78;  p = p + (bytes) 1;
-        out[p] = (u8) 71;  p = p + (bytes) 1;
-        out[p] = (u8) 13;  p = p + (bytes) 1;
-        out[p] = (u8) 10;  p = p + (bytes) 1;
-        out[p] = (u8) 26;  p = p + (bytes) 1;
-        out[p] = (u8) 10;  p = p + (bytes) 1;
-
-        putBe32(out, p, (u32) 13); p = p + (bytes) 4;
-        bytes ihdrStart = p;
-        out[p] = (u8) 73; p = p + (bytes) 1;
-        out[p] = (u8) 72; p = p + (bytes) 1;
-        out[p] = (u8) 68; p = p + (bytes) 1;
-        out[p] = (u8) 82; p = p + (bytes) 1;
-        putBe32(out, p, w); p = p + (bytes) 4;
-        putBe32(out, p, h); p = p + (bytes) 4;
-        out[p] = (u8) 8; p = p + (bytes) 1;
-        out[p] = (u8) 6; p = p + (bytes) 1;
-        out[p] = (u8) 0; p = p + (bytes) 1;
-        out[p] = (u8) 0; p = p + (bytes) 1;
-        out[p] = (u8) 0; p = p + (bytes) 1;
-        u32 ihdrCrc = crc32Range(out, ihdrStart, (bytes) 17);
-        putBe32(out, p, ihdrCrc); p = p + (bytes) 4;
-
-        putBe32(out, p, (u32) zlibLen); p = p + (bytes) 4;
-        bytes idatStart = p;
-        out[p] = (u8) 73; p = p + (bytes) 1;
-        out[p] = (u8) 68; p = p + (bytes) 1;
-        out[p] = (u8) 65; p = p + (bytes) 1;
-        out[p] = (u8) 84; p = p + (bytes) 1;
-
-        out[p] = (u8) 120; p = p + (bytes) 1;
-        out[p] = (u8) 1;   p = p + (bytes) 1;
-
         u8[] px = Image.pixelView(img);
-        u32 adlerA = (u32) 1;
-        u32 adlerB = (u32) 0;
-        bytes rawPos = (bytes) 0;
-        bytes scanStride = rowBytes + (bytes) 1;
-
-        for (bytes blk = (bytes) 0; blk < numBlocks; blk = blk + (bytes) 1) {
-            bytes rem = rawLen - rawPos;
-            bytes bLen = rem > maxBlock ? maxBlock : rem;
-            bool isFinal = (blk + (bytes) 1) == numBlocks;
-            if (p + (bytes) 5 > out.len) {
-                break;
-            }
-            u32 len16 = (u32) bLen;
-            u32 nlen16 = (~len16) & (u32) 65535;
-            out[p] = isFinal ? (u8) 1 : (u8) 0;
-            out[p + (bytes) 1] = (u8) (len16 & (u32) 255);
-            out[p + (bytes) 2] = (u8) ((len16 >> 8) & (u32) 255);
-            out[p + (bytes) 3] = (u8) (nlen16 & (u32) 255);
-            out[p + (bytes) 4] = (u8) ((nlen16 >> 8) & (u32) 255);
-            p = p + (bytes) 5;
-
-            bytes bEnd = p + bLen;
-            if (bEnd > out.len) {
-                break;
-            }
-            for (bytes i = (bytes) 0; i < bLen; i = i + (bytes) 1) {
-                bytes g = rawPos + i;
-                bytes y = g / scanStride;
-                bytes xInScan = g % scanStride;
-                u8 val = (u8) 0;
-                if (xInScan > (bytes) 0) {
-                    bytes pxIdx = (y * ((bytes) img.strideBytes)) + (xInScan - (bytes) 1);
-                    if (pxIdx < px.len) {
-                        val = px[pxIdx];
-                    }
-                }
-                bytes outIdx = p + i;
-                if (outIdx < out.len) {
-                    out[outIdx] = val;
-                }
-                adlerA = (adlerA + (u32) val) % (u32) 65521;
-                adlerB = (adlerB + adlerA) % (u32) 65521;
-            }
-            p = bEnd;
-            rawPos = rawPos + bLen;
-        }
-
-        u32 adler = (adlerB << 16) | adlerA;
-        putBe32(out, p, adler); p = p + (bytes) 4;
-        u32 idatCrc = crc32Range(out, idatStart, (bytes) 4 + zlibLen);
-        putBe32(out, p, idatCrc); p = p + (bytes) 4;
-
-        putBe32(out, p, (u32) 0); p = p + (bytes) 4;
-        bytes iendStart = p;
-        if (p + (bytes) 4 <= out.len) {
-            out[p] = (u8) 73;
-            out[p + (bytes) 1] = (u8) 69;
-            out[p + (bytes) 2] = (u8) 78;
-            out[p + (bytes) 3] = (u8) 68;
-            p = p + (bytes) 4;
-        }
-        u32 iendCrc = crc32Range(out, iendStart, (bytes) 4);
-        putBe32(out, p, iendCrc);
-
-        bool ok = File.writeAllBytes(path, out);
-        deconstruct(out);
-        return ok;
+        return writeRawRgba(path, px, img.width, img.height, (bytes) img.strideBytes);
     }
 
     /**
@@ -246,152 +277,359 @@ class ImageIO {
      * @return newly allocated `GraphicsImage`, or `null` on error
      */
     GraphicsImage readPng(string path) {
-        if (path == null) {
+        if (!path) {
             return null;
         }
-        u8[] data = File.readAllBytes(path);
-        if (data.len < (bytes) 33) {
-            if (data.len > (bytes) 0) {
-                deconstruct(data);
-            }
+        array<u8> dataArr = File.readAllBytes(path);
+        u8[] data = Array.view(dataArr);
+        if (data.len < 33) {
+            deconstruct(dataArr);
             return null;
         }
-        if (data[0] != (u8) 137 || data[1] != (u8) 80 || data[2] != (u8) 78 || data[3] != (u8) 71 ||
-            data[4] != (u8) 13 || data[5] != (u8) 10 || data[6] != (u8) 26 || data[7] != (u8) 10) {
-            deconstruct(data);
-            return null;
-        }
-
-        u32 ihdrLen = getBe32(data, (bytes) 8);
-        if (ihdrLen < (u32) 13 ||
-            data[12] != (u8) 73 || data[13] != (u8) 72 || data[14] != (u8) 68 || data[15] != (u8) 82) {
-            deconstruct(data);
-            return null;
-        }
-        bytes ihdrCrcPos = (bytes) 16 + (bytes) ihdrLen;
-        if (ihdrCrcPos + (bytes) 4 > data.len) {
-            deconstruct(data);
-            return null;
-        }
-        if (getBe32(data, ihdrCrcPos) != crc32Range(data, (bytes) 12, (bytes) 4 + (bytes) ihdrLen)) {
-            deconstruct(data);
+        if (data[0] != 137 || data[1] != 80 || data[2] != 78 || data[3] != 71 ||
+            data[4] != 13 || data[5] != 10 || data[6] != 26 || data[7] != 10) {
+            deconstruct(dataArr);
             return null;
         }
 
-        u32 width = getBe32(data, (bytes) 16);
-        u32 height = getBe32(data, (bytes) 20);
+        u32 ihdrLen = getBe32(data, 8);
+        if (ihdrLen < 13 ||
+            data[12] != 73 || data[13] != 72 || data[14] != 68 || data[15] != 82) {
+            deconstruct(dataArr);
+            return null;
+        }
+        bytes ihdrCrcPos = 16 + (bytes) ihdrLen;
+        if (ihdrCrcPos + 4 > data.len) {
+            deconstruct(dataArr);
+            return null;
+        }
+        if (getBe32(data, ihdrCrcPos) != crc32Range(data, 12, 4 + (bytes) ihdrLen)) {
+            deconstruct(dataArr);
+            return null;
+        }
+
+        u32 width = getBe32(data, 16);
+        u32 height = getBe32(data, 20);
         u8 bitDepth = data[24];
         u8 colorType = data[25];
-        if (width == (u32) 0 || height == (u32) 0 || bitDepth != (u8) 8 || colorType != (u8) 6) {
-            deconstruct(data);
+        if (width == 0 || height == 0 || bitDepth != 8 || colorType != 6) {
+            deconstruct(dataArr);
             return null;
         }
 
-        GraphicsImage img = GraphicsImage(width, height);
-        u8[] px = Image.pixelView(img);
-        bytes scanStride = (((bytes) width) * (bytes) 4) + (bytes) 1;
-        bytes pos = ihdrCrcPos + (bytes) 4;
-
-        while (pos + (bytes) 12 <= data.len) {
-            u32 chunkLen = getBe32(data, pos);
-            bytes typePos = pos + (bytes) 4;
-            bytes payloadPos = pos + (bytes) 8;
+        bytes chunksStart = ihdrCrcPos + 4;
+        bytes totalZlibLen = 0;
+        bytes scanPos = chunksStart;
+        while (scanPos + 12 <= data.len) {
+            u32 chunkLen = getBe32(data, scanPos);
+            bytes typePos = scanPos + 4;
+            bytes payloadPos = scanPos + 8;
             bytes crcPos = payloadPos + (bytes) chunkLen;
-            if (crcPos + (bytes) 4 > data.len) {
+            if (crcPos + 4 > data.len) {
                 break;
             }
             u32 expectedCrc = getBe32(data, crcPos);
-            u32 actualCrc = crc32Range(data, typePos, (bytes) 4 + (bytes) chunkLen);
+            u32 actualCrc = crc32Range(data, typePos, 4 + (bytes) chunkLen);
             if (expectedCrc != actualCrc) {
-                GraphicsImage.close(img);
-                deconstruct(img);
-                deconstruct(data);
+                deconstruct(dataArr);
                 return null;
             }
-
-            if (typePos + (bytes) 4 > data.len) {
+            if (typePos + 4 > data.len) {
                 break;
             }
             u8 t0 = data[typePos];
-            u8 t1 = data[typePos + (bytes) 1];
-            u8 t2 = data[typePos + (bytes) 2];
-            u8 t3 = data[typePos + (bytes) 3];
-
-            if (t0 == (u8) 73 && t1 == (u8) 68 && t2 == (u8) 65 && t3 == (u8) 84) {
-                if (chunkLen < (u32) 6) {
-                    GraphicsImage.close(img);
-                    deconstruct(img);
-                    deconstruct(data);
-                    return null;
-                }
-                bytes zPos = payloadPos + (bytes) 2;
-                bytes zEnd = payloadPos + (bytes) chunkLen - (bytes) 4;
-                if (zEnd > data.len) {
-                    GraphicsImage.close(img);
-                    deconstruct(img);
-                    deconstruct(data);
-                    return null;
-                }
-                bytes rawOut = (bytes) 0;
-                bool done = false;
-                while (!done && zPos + (bytes) 5 <= zEnd) {
-                    if (zPos + (bytes) 5 > data.len) {
-                        break;
-                    }
-                    u8 hdr = data[zPos];
-                    u8 finalBit = hdr & (u8) 1;
-                    bool isFinal = finalBit != (u8) 0;
-                    u8 btype = (hdr >> 1) & (u8) 3;
-                    if (btype != (u8) 0) {
-                        GraphicsImage.close(img);
-                        deconstruct(img);
-                        deconstruct(data);
-                        return null;
-                    }
-                    u32 bLen = ((u32) data[zPos + (bytes) 1]) | (((u32) data[zPos + (bytes) 2]) << 8);
-                    zPos = zPos + (bytes) 5;
-                    bytes blkEnd = zPos + (bytes) bLen;
-                    if (blkEnd > zEnd || blkEnd > data.len) {
-                        GraphicsImage.close(img);
-                        deconstruct(img);
-                        deconstruct(data);
-                        return null;
-                    }
-                    for (bytes di = zPos; di < blkEnd; di = di + (bytes) 1) {
-                        u8 bVal = data[di];
-                        bytes y = rawOut / scanStride;
-                        bytes xInScan = rawOut % scanStride;
-                        if (xInScan > (bytes) 0) {
-                            bytes pxIdx = (y * ((bytes) img.strideBytes)) + (xInScan - (bytes) 1);
-                            if (pxIdx < px.len) {
-                                px[pxIdx] = bVal;
-                            }
-                        }
-                        rawOut = rawOut + (bytes) 1;
-                    }
-                    zPos = blkEnd;
-                    if (isFinal) {
-                        done = true;
-                    }
-                }
-            } else if (t0 == (u8) 73 && t1 == (u8) 69 && t2 == (u8) 78 && t3 == (u8) 68) {
+            u8 t1 = data[typePos + 1];
+            u8 t2 = data[typePos + 2];
+            u8 t3 = data[typePos + 3];
+            if (t0 == 73 && t1 == 68 && t2 == 65 && t3 == 84) {
+                totalZlibLen = totalZlibLen + (bytes) chunkLen;
+            } else if (t0 == 73 && t1 == 69 && t2 == 78 && t3 == 68) {
                 break;
             }
-            pos = crcPos + (bytes) 4;
+            scanPos = crcPos + 4;
         }
 
-        deconstruct(data);
+        if (totalZlibLen < 6) {
+            deconstruct(dataArr);
+            return null;
+        }
+
+        array<u8> zlibArr = Array(totalZlibLen);
+        u8[] zlib = Array.view(zlibArr);
+        bytes zFill = 0;
+        bytes pos = chunksStart;
+        while (pos + 12 <= data.len) {
+            u32 chunkLen = getBe32(data, pos);
+            bytes typePos = pos + 4;
+            bytes payloadPos = pos + 8;
+            bytes crcPos = payloadPos + (bytes) chunkLen;
+            if (crcPos + 4 > data.len) {
+                break;
+            }
+            if (typePos + 4 > data.len) {
+                break;
+            }
+            u8 t0 = data[typePos];
+            u8 t1 = data[typePos + 1];
+            u8 t2 = data[typePos + 2];
+            u8 t3 = data[typePos + 3];
+            if (t0 == 73 && t1 == 68 && t2 == 65 && t3 == 84) {
+                bytes cLen = (bytes) chunkLen;
+                for (bytes ci = 0; ci < cLen; ci = ci + 1) {
+                    bytes srcIdx = payloadPos + ci;
+                    bytes dstIdx = zFill + ci;
+                    if (srcIdx < data.len && dstIdx < zlib.len) {
+                        zlib[dstIdx] = data[srcIdx];
+                    }
+                }
+                zFill = zFill + cLen;
+            } else if (t0 == 73 && t1 == 69 && t2 == 78 && t3 == 68) {
+                break;
+            }
+            pos = crcPos + 4;
+        }
+        deconstruct(dataArr);
+
+        bytes rowBytes = ((bytes) width) * 4;
+        array<u8> pxArr = Array(rowBytes * (bytes) height);
+        u8[] px = Array.view(pxArr);
+        bytes scanStride = rowBytes + 1;
+
+        bytes zPos = 2;
+        bytes zEnd = totalZlibLen - 4;
+        bytes rawOut = 0;
+        bool done = false;
+        while (!done && zPos + 5 <= zEnd) {
+            if (zPos + 5 > zlib.len) {
+                break;
+            }
+            u8 hdr = zlib[zPos];
+            u8 finalBit = hdr & 1;
+            bool isFinal = finalBit != 0;
+            u8 btype = (hdr >> 1) & 3;
+            if (btype != 0) {
+                deconstruct(zlibArr);
+                deconstruct(pxArr);
+                return null;
+            }
+            u32 bLen = ((u32) zlib[zPos + 1]) | (((u32) zlib[zPos + 2]) << 8);
+            zPos = zPos + 5;
+            bytes blkEnd = zPos + (bytes) bLen;
+            if (blkEnd > zEnd || blkEnd > zlib.len) {
+                deconstruct(zlibArr);
+                deconstruct(pxArr);
+                return null;
+            }
+            for (bytes di = zPos; di < blkEnd; di = di + 1) {
+                u8 bVal = zlib[di];
+                bytes y = rawOut / scanStride;
+                bytes xInScan = rawOut % scanStride;
+                if (xInScan > 0) {
+                    bytes pxIdx = (y * rowBytes) + (xInScan - 1);
+                    if (pxIdx < px.len) {
+                        px[pxIdx] = bVal;
+                    }
+                }
+                rawOut = rawOut + 1;
+            }
+            zPos = blkEnd;
+            if (isFinal) {
+                done = true;
+            }
+        }
+        deconstruct(zlibArr);
+
+        GraphicsImage img = GraphicsImage(width, height, PixelFormat.RGBA8_UNORM);
+        if (GraphicsImage.isOpen(img)) {
+            GraphicsImage.upload(img, px, rowBytes);
+        }
+        deconstruct(pxArr);
         return img;
     }
 
     /**
-     * Convenience entry point writing `img` to `path` as PNG.
+     * Reads an 8-bit RGBA PNG file written with uncompressed DEFLATE stored blocks
+     * back into a newly allocated CPU `Image` (no GPU required).
      *
-     * @param path destination path
-     * @param img  image to write
+     * Caller owns the returned `Image` and must call `Image.close(img)` when done.
+     *
+     * @param path source PNG filesystem path
+     * @return newly allocated CPU `Image`, or `null` on error
+     */
+    Image readImage(string path) {
+        if (!path) {
+            return null;
+        }
+        array<u8> dataArr = File.readAllBytes(path);
+        u8[] data = Array.view(dataArr);
+        if (data.len < 33) {
+            return null;
+        }
+        if (data[0] != 137 || data[1] != 80 || data[2] != 78 || data[3] != 71 ||
+            data[4] != 13 || data[5] != 10 || data[6] != 26 || data[7] != 10) {
+            return null;
+        }
+        u32 ihdrLen = getBe32(data, 8);
+        if (ihdrLen < 13 ||
+            data[12] != 73 || data[13] != 72 || data[14] != 68 || data[15] != 82) {
+            return null;
+        }
+        bytes ihdrCrcPos = 16 + (bytes) ihdrLen;
+        if (ihdrCrcPos + 4 > data.len) {
+            return null;
+        }
+        if (getBe32(data, ihdrCrcPos) != crc32Range(data, 12, 4 + (bytes) ihdrLen)) {
+            return null;
+        }
+        u32 width = getBe32(data, 16);
+        u32 height = getBe32(data, 20);
+        u8 bitDepth = data[24];
+        u8 colorType = data[25];
+        if (width == 0 || height == 0 || bitDepth != 8 || colorType != 6) {
+            return null;
+        }
+        bytes chunksStart = ihdrCrcPos + 4;
+        bytes totalZlibLen = 0;
+        bytes scanPos = chunksStart;
+        while (scanPos + 12 <= data.len) {
+            u32 chunkLen = getBe32(data, scanPos);
+            bytes typePos = scanPos + 4;
+            bytes payloadPos = scanPos + 8;
+            bytes crcPos = payloadPos + (bytes) chunkLen;
+            if (crcPos + 4 > data.len) {
+                break;
+            }
+            if (getBe32(data, crcPos) != crc32Range(data, typePos, 4 + (bytes) chunkLen)) {
+                return null;
+            }
+            if (typePos + 4 > data.len) {
+                break;
+            }
+            u8 t0 = data[typePos];
+            u8 t1 = data[typePos + 1];
+            u8 t2 = data[typePos + 2];
+            u8 t3 = data[typePos + 3];
+            if (t0 == 73 && t1 == 68 && t2 == 65 && t3 == 84) {
+                totalZlibLen = totalZlibLen + (bytes) chunkLen;
+            } else if (t0 == 73 && t1 == 69 && t2 == 78 && t3 == 68) {
+                break;
+            }
+            scanPos = crcPos + 4;
+        }
+        if (totalZlibLen < 6) {
+            return null;
+        }
+        array<u8> zlibArr = Array(totalZlibLen);
+        u8[] zlib = Array.view(zlibArr);
+        bytes zFill = 0;
+        bytes pos = chunksStart;
+        while (pos + 12 <= data.len) {
+            u32 chunkLen = getBe32(data, pos);
+            bytes typePos = pos + 4;
+            bytes payloadPos = pos + 8;
+            bytes crcPos = payloadPos + (bytes) chunkLen;
+            if (crcPos + 4 > data.len || typePos + 4 > data.len) {
+                break;
+            }
+            u8 t0 = data[typePos];
+            u8 t1 = data[typePos + 1];
+            u8 t2 = data[typePos + 2];
+            u8 t3 = data[typePos + 3];
+            if (t0 == 73 && t1 == 68 && t2 == 65 && t3 == 84) {
+                bytes cLen = (bytes) chunkLen;
+                for (bytes ci = 0; ci < cLen; ci = ci + 1) {
+                    bytes srcIdx = payloadPos + ci;
+                    bytes dstIdx = zFill + ci;
+                    if (srcIdx < data.len && dstIdx < zlib.len) {
+                        zlib[dstIdx] = data[srcIdx];
+                    }
+                }
+                zFill = zFill + cLen;
+            } else if (t0 == 73 && t1 == 69 && t2 == 78 && t3 == 68) {
+                break;
+            }
+            pos = crcPos + 4;
+        }
+        Image img = Image(width, height, PixelFormat.RGBA8_UNORM);
+        u8[] px = Image.pixelView(img);
+        bytes rowBytes = ((bytes) width) * 4;
+        bytes scanStride = rowBytes + 1;
+        bytes zPos = 2;
+        bytes zEnd = totalZlibLen - 4;
+        bytes rawOut = 0;
+        bool done = false;
+        while (!done && zPos + 5 <= zEnd) {
+            if (zPos + 5 > zlib.len) {
+                break;
+            }
+            u8 hdr = zlib[zPos];
+            bool isFinal = (hdr & 1) != 0;
+            u8 btype = (hdr >> 1) & 3;
+            if (btype != 0) {
+                Image.close(img);
+                return null;
+            }
+            u32 bLen = ((u32) zlib[zPos + 1]) | (((u32) zlib[zPos + 2]) << 8);
+            zPos = zPos + 5;
+            bytes blkEnd = zPos + (bytes) bLen;
+            if (blkEnd > zEnd || blkEnd > zlib.len) {
+                Image.close(img);
+                return null;
+            }
+            for (bytes di = zPos; di < blkEnd; di = di + 1) {
+                u8 bVal = zlib[di];
+                bytes y = rawOut / scanStride;
+                bytes xInScan = rawOut % scanStride;
+                if (xInScan > 0) {
+                    bytes pxIdx = (y * rowBytes) + (xInScan - 1);
+                    if (pxIdx < px.len) {
+                        px[pxIdx] = bVal;
+                    }
+                }
+                rawOut = rawOut + 1;
+            }
+            zPos = blkEnd;
+            if (isFinal) {
+                done = true;
+            }
+        }
+        return img;
+    }
+
+    /**
+     * Reads back a GPU `GraphicsImage` and writes it to `path` as an 8-bit RGBA PNG.
+     *
+     * @param img  open GPU `GraphicsImage`
+     * @param path destination PNG filesystem path
      * @return true on success
      */
-    bool write(string path, Image img) {
+    bool write(GraphicsImage img, string path) {
+        if (!img || !path || !GraphicsImage.isOpen(img)) {
+            return false;
+        }
+        u32 w = GraphicsImage.width(img);
+        u32 h = GraphicsImage.height(img);
+        if (w == 0 || h == 0) {
+            return false;
+        }
+        bytes rowBytes = ((bytes) w) * 4;
+        array<u8> rawArr = Array(rowBytes * (bytes) h);
+        u8[] raw = Array.view(rawArr);
+        bool ok = GraphicsImage.readback(img, raw, rowBytes);
+        if (ok) {
+            ok = writeRawRgba(path, raw, w, h, rowBytes);
+        }
+        return ok;
+    }
+
+    /**
+     * Writes a CPU `Image` to `path` as an 8-bit RGBA PNG.
+     *
+     * @param img  valid CPU `Image`
+     * @param path destination PNG filesystem path
+     * @return true on success
+     */
+    bool writeImage(Image img, string path) {
         return writePng(path, img);
     }
 
