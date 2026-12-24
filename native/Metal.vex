@@ -84,117 +84,118 @@
  * @see vex.graphics.backing.BackingSurface
  */
 class Metal {
-    #final u32 MAX_DEVICES = (u32) 64;
-    #final u32 BINDLESS_MAX_SLOTS = (u32) 1024;
-    #final u32 RETIRE_RING_LEN = (u32) 4;
-    #final u32 RETIRE_PER_FRAME = (u32) 128;
+    #final u32 MAX_DEVICES = 64;
+    #final u32 BINDLESS_MAX_SLOTS = 1024;
+    #final u32 RETIRE_RING_LEN = 4;
+    #final u32 RETIRE_PER_FRAME = 128;
 
     bool devicesInit = false;
     array<u64> devPtrs;
     array<u64> queuePtrs;
 
     bool ioSurfaceInit = false;
-    u64 fnIOSurfaceCreate = (u64) 0;
-    u64 fnIOSurfaceGetBytesPerRow = (u64) 0;
-    u64 fnIOSurfaceGetWidth = (u64) 0;
-    u64 fnIOSurfaceGetHeight = (u64) 0;
-    u64 fnIOSurfaceGetBytesPerElement = (u64) 0;
-    u64 fnIOSurfaceLock = (u64) 0;
-    u64 fnIOSurfaceUnlock = (u64) 0;
-    u64 fnIOSurfaceGetBaseAddress = (u64) 0;
-    u64 fnCFRelease = (u64) 0;
+    u64 fnIOSurfaceCreate = 0;
+    u64 fnIOSurfaceGetBytesPerRow = 0;
+    u64 fnIOSurfaceGetWidth = 0;
+    u64 fnIOSurfaceGetHeight = 0;
+    u64 fnIOSurfaceGetBytesPerElement = 0;
+    u64 fnIOSurfaceLock = 0;
+    u64 fnIOSurfaceUnlock = 0;
+    u64 fnIOSurfaceGetBaseAddress = 0;
+    u64 fnCFRelease = 0;
 
     bool bindlessInit = false;
-    u64 bindlessDev = (u64) 0;
-    u64 bindlessTableBuf = (u64) 0;
-    u64 bindlessDummyTex = (u64) 0;
-    u64 bindlessDummyResId = (u64) 0;
+    u64 bindlessDev = 0;
+    u64 bindlessTableBuf = 0;
+    u64 bindlessDummyTex = 0;
+    u64 bindlessDummyResId = 0;
     array<u64> bindlessSlotTex;
     array<u64> bindlessSlotResId;
     array<u32> bindlessSlotUsed;
-    u32 bindlessActiveCount = (u32) 0;
-    u32 bindlessFrameIdx = (u32) 0;
+    u32 bindlessActiveCount = 0;
+    u32 bindlessFrameIdx = 0;
     array<u64> bindlessRetireTex;
     array<u32> bindlessRetireCount;
+    string lastRenderErr = "";
 
     private fn ensureDevicesInit() {
         if (devicesInit) {
             return;
         }
         devicesInit = true;
-        devPtrs = Array((bytes) 64);
-        queuePtrs = Array((bytes) 64);
+        devPtrs = Array(64);
+        queuePtrs = Array(64);
     }
 
     private u64 devicePtrFor(u64 devHandle) {
-        if (!devicesInit || devHandle == (u64) 0 || devHandle > (u64) MAX_DEVICES) {
-            return (u64) 0;
+        if (!devicesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) {
+            return 0;
         }
-        return devPtrs[(u32) (devHandle - (u64) 1)];
+        return devPtrs[(u32) (devHandle - 1)];
     }
 
     private u64 queuePtrFor(u64 devHandle) {
-        if (!devicesInit || devHandle == (u64) 0 || devHandle > (u64) MAX_DEVICES) {
-            return (u64) 0;
+        if (!devicesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) {
+            return 0;
         }
-        return queuePtrs[(u32) (devHandle - (u64) 1)];
+        return queuePtrs[(u32) (devHandle - 1)];
     }
 
     private u64 mapPixelFormat(u32 ord) {
         switch (ord) {
             case 0: {
-                return (u64) 70;
+                return 70;
             }
             case 1: {
-                return (u64) 71;
+                return 71;
             }
             case 2: {
-                return (u64) 115;
+                return 115;
             }
             case 3: {
-                return (u64) 125;
+                return 125;
             }
             case 4: {
-                return (u64) 65;
+                return 65;
             }
             case 5: {
-                return (u64) 20;
+                return 20;
             }
             case 6: {
-                return (u64) 55;
+                return 55;
             }
             case 7: {
-                return (u64) 53;
+                return 53;
             }
             case 8: {
-                return (u64) 252;
+                return 252;
             }
             case 9: {
-                return (u64) 260;
+                return 260;
             }
             case 10: {
-                return (u64) 10;
+                return 10;
             }
             case 12: {
-                return (u64) 80;
+                return 80;
             }
             case 13: {
-                return (u64) 81;
+                return 81;
             }
             else: {
-                return (u64) 70;
+                return 70;
             }
         }
     }
 
     private bool ensureIOSurfaceSymbols() {
         if (ioSurfaceInit) {
-            return fnIOSurfaceCreate != (u64) 0;
+            return fnIOSurfaceCreate != 0;
         }
         ioSurfaceInit = true;
         #platform_macos {
             u64 fw = MacOS.openIOSurfaceFramework();
-            if (fw != (u64) 0) {
+            if (fw != 0) {
                 fnIOSurfaceCreate = MacOS.lookupSymbol(fw, "IOSurfaceCreate");
                 fnIOSurfaceGetBytesPerRow = MacOS.lookupSymbol(fw, "IOSurfaceGetBytesPerRow");
                 fnIOSurfaceGetWidth = MacOS.lookupSymbol(fw, "IOSurfaceGetWidth");
@@ -205,59 +206,59 @@ class Metal {
                 fnIOSurfaceGetBaseAddress = MacOS.lookupSymbol(fw, "IOSurfaceGetBaseAddress");
             }
             u64 cf = MacOS.openCoreFoundationFramework();
-            if (cf != (u64) 0) {
+            if (cf != 0) {
                 fnCFRelease = MacOS.lookupSymbol(cf, "CFRelease");
             }
         }
-        return fnIOSurfaceCreate != (u64) 0;
+        return fnIOSurfaceCreate != 0;
     }
 
     private fn writeU64ToTable(u32 slot, u64 value) {
-        if (bindlessTableBuf == (u64) 0 || slot >= BINDLESS_MAX_SLOTS) {
+        if (bindlessTableBuf == 0 || slot >= BINDLESS_MAX_SLOTS) {
             return;
         }
         u64 basePtr = ObjC.send0(bindlessTableBuf, ObjC.sel("contents"));
-        if (basePtr == (u64) 0) {
+        if (basePtr == 0) {
             return;
         }
-        array<u8> tmp = Array((bytes) 8);
-        tmp[0] = (u8) (value & (u64) 255);
-        tmp[1] = (u8) ((value >> (u64) 8) & (u64) 255);
-        tmp[2] = (u8) ((value >> (u64) 16) & (u64) 255);
-        tmp[3] = (u8) ((value >> (u64) 24) & (u64) 255);
-        tmp[4] = (u8) ((value >> (u64) 32) & (u64) 255);
-        tmp[5] = (u8) ((value >> (u64) 40) & (u64) 255);
-        tmp[6] = (u8) ((value >> (u64) 48) & (u64) 255);
-        tmp[7] = (u8) ((value >> (u64) 56) & (u64) 255);
+        array<u8> tmp = Array(8);
+        tmp[0] = (u8) (value & 255);
+        tmp[1] = (u8) ((value >> 8) & 255);
+        tmp[2] = (u8) ((value >> 16) & 255);
+        tmp[3] = (u8) ((value >> 24) & 255);
+        tmp[4] = (u8) ((value >> 32) & 255);
+        tmp[5] = (u8) ((value >> 40) & 255);
+        tmp[6] = (u8) ((value >> 48) & 255);
+        tmp[7] = (u8) ((value >> 56) & 255);
         #platform_macos {
-            MacOS.copyMemory(basePtr + (u64) slot * (u64) 8, RawAbi.bufferAddress(tmp.view()), (bytes) 8);
+            MacOS.copyMemory(basePtr + (u64) slot * 8, RawAbi.bufferAddress(tmp.view()), 8);
         }
         deconstruct(tmp);
     }
 
     private fn retireQueueTexture(u64 tex) {
-        if (tex == (u64) 0 || tex == bindlessDummyTex) {
+        if (tex == 0 || tex == bindlessDummyTex) {
             return;
         }
         u32 bucket = bindlessFrameIdx % RETIRE_RING_LEN;
         u32 count = bindlessRetireCount[bucket];
         if (count < RETIRE_PER_FRAME) {
             bindlessRetireTex[bucket * RETIRE_PER_FRAME + count] = tex;
-            bindlessRetireCount[bucket] = count + (u32) 1;
+            bindlessRetireCount[bucket] = count + 1;
         } else {
             ObjC.release(tex);
         }
     }
 
     private u64 allocMetalTexture2D(u64 dev, u32 width, u32 height, u32 pixelFormat) {
-        if (dev == (u64) 0 || width == (u32) 0 || height == (u32) 0) {
-            return (u64) 0;
+        if (dev == 0 || width == 0 || height == 0) {
+            return 0;
         }
         u64 pool = ObjC.poolPush();
         u64 clsDesc = ObjC.getClass("MTLTextureDescriptor");
-        if (clsDesc == (u64) 0) {
+        if (clsDesc == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
         u64 mtlFmt = mapPixelFormat(pixelFormat);
         u64 desc = ObjC.send4(
@@ -266,14 +267,14 @@ class Metal {
             mtlFmt,
             (u64) width,
             (u64) height,
-            (u64) 0
+            0
         );
-        if (desc == (u64) 0) {
+        if (desc == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
-        ObjC.send1(desc, ObjC.sel("setStorageMode:"), (u64) 0);
-        ObjC.send1(desc, ObjC.sel("setUsage:"), (u64) 7);
+        ObjC.send1(desc, ObjC.sel("setStorageMode:"), 0);
+        ObjC.send1(desc, ObjC.sel("setUsage:"), 7);
         u64 tex = ObjC.send1(dev, ObjC.sel("newTextureWithDescriptor:"), desc);
         ObjC.poolPop(pool);
         return tex;
@@ -281,65 +282,65 @@ class Metal {
 
     private bool ensureBindlessInit() {
         if (bindlessInit) {
-            return bindlessDev != (u64) 0 && bindlessTableBuf != (u64) 0 && bindlessDummyTex != (u64) 0;
+            return bindlessDev != 0 && bindlessTableBuf != 0 && bindlessDummyTex != 0;
         }
         bindlessInit = true;
         u64 dev = ObjC.defaultMetalDevice();
-        if (dev == (u64) 0) {
+        if (dev == 0) {
             return false;
         }
-        u64 tableBytes = (u64) BINDLESS_MAX_SLOTS * (u64) 8;
-        u64 buf = ObjC.send2(dev, ObjC.sel("newBufferWithLength:options:"), tableBytes, (u64) 0);
-        if (buf == (u64) 0) {
+        u64 tableBytes = (u64) BINDLESS_MAX_SLOTS * 8;
+        u64 buf = ObjC.send2(dev, ObjC.sel("newBufferWithLength:options:"), tableBytes, 0);
+        if (buf == 0) {
             ObjC.release(dev);
             return false;
         }
-        u64 dummy = allocMetalTexture2D(dev, (u32) 1, (u32) 1, (u32) 0);
-        if (dummy == (u64) 0) {
+        u64 dummy = allocMetalTexture2D(dev, 1, 1, 0);
+        if (dummy == 0) {
             ObjC.release(buf);
             ObjC.release(dev);
             return false;
         }
-        array<u8> white = Array((bytes) 4);
-        white[0] = (u8) 255;
-        white[1] = (u8) 255;
-        white[2] = (u8) 255;
-        white[3] = (u8) 255;
+        array<u8> white = Array(4);
+        white[0] = 255;
+        white[1] = 255;
+        white[2] = 255;
+        white[3] = 255;
         ObjC.sendReplaceRegion(
             dummy,
             ObjC.sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
-            (u64) 0,
-            (u64) 0,
-            (u64) 1,
-            (u64) 1,
-            (u64) 0,
+            0,
+            0,
+            1,
+            1,
+            0,
             RawAbi.bufferAddress(white.view()),
-            (u64) 4
+            4
         );
         deconstruct(white);
 
         u64 dummyRid = ObjC.send0(dummy, ObjC.sel("gpuResourceID"));
-        bindlessSlotTex = Array((bytes) 1024);
-        bindlessSlotResId = Array((bytes) 1024);
-        bindlessSlotUsed = Array((bytes) 1024);
-        bindlessRetireTex = Array((bytes) 512);
-        bindlessRetireCount = Array((bytes) 4);
+        bindlessSlotTex = Array(1024);
+        bindlessSlotResId = Array(1024);
+        bindlessSlotUsed = Array(1024);
+        bindlessRetireTex = Array(512);
+        bindlessRetireCount = Array(4);
         bindlessDev = dev;
         bindlessTableBuf = buf;
         bindlessDummyTex = dummy;
         bindlessDummyResId = dummyRid;
 
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < BINDLESS_MAX_SLOTS) {
             bindlessSlotTex[i] = dummy;
             bindlessSlotResId[i] = dummyRid;
-            bindlessSlotUsed[i] = (u32) 0;
+            bindlessSlotUsed[i] = 0;
             writeU64ToTable(i, dummyRid);
-            i = i + (u32) 1;
+            i = i + 1;
         }
-        bindlessSlotUsed[0] = (u32) 1;
-        bindlessActiveCount = (u32) 0;
-        bindlessFrameIdx = (u32) 0;
+        bindlessSlotUsed[0] = 1;
+        bindlessActiveCount = 0;
+        bindlessFrameIdx = 0;
         return true;
     }
 
@@ -354,7 +355,7 @@ class Metal {
      */
     bool isAvailable() {
         u64 dev = ObjC.defaultMetalDevice();
-        if (dev == (u64) 0) {
+        if (dev == 0) {
             return false;
         }
         ObjC.release(dev);
@@ -372,26 +373,26 @@ class Metal {
     u64 deviceCreate() {
         ensureDevicesInit();
         u64 dev = ObjC.defaultMetalDevice();
-        if (dev == (u64) 0) {
-            return (u64) 0;
+        if (dev == 0) {
+            return 0;
         }
         u64 queue = ObjC.send0(dev, ObjC.sel("newCommandQueue"));
-        if (queue == (u64) 0) {
+        if (queue == 0) {
             ObjC.release(dev);
-            return (u64) 0;
+            return 0;
         }
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < MAX_DEVICES) {
-            if (devPtrs[i] == (u64) 0) {
+            if (devPtrs[i] == 0) {
                 devPtrs[i] = dev;
                 queuePtrs[i] = queue;
-                return (u64) (i + (u32) 1);
+                return (u64) (i + 1);
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         ObjC.release(queue);
         ObjC.release(dev);
-        return (u64) 0;
+        return 0;
     }
 
     /**
@@ -400,17 +401,17 @@ class Metal {
      * @param devHandle handle returned by `Metal.deviceCreate()`
      */
     fn deviceDestroy(u64 devHandle) {
-        if (!devicesInit || devHandle == (u64) 0 || devHandle > (u64) MAX_DEVICES) {
+        if (!devicesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) {
             return;
         }
-        u32 idx = (u32) (devHandle - (u64) 1);
-        if (queuePtrs[idx] != (u64) 0) {
+        u32 idx = (u32) (devHandle - 1);
+        if (queuePtrs[idx] != 0) {
             ObjC.release(queuePtrs[idx]);
-            queuePtrs[idx] = (u64) 0;
+            queuePtrs[idx] = 0;
         }
-        if (devPtrs[idx] != (u64) 0) {
+        if (devPtrs[idx] != 0) {
             ObjC.release(devPtrs[idx]);
-            devPtrs[idx] = (u64) 0;
+            devPtrs[idx] = 0;
         }
     }
 
@@ -442,13 +443,13 @@ class Metal {
      */
     string deviceName(u64 devHandle) {
         u64 dev = devicePtrFor(devHandle);
-        if (dev == (u64) 0) {
+        if (dev == 0) {
             return "none";
         }
         u64 pool = ObjC.poolPush();
         u64 nsName = ObjC.send0(dev, ObjC.sel("name"));
         string out = "none";
-        if (nsName != (u64) 0) {
+        if (nsName != 0) {
             out = ObjC.sendCString(nsName, ObjC.sel("UTF8String"));
         }
         ObjC.poolPop(pool);
@@ -463,8 +464,8 @@ class Metal {
      */
     u64 deviceMaxBufferBytes(u64 devHandle) {
         u64 dev = devicePtrFor(devHandle);
-        if (dev == (u64) 0) {
-            return (u64) 0;
+        if (dev == 0) {
+            return 0;
         }
         return ObjC.send0(dev, ObjC.sel("maxBufferLength"));
     }
@@ -477,7 +478,7 @@ class Metal {
      */
     bool deviceHasUnifiedMemory(u64 devHandle) {
         u64 dev = devicePtrFor(devHandle);
-        if (dev == (u64) 0) {
+        if (dev == 0) {
             return false;
         }
         return ObjC.sendBool0(dev, ObjC.sel("hasUnifiedMemory"));
@@ -491,12 +492,12 @@ class Metal {
      */
     bool deviceWaitIdle(u64 devHandle) {
         u64 queue = queuePtrFor(devHandle);
-        if (queue == (u64) 0) {
+        if (queue == 0) {
             return false;
         }
         u64 pool = ObjC.poolPush();
         u64 cmd = ObjC.send0(queue, ObjC.sel("commandBuffer"));
-        if (cmd == (u64) 0) {
+        if (cmd == 0) {
             ObjC.poolPop(pool);
             return false;
         }
@@ -504,7 +505,7 @@ class Metal {
         ObjC.send0(cmd, ObjC.sel("waitUntilCompleted"));
         u64 status = ObjC.send0(cmd, ObjC.sel("status"));
         ObjC.poolPop(pool);
-        return status == (u64) 4;
+        return status == 4;
     }
 
     /**
@@ -516,10 +517,10 @@ class Metal {
      */
     u64 bufferAlloc(u64 devHandle, bytes sizeBytes) {
         u64 dev = devicePtrFor(devHandle);
-        if (dev == (u64) 0 || sizeBytes == (bytes) 0) {
-            return (u64) 0;
+        if (dev == 0 || sizeBytes == 0) {
+            return 0;
         }
-        return ObjC.send2(dev, ObjC.sel("newBufferWithLength:options:"), (u64) sizeBytes, (u64) 0);
+        return ObjC.send2(dev, ObjC.sel("newBufferWithLength:options:"), (u64) sizeBytes, 0);
     }
 
     /**
@@ -528,7 +529,7 @@ class Metal {
      * @param bufHandle buffer handle returned by `Metal.bufferAlloc`
      */
     fn bufferFree(u64 bufHandle) {
-        if (bufHandle != (u64) 0) {
+        if (bufHandle != 0) {
             ObjC.release(bufHandle);
         }
     }
@@ -540,8 +541,8 @@ class Metal {
      * @return buffer size in bytes, or `0` if invalid
      */
     bytes bufferSize(u64 bufHandle) {
-        if (bufHandle == (u64) 0) {
-            return (bytes) 0;
+        if (bufHandle == 0) {
+            return 0;
         }
         return (bytes) ObjC.send0(bufHandle, ObjC.sel("length"));
     }
@@ -557,10 +558,10 @@ class Metal {
      * @return true on success, or false when out of bounds or invalid
      */
     bool bufferWrite(u64 bufHandle, bytes dstOffset, u8[] src, bytes srcOffset, bytes len) {
-        if (bufHandle == (u64) 0) {
+        if (bufHandle == 0) {
             return false;
         }
-        if (len == (bytes) 0) {
+        if (len == 0) {
             return true;
         }
         bytes total = bufferSize(bufHandle);
@@ -572,12 +573,12 @@ class Metal {
         }
         u64 dstBase = ObjC.send0(bufHandle, ObjC.sel("contents"));
         u64 srcBase = RawAbi.bufferAddress(src);
-        if (dstBase == (u64) 0 || srcBase == (u64) 0) {
+        if (dstBase == 0 || srcBase == 0) {
             return false;
         }
         bool copied = false;
         #platform_macos {
-            if (len > (bytes) 0) {
+            if (len > 0) {
                 MacOS.copyMemory(dstBase + (u64) dstOffset, srcBase + (u64) srcOffset, len);
                 copied = true;
             }
@@ -596,10 +597,10 @@ class Metal {
      * @return true on success, or false when out of bounds or invalid
      */
     bool bufferRead(u64 bufHandle, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len) {
-        if (bufHandle == (u64) 0) {
+        if (bufHandle == 0) {
             return false;
         }
-        if (len == (bytes) 0) {
+        if (len == 0) {
             return true;
         }
         bytes total = bufferSize(bufHandle);
@@ -611,12 +612,12 @@ class Metal {
         }
         u64 srcBase = ObjC.send0(bufHandle, ObjC.sel("contents"));
         u64 dstBase = RawAbi.bufferAddress(dst);
-        if (srcBase == (u64) 0 || dstBase == (u64) 0) {
+        if (srcBase == 0 || dstBase == 0) {
             return false;
         }
         bool copied = false;
         #platform_macos {
-            if (len > (bytes) 0) {
+            if (len > 0) {
                 MacOS.copyMemory(dstBase + (u64) dstOffset, srcBase + (u64) srcOffset, len);
                 copied = true;
             }
@@ -634,22 +635,22 @@ class Metal {
      */
     u64 computePipelineCreate(u64 devHandle, string mslSource, string entryName) {
         u64 dev = devicePtrFor(devHandle);
-        if (dev == (u64) 0 || mslSource == null || entryName == null) {
-            return (u64) 0;
+        if (dev == 0 || mslSource == null || entryName == null) {
+            return 0;
         }
         u64 pool = ObjC.poolPush();
         u64 nsSrc = ObjC.nsString(mslSource);
-        u64 lib = ObjC.sendNewLibrary(dev, ObjC.sel("newLibraryWithSource:options:error:"), nsSrc, (u64) 0);
-        if (lib == (u64) 0) {
+        u64 lib = ObjC.sendNewLibrary(dev, ObjC.sel("newLibraryWithSource:options:error:"), nsSrc, 0);
+        if (lib == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
         u64 nsEntry = ObjC.nsString(entryName);
         u64 fnObj = ObjC.send1(lib, ObjC.sel("newFunctionWithName:"), nsEntry);
         ObjC.release(lib);
-        if (fnObj == (u64) 0) {
+        if (fnObj == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
         u64 pso = ObjC.sendNewComputePipeline(dev, ObjC.sel("newComputePipelineStateWithFunction:error:"), fnObj);
         ObjC.release(fnObj);
@@ -663,7 +664,7 @@ class Metal {
      * @param pipeHandle handle returned by `Metal.computePipelineCreate`
      */
     fn computePipelineDestroy(u64 pipeHandle) {
-        if (pipeHandle != (u64) 0) {
+        if (pipeHandle != 0) {
             ObjC.release(pipeHandle);
         }
     }
@@ -681,55 +682,84 @@ class Metal {
      */
     bool computeDispatch1D(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads) {
         u64 queue = queuePtrFor(devHandle);
-        if (queue == (u64) 0 || pipeHandle == (u64) 0 || threads == (u32) 0) {
+        if (queue == 0 || pipeHandle == 0 || threads == 0) {
             return false;
         }
         u64 pool = ObjC.poolPush();
         u64 cmd = ObjC.send0(queue, ObjC.sel("commandBuffer"));
-        if (cmd == (u64) 0) {
+        if (cmd == 0) {
             ObjC.poolPop(pool);
             return false;
         }
         u64 enc = ObjC.send0(cmd, ObjC.sel("computeCommandEncoder"));
-        if (enc == (u64) 0) {
+        if (enc == 0) {
             ObjC.poolPop(pool);
             return false;
         }
         ObjC.send1(enc, ObjC.sel("setComputePipelineState:"), pipeHandle);
         u64 selSetBuf = ObjC.sel("setBuffer:offset:atIndex:");
-        if (buf0 != (u64) 0) {
-            ObjC.send3(enc, selSetBuf, buf0, (u64) 0, (u64) 0);
+        if (buf0 != 0) {
+            ObjC.send3(enc, selSetBuf, buf0, 0, 0);
         }
-        if (buf1 != (u64) 0) {
-            ObjC.send3(enc, selSetBuf, buf1, (u64) 0, (u64) 1);
+        if (buf1 != 0) {
+            ObjC.send3(enc, selSetBuf, buf1, 0, 1);
         }
-        if (buf2 != (u64) 0) {
-            ObjC.send3(enc, selSetBuf, buf2, (u64) 0, (u64) 2);
+        if (buf2 != 0) {
+            ObjC.send3(enc, selSetBuf, buf2, 0, 2);
         }
         u64 maxTg = ObjC.send0(pipeHandle, ObjC.sel("maxTotalThreadsPerThreadgroup"));
         u64 tgW = (u64) threads;
-        if (maxTg > (u64) 0 && tgW > maxTg) {
+        if (maxTg > 0 && tgW > maxTg) {
             tgW = maxTg;
         }
-        if (tgW == (u64) 0) {
-            tgW = (u64) 1;
+        if (tgW == 0) {
+            tgW = 1;
         }
         ObjC.sendDispatchThreads(
             enc,
             ObjC.sel("dispatchThreads:threadsPerThreadgroup:"),
             (u64) threads,
-            (u64) 1,
-            (u64) 1,
+            1,
+            1,
             tgW,
-            (u64) 1,
-            (u64) 1
+            1,
+            1
         );
         ObjC.send0(enc, ObjC.sel("endEncoding"));
         ObjC.send0(cmd, ObjC.sel("commit"));
         ObjC.send0(cmd, ObjC.sel("waitUntilCompleted"));
         u64 status = ObjC.send0(cmd, ObjC.sel("status"));
         ObjC.poolPop(pool);
-        return status == (u64) 4;
+        return status == 4;
+    }
+
+    /**
+     * Dispatches a 1D Metal compute grid resolving the owning device slot from
+     * `pipeHandle.device` automatically.
+     *
+     * @param pipeHandle compiled compute pipeline handle
+     * @param buf0       optional `MTLBuffer` handle at index 0 (`0` to skip)
+     * @param buf1       optional `MTLBuffer` handle at index 1 (`0` to skip)
+     * @param buf2       optional `MTLBuffer` handle at index 2 (`0` to skip)
+     * @param threads    number of 1D threads to dispatch (> 0)
+     * @return true when the command buffer completes cleanly
+     */
+    bool computeDispatch1DAuto(u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads) {
+        if (!devicesInit || pipeHandle == 0 || threads == 0) {
+            return false;
+        }
+        u64 devPtr = ObjC.send0(pipeHandle, ObjC.sel("device"));
+        if (devPtr == 0) {
+            return false;
+        }
+        u32 i = 0;
+        while (i < MAX_DEVICES) {
+            if (devPtrs[i] == devPtr) {
+                return computeDispatch1D((u64) (i + 1), pipeHandle, buf0, buf1, buf2, threads);
+            }
+            i = i + 1;
+        }
+        return false;
     }
 
     /**
@@ -752,7 +782,7 @@ class Metal {
      * @param texHandle handle returned by `Metal.textureAlloc`
      */
     fn textureFree(u64 texHandle) {
-        if (texHandle != (u64) 0) {
+        if (texHandle != 0) {
             ObjC.release(texHandle);
         }
     }
@@ -766,12 +796,12 @@ class Metal {
      * @return true on success
      */
     bool textureUpload(u64 texHandle, u8[] pixels, bytes rowStrideBytes) {
-        if (texHandle == (u64) 0 || rowStrideBytes == (bytes) 0) {
+        if (texHandle == 0 || rowStrideBytes == 0) {
             return false;
         }
         u64 w = ObjC.send0(texHandle, ObjC.sel("width"));
         u64 h = ObjC.send0(texHandle, ObjC.sel("height"));
-        if (w == (u64) 0 || h == (u64) 0) {
+        if (w == 0 || h == 0) {
             return false;
         }
         bytes needed = (bytes) h * rowStrideBytes;
@@ -779,17 +809,17 @@ class Metal {
             return false;
         }
         u64 srcBase = RawAbi.bufferAddress(pixels);
-        if (srcBase == (u64) 0) {
+        if (srcBase == 0) {
             return false;
         }
         ObjC.sendReplaceRegion(
             texHandle,
             ObjC.sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
-            (u64) 0,
-            (u64) 0,
+            0,
+            0,
             w,
             h,
-            (u64) 0,
+            0,
             srcBase,
             (u64) rowStrideBytes
         );
@@ -805,12 +835,12 @@ class Metal {
      * @return true on success
      */
     bool textureReadback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes) {
-        if (texHandle == (u64) 0 || rowStrideBytes == (bytes) 0) {
+        if (texHandle == 0 || rowStrideBytes == 0) {
             return false;
         }
         u64 w = ObjC.send0(texHandle, ObjC.sel("width"));
         u64 h = ObjC.send0(texHandle, ObjC.sel("height"));
-        if (w == (u64) 0 || h == (u64) 0) {
+        if (w == 0 || h == 0) {
             return false;
         }
         bytes needed = (bytes) h * rowStrideBytes;
@@ -818,7 +848,7 @@ class Metal {
             return false;
         }
         u64 dstBase = RawAbi.bufferAddress(outPixels);
-        if (dstBase == (u64) 0) {
+        if (dstBase == 0) {
             return false;
         }
         ObjC.sendGetBytes(
@@ -826,11 +856,11 @@ class Metal {
             ObjC.sel("getBytes:bytesPerRow:fromRegion:mipmapLevel:"),
             dstBase,
             (u64) rowStrideBytes,
-            (u64) 0,
-            (u64) 0,
+            0,
+            0,
             w,
             h,
-            (u64) 0
+            0
         );
         return true;
     }
@@ -845,42 +875,42 @@ class Metal {
      */
     bool textureClear(u64 devHandle, u64 texHandle, u32 rgba) {
         u64 queue = queuePtrFor(devHandle);
-        if (queue == (u64) 0 || texHandle == (u64) 0) {
+        if (queue == 0 || texHandle == 0) {
             return false;
         }
         u64 pool = ObjC.poolPush();
         u64 clsPass = ObjC.getClass("MTLRenderPassDescriptor");
-        if (clsPass == (u64) 0) {
+        if (clsPass == 0) {
             ObjC.poolPop(pool);
             return false;
         }
         u64 pass = ObjC.send0(clsPass, ObjC.sel("renderPassDescriptor"));
-        if (pass == (u64) 0) {
+        if (pass == 0) {
             ObjC.poolPop(pool);
             return false;
         }
         u64 colors = ObjC.send0(pass, ObjC.sel("colorAttachments"));
-        u64 att0 = ObjC.send1(colors, ObjC.sel("objectAtIndexedSubscript:"), (u64) 0);
-        if (att0 == (u64) 0) {
+        u64 att0 = ObjC.send1(colors, ObjC.sel("objectAtIndexedSubscript:"), 0);
+        if (att0 == 0) {
             ObjC.poolPop(pool);
             return false;
         }
-        f64 r = (f64) ((rgba >> (u32) 24) & (u32) 255) / 255.0d;
-        f64 g = (f64) ((rgba >> (u32) 16) & (u32) 255) / 255.0d;
-        f64 b = (f64) ((rgba >> (u32) 8) & (u32) 255) / 255.0d;
-        f64 a = (f64) (rgba & (u32) 255) / 255.0d;
+        f64 r = (f64) ((rgba >> 24) & 255) / 255.0d;
+        f64 g = (f64) ((rgba >> 16) & 255) / 255.0d;
+        f64 b = (f64) ((rgba >> 8) & 255) / 255.0d;
+        f64 a = (f64) (rgba & 255) / 255.0d;
         ObjC.send1(att0, ObjC.sel("setTexture:"), texHandle);
-        ObjC.send1(att0, ObjC.sel("setLoadAction:"), (u64) 2);
-        ObjC.send1(att0, ObjC.sel("setStoreAction:"), (u64) 1);
+        ObjC.send1(att0, ObjC.sel("setLoadAction:"), 2);
+        ObjC.send1(att0, ObjC.sel("setStoreAction:"), 1);
         ObjC.sendClearColor(att0, ObjC.sel("setClearColor:"), r, g, b, a);
 
         u64 cmd = ObjC.send0(queue, ObjC.sel("commandBuffer"));
-        if (cmd == (u64) 0) {
+        if (cmd == 0) {
             ObjC.poolPop(pool);
             return false;
         }
         u64 enc = ObjC.send1(cmd, ObjC.sel("renderCommandEncoderWithDescriptor:"), pass);
-        if (enc == (u64) 0) {
+        if (enc == 0) {
             ObjC.poolPop(pool);
             return false;
         }
@@ -889,7 +919,7 @@ class Metal {
         ObjC.send0(cmd, ObjC.sel("waitUntilCompleted"));
         u64 status = ObjC.send0(cmd, ObjC.sel("status"));
         ObjC.poolPop(pool);
-        return status == (u64) 4;
+        return status == 4;
     }
 
     /**
@@ -901,24 +931,24 @@ class Metal {
      * @return opaque +1 `IOSurfaceRef` handle, or `0` on failure
      */
     u64 ioSurfaceCreate(u32 width, u32 height, u32 bytesPerPixel) {
-        if (width == (u32) 0 || height == (u32) 0 || bytesPerPixel == (u32) 0) {
-            return (u64) 0;
+        if (width == 0 || height == 0 || bytesPerPixel == 0) {
+            return 0;
         }
         if (!ensureIOSurfaceSymbols()) {
-            return (u64) 0;
+            return 0;
         }
         u32 rawStride = width * bytesPerPixel;
-        u32 alignedStride = (rawStride + (u32) 15) & ~((u32) 15);
+        u32 alignedStride = (rawStride + 15) & ~(15);
         u32 allocSize = alignedStride * height;
 
         u64 pool = ObjC.poolPush();
         u64 clsDict = ObjC.getClass("NSMutableDictionary");
         u64 clsNum = ObjC.getClass("NSNumber");
-        if (clsDict == (u64) 0 || clsNum == (u64) 0) {
+        if (clsDict == 0 || clsNum == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
-        u64 dict = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), (u64) 6);
+        u64 dict = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), 6);
         u64 selNum = ObjC.sel("numberWithUnsignedInt:");
         u64 selSet = ObjC.sel("setObject:forKey:");
         ObjC.send2(dict, selSet, ObjC.send1(clsNum, selNum, (u64) width), ObjC.nsString("IOSurfaceWidth"));
@@ -926,10 +956,10 @@ class Metal {
         ObjC.send2(dict, selSet, ObjC.send1(clsNum, selNum, (u64) bytesPerPixel), ObjC.nsString("IOSurfaceBytesPerElement"));
         ObjC.send2(dict, selSet, ObjC.send1(clsNum, selNum, (u64) alignedStride), ObjC.nsString("IOSurfaceBytesPerRow"));
         ObjC.send2(dict, selSet, ObjC.send1(clsNum, selNum, (u64) allocSize), ObjC.nsString("IOSurfaceAllocSize"));
-        if (bytesPerPixel == (u32) 4) {
-            ObjC.send2(dict, selSet, ObjC.send1(clsNum, selNum, (u64) 1111970369), ObjC.nsString("IOSurfacePixelFormat"));
+        if (bytesPerPixel == 4) {
+            ObjC.send2(dict, selSet, ObjC.send1(clsNum, selNum, 1111970369), ObjC.nsString("IOSurfacePixelFormat"));
         }
-        u64 surf = RawAbi.callPtr(fnIOSurfaceCreate, dict, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+        u64 surf = RawAbi.callPtr(fnIOSurfaceCreate, dict, 0, 0, 0, 0, 0);
         ObjC.poolPop(pool);
         return surf;
     }
@@ -941,10 +971,10 @@ class Metal {
      * @return row stride in bytes, or `0` if invalid
      */
     u32 ioSurfaceStride(u64 surfHandle) {
-        if (surfHandle == (u64) 0 || !ensureIOSurfaceSymbols() || fnIOSurfaceGetBytesPerRow == (u64) 0) {
-            return (u32) 0;
+        if (surfHandle == 0 || !ensureIOSurfaceSymbols() || fnIOSurfaceGetBytesPerRow == 0) {
+            return 0;
         }
-        return (u32) RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+        return (u32) RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, 0, 0, 0, 0, 0);
     }
 
     /**
@@ -956,14 +986,14 @@ class Metal {
      * @return true on success
      */
     bool ioSurfaceUploadRgba(u64 surfHandle, u8[] pixels, bytes rowStrideBytes) {
-        if (surfHandle == (u64) 0 || rowStrideBytes == (bytes) 0 || !ensureIOSurfaceSymbols()) {
+        if (surfHandle == 0 || rowStrideBytes == 0 || !ensureIOSurfaceSymbols()) {
             return false;
         }
-        u64 w = RawAbi.callPtr(fnIOSurfaceGetWidth, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 h = RawAbi.callPtr(fnIOSurfaceGetHeight, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 bpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        if (w == (u64) 0 || h == (u64) 0 || bpp == (u64) 0 || dstStride == (u64) 0) {
+        u64 w = RawAbi.callPtr(fnIOSurfaceGetWidth, surfHandle, 0, 0, 0, 0, 0);
+        u64 h = RawAbi.callPtr(fnIOSurfaceGetHeight, surfHandle, 0, 0, 0, 0, 0);
+        u64 bpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, surfHandle, 0, 0, 0, 0, 0);
+        u64 dstStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, 0, 0, 0, 0, 0);
+        if (w == 0 || h == 0 || bpp == 0 || dstStride == 0) {
             return false;
         }
         bytes needed = (bytes) h * rowStrideBytes;
@@ -971,7 +1001,7 @@ class Metal {
             return false;
         }
         u64 srcBase = RawAbi.bufferAddress(pixels);
-        if (srcBase == (u64) 0) {
+        if (srcBase == 0) {
             return false;
         }
         bytes copyRow = (bytes) (w * bpp);
@@ -981,19 +1011,19 @@ class Metal {
         if ((bytes) dstStride < copyRow) {
             copyRow = (bytes) dstStride;
         }
-        RawAbi.callPtr(fnIOSurfaceLock, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        if (dstBase != (u64) 0) {
-            u64 y = (u64) 0;
+        RawAbi.callPtr(fnIOSurfaceLock, surfHandle, 0, 0, 0, 0, 0);
+        u64 dstBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, surfHandle, 0, 0, 0, 0, 0);
+        if (dstBase != 0) {
+            u64 y = 0;
             #platform_macos {
                 while (y < h) {
                     MacOS.copyMemory(dstBase + y * dstStride, srcBase + y * (u64) rowStrideBytes, copyRow);
-                    y = y + (u64) 1;
+                    y = y + 1;
                 }
             }
         }
-        RawAbi.callPtr(fnIOSurfaceUnlock, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        return dstBase != (u64) 0;
+        RawAbi.callPtr(fnIOSurfaceUnlock, surfHandle, 0, 0, 0, 0, 0);
+        return dstBase != 0;
     }
 
     /**
@@ -1005,14 +1035,14 @@ class Metal {
      * @return true on success
      */
     bool ioSurfaceReadRgba(u64 surfHandle, u8[] outPixels, bytes rowStrideBytes) {
-        if (surfHandle == (u64) 0 || rowStrideBytes == (bytes) 0 || !ensureIOSurfaceSymbols()) {
+        if (surfHandle == 0 || rowStrideBytes == 0 || !ensureIOSurfaceSymbols()) {
             return false;
         }
-        u64 w = RawAbi.callPtr(fnIOSurfaceGetWidth, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 h = RawAbi.callPtr(fnIOSurfaceGetHeight, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 bpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 srcStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        if (w == (u64) 0 || h == (u64) 0 || bpp == (u64) 0 || srcStride == (u64) 0) {
+        u64 w = RawAbi.callPtr(fnIOSurfaceGetWidth, surfHandle, 0, 0, 0, 0, 0);
+        u64 h = RawAbi.callPtr(fnIOSurfaceGetHeight, surfHandle, 0, 0, 0, 0, 0);
+        u64 bpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, surfHandle, 0, 0, 0, 0, 0);
+        u64 srcStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, 0, 0, 0, 0, 0);
+        if (w == 0 || h == 0 || bpp == 0 || srcStride == 0) {
             return false;
         }
         bytes needed = (bytes) h * rowStrideBytes;
@@ -1020,7 +1050,7 @@ class Metal {
             return false;
         }
         u64 dstBase = RawAbi.bufferAddress(outPixels);
-        if (dstBase == (u64) 0) {
+        if (dstBase == 0) {
             return false;
         }
         bytes copyRow = (bytes) (w * bpp);
@@ -1030,19 +1060,59 @@ class Metal {
         if ((bytes) srcStride < copyRow) {
             copyRow = (bytes) srcStride;
         }
-        RawAbi.callPtr(fnIOSurfaceLock, surfHandle, (u64) 1, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 srcBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        if (srcBase != (u64) 0) {
-            u64 y = (u64) 0;
+        RawAbi.callPtr(fnIOSurfaceLock, surfHandle, 1, 0, 0, 0, 0);
+        u64 srcBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, surfHandle, 0, 0, 0, 0, 0);
+        if (srcBase != 0) {
+            u64 y = 0;
             #platform_macos {
                 while (y < h) {
                     MacOS.copyMemory(dstBase + y * (u64) rowStrideBytes, srcBase + y * srcStride, copyRow);
-                    y = y + (u64) 1;
+                    y = y + 1;
                 }
             }
         }
-        RawAbi.callPtr(fnIOSurfaceUnlock, surfHandle, (u64) 1, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        return srcBase != (u64) 0;
+        RawAbi.callPtr(fnIOSurfaceUnlock, surfHandle, 1, 0, 0, 0, 0);
+        return srcBase != 0;
+    }
+
+    /**
+     * Locks an `IOSurfaceRef` read-only and reads a single packed `0xRRGGBBAA` pixel at `(x, y)`.
+     *
+     * Returns `0` when `surfHandle` is `0`, `(x, y)` is out of bounds, or the surface is
+     * not 4 bytes per pixel.
+     *
+     * @param surfHandle source `IOSurfaceRef` handle
+     * @param x          pixel X coordinate
+     * @param y          pixel Y coordinate
+     * @return packed `0xRRGGBBAA` pixel value, or `0` on error
+     */
+    u32 ioSurfaceReadPixel(u64 surfHandle, u32 x, u32 y) {
+        if (surfHandle == 0 || !ensureIOSurfaceSymbols()) {
+            return 0;
+        }
+        u64 w = RawAbi.callPtr(fnIOSurfaceGetWidth, surfHandle, 0, 0, 0, 0, 0);
+        u64 h = RawAbi.callPtr(fnIOSurfaceGetHeight, surfHandle, 0, 0, 0, 0, 0);
+        u64 bpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, surfHandle, 0, 0, 0, 0, 0);
+        u64 srcStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, surfHandle, 0, 0, 0, 0, 0);
+        if ((u64) x >= w || (u64) y >= h || bpp < 4 || srcStride == 0) {
+            return 0;
+        }
+        array<u8> px = Array(4);
+        u64 dstBase = RawAbi.bufferAddress(px.view());
+        u32 packed = 0;
+        if (dstBase != 0) {
+            RawAbi.callPtr(fnIOSurfaceLock, surfHandle, 1, 0, 0, 0, 0);
+            u64 srcBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, surfHandle, 0, 0, 0, 0, 0);
+            if (srcBase != 0) {
+                u64 off = (u64) y * srcStride + (u64) x * bpp;
+                #platform_macos {
+                    MacOS.copyMemory(dstBase, srcBase + off, 4);
+                }
+                packed = (((u32) px[0]) << 24) | (((u32) px[1]) << 16) | (((u32) px[2]) << 8) | ((u32) px[3]);
+            }
+            RawAbi.callPtr(fnIOSurfaceUnlock, surfHandle, 1, 0, 0, 0, 0);
+        }
+        return packed;
     }
 
     /**
@@ -1051,25 +1121,25 @@ class Metal {
      * @param surfHandle handle returned by `Metal.ioSurfaceCreate`
      */
     fn ioSurfaceFree(u64 surfHandle) {
-        if (surfHandle == (u64) 0) {
+        if (surfHandle == 0) {
             return;
         }
-        if (ensureIOSurfaceSymbols() && fnCFRelease != (u64) 0) {
-            RawAbi.callPtr(fnCFRelease, surfHandle, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+        if (ensureIOSurfaceSymbols() && fnCFRelease != 0) {
+            RawAbi.callPtr(fnCFRelease, surfHandle, 0, 0, 0, 0, 0);
             return;
         }
         ObjC.release(surfHandle);
     }
 
     private u64 allocZeroCopyIOSurfaceTexture(u64 dev, u64 surfHandle, u32 width, u32 height, u32 pixelFormat) {
-        if (dev == (u64) 0 || surfHandle == (u64) 0 || width == (u32) 0 || height == (u32) 0) {
-            return (u64) 0;
+        if (dev == 0 || surfHandle == 0 || width == 0 || height == 0) {
+            return 0;
         }
         u64 pool = ObjC.poolPush();
         u64 clsDesc = ObjC.getClass("MTLTextureDescriptor");
-        if (clsDesc == (u64) 0) {
+        if (clsDesc == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
         u64 mtlFmt = mapPixelFormat(pixelFormat);
         u64 desc = ObjC.send4(
@@ -1078,15 +1148,15 @@ class Metal {
             mtlFmt,
             (u64) width,
             (u64) height,
-            (u64) 0
+            0
         );
-        if (desc == (u64) 0) {
+        if (desc == 0) {
             ObjC.poolPop(pool);
-            return (u64) 0;
+            return 0;
         }
-        ObjC.send1(desc, ObjC.sel("setStorageMode:"), (u64) 0);
-        ObjC.send1(desc, ObjC.sel("setUsage:"), (u64) 7);
-        u64 tex = ObjC.send3(dev, ObjC.sel("newTextureWithDescriptor:iosurface:plane:"), desc, surfHandle, (u64) 0);
+        ObjC.send1(desc, ObjC.sel("setStorageMode:"), 0);
+        ObjC.send1(desc, ObjC.sel("setUsage:"), 7);
+        u64 tex = ObjC.send3(dev, ObjC.sel("newTextureWithDescriptor:iosurface:plane:"), desc, surfHandle, 0);
         ObjC.poolPop(pool);
         return tex;
     }
@@ -1110,13 +1180,14 @@ class Metal {
     }
 
     /**
-     * Defers release of an `MTLTexture` through the 4-frame retirement ring.
+     * Defers release of an `MTLTexture` through the 4-frame retirement ring when
+     * bindless textures are active, or releases it immediately otherwise.
      *
      * @param texHandle `MTLTexture` handle to retire safely
      */
     fn retireTextureDeferred(u64 texHandle) {
-        if (texHandle == (u64) 0) return;
-        if (ensureBindlessInit()) {
+        if (texHandle == 0) return;
+        if (bindlessInit && bindlessDev != 0 && bindlessTableBuf != 0 && bindlessDummyTex != 0) {
             retireQueueTexture(texHandle);
             return;
         }
@@ -1136,18 +1207,18 @@ class Metal {
      * @return true when the transaction committed
      */
     bool presentLayerIOSurface(u64 caLayer, u64 ioSurface, f64 scale, bool flushSync) {
-        if (caLayer == (u64) 0 || ioSurface == (u64) 0) return false;
+        if (caLayer == 0 || ioSurface == 0) return false;
         u64 pool = ObjC.poolPush();
         u64 clsTx = ObjC.getClass("CATransaction");
-        if (clsTx != (u64) 0) {
+        if (clsTx != 0) {
             ObjC.send0(clsTx, ObjC.sel("begin"));
-            ObjC.send1(clsTx, ObjC.sel("setDisableActions:"), (u64) 1);
+            ObjC.send1(clsTx, ObjC.sel("setDisableActions:"), 1);
         }
         if (scale > 0.0d) {
             ObjC.sendSetF64(caLayer, ObjC.sel("setContentsScale:"), scale);
         }
         ObjC.send1(caLayer, ObjC.sel("setContents:"), ioSurface);
-        if (clsTx != (u64) 0) {
+        if (clsTx != 0) {
             ObjC.send0(clsTx, ObjC.sel("commit"));
             if (flushSync) {
                 ObjC.send0(clsTx, ObjC.sel("flush"));
@@ -1158,14 +1229,14 @@ class Metal {
     }
 
     private u32 bindlessFindFreeSlot() {
-        u32 i = (u32) 1;
+        u32 i = 1;
         while (i < BINDLESS_MAX_SLOTS) {
-            if (bindlessSlotUsed[i] == (u32) 0) {
+            if (bindlessSlotUsed[i] == 0) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
-        return (u32) 0;
+        return 0;
     }
 
     /**
@@ -1179,26 +1250,26 @@ class Metal {
      * @return non-zero bindless slot index (`1..1023`), or `0` on failure
      */
     u32 bindlessRegisterRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat) {
-        if (!ensureBindlessInit() || width == (u32) 0 || height == (u32) 0 || rowStrideBytes == (bytes) 0) {
-            return (u32) 0;
+        if (!ensureBindlessInit() || width == 0 || height == 0 || rowStrideBytes == 0) {
+            return 0;
         }
         u32 slot = bindlessFindFreeSlot();
-        if (slot == (u32) 0) {
-            return (u32) 0;
+        if (slot == 0) {
+            return 0;
         }
         u64 tex = allocMetalTexture2D(bindlessDev, width, height, pixelFormat);
-        if (tex == (u64) 0) {
-            return (u32) 0;
+        if (tex == 0) {
+            return 0;
         }
         if (!textureUpload(tex, pixels, rowStrideBytes)) {
             ObjC.release(tex);
-            return (u32) 0;
+            return 0;
         }
         u64 rid = ObjC.send0(tex, ObjC.sel("gpuResourceID"));
         bindlessSlotTex[slot] = tex;
         bindlessSlotResId[slot] = rid;
-        bindlessSlotUsed[slot] = (u32) 1;
-        bindlessActiveCount = bindlessActiveCount + (u32) 1;
+        bindlessSlotUsed[slot] = 1;
+        bindlessActiveCount = bindlessActiveCount + 1;
         writeU64ToTable(slot, rid);
         return slot;
     }
@@ -1213,22 +1284,22 @@ class Metal {
      * @return non-zero bindless slot index (`1..1023`), or `0` on failure
      */
     u32 bindlessRegisterIoSurface(u64 surfHandle, u32 width, u32 height, u32 pixelFormat) {
-        if (!ensureBindlessInit() || surfHandle == (u64) 0 || width == (u32) 0 || height == (u32) 0) {
-            return (u32) 0;
+        if (!ensureBindlessInit() || surfHandle == 0 || width == 0 || height == 0) {
+            return 0;
         }
         u32 slot = bindlessFindFreeSlot();
-        if (slot == (u32) 0) {
-            return (u32) 0;
+        if (slot == 0) {
+            return 0;
         }
         u64 tex = allocZeroCopyIOSurfaceTexture(bindlessDev, surfHandle, width, height, pixelFormat);
-        if (tex == (u64) 0) {
-            return (u32) 0;
+        if (tex == 0) {
+            return 0;
         }
         u64 rid = ObjC.send0(tex, ObjC.sel("gpuResourceID"));
         bindlessSlotTex[slot] = tex;
         bindlessSlotResId[slot] = rid;
-        bindlessSlotUsed[slot] = (u32) 1;
-        bindlessActiveCount = bindlessActiveCount + (u32) 1;
+        bindlessSlotUsed[slot] = 1;
+        bindlessActiveCount = bindlessActiveCount + 1;
         writeU64ToTable(slot, rid);
         return slot;
     }
@@ -1247,11 +1318,11 @@ class Metal {
      * @return true on success
      */
     bool bindlessReplaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat) {
-        if (!ensureBindlessInit() || slot == (u32) 0 || slot >= BINDLESS_MAX_SLOTS || bindlessSlotUsed[slot] == (u32) 0) {
+        if (!ensureBindlessInit() || slot == 0 || slot >= BINDLESS_MAX_SLOTS || bindlessSlotUsed[slot] == 0) {
             return false;
         }
         u64 tex = allocMetalTexture2D(bindlessDev, width, height, pixelFormat);
-        if (tex == (u64) 0) {
+        if (tex == 0) {
             return false;
         }
         if (!textureUpload(tex, pixels, rowStrideBytes)) {
@@ -1278,11 +1349,11 @@ class Metal {
      * @return true on success
      */
     bool bindlessReplaceIoSurface(u32 slot, u64 surfHandle, u32 width, u32 height, u32 pixelFormat) {
-        if (!ensureBindlessInit() || slot == (u32) 0 || slot >= BINDLESS_MAX_SLOTS || bindlessSlotUsed[slot] == (u32) 0) {
+        if (!ensureBindlessInit() || slot == 0 || slot >= BINDLESS_MAX_SLOTS || bindlessSlotUsed[slot] == 0) {
             return false;
         }
         u64 tex = allocZeroCopyIOSurfaceTexture(bindlessDev, surfHandle, width, height, pixelFormat);
-        if (tex == (u64) 0) {
+        if (tex == 0) {
             return false;
         }
         u64 oldTex = bindlessSlotTex[slot];
@@ -1300,15 +1371,15 @@ class Metal {
      * @param slot bindless slot index (`1..1023`)
      */
     fn bindlessUnregister(u32 slot) {
-        if (!ensureBindlessInit() || slot == (u32) 0 || slot >= BINDLESS_MAX_SLOTS || bindlessSlotUsed[slot] == (u32) 0) {
+        if (!ensureBindlessInit() || slot == 0 || slot >= BINDLESS_MAX_SLOTS || bindlessSlotUsed[slot] == 0) {
             return;
         }
         u64 oldTex = bindlessSlotTex[slot];
         bindlessSlotTex[slot] = bindlessDummyTex;
         bindlessSlotResId[slot] = bindlessDummyResId;
-        bindlessSlotUsed[slot] = (u32) 0;
-        if (bindlessActiveCount > (u32) 0) {
-            bindlessActiveCount = bindlessActiveCount - (u32) 1;
+        bindlessSlotUsed[slot] = 0;
+        if (bindlessActiveCount > 0) {
+            bindlessActiveCount = bindlessActiveCount - 1;
         }
         writeU64ToTable(slot, bindlessDummyResId);
         retireQueueTexture(oldTex);
@@ -1321,19 +1392,19 @@ class Metal {
         if (!bindlessInit) {
             return;
         }
-        bindlessFrameIdx = bindlessFrameIdx + (u32) 1;
+        bindlessFrameIdx = bindlessFrameIdx + 1;
         u32 bucket = bindlessFrameIdx % RETIRE_RING_LEN;
         u32 count = bindlessRetireCount[bucket];
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < count) {
             u64 tex = bindlessRetireTex[bucket * RETIRE_PER_FRAME + i];
-            if (tex != (u64) 0) {
+            if (tex != 0) {
                 ObjC.release(tex);
-                bindlessRetireTex[bucket * RETIRE_PER_FRAME + i] = (u64) 0;
+                bindlessRetireTex[bucket * RETIRE_PER_FRAME + i] = 0;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
-        bindlessRetireCount[bucket] = (u32) 0;
+        bindlessRetireCount[bucket] = 0;
     }
 
     /**
@@ -1344,7 +1415,7 @@ class Metal {
      */
     u64 bindlessSlotResourceId(u32 slot) {
         if (!ensureBindlessInit()) {
-            return (u64) 0;
+            return 0;
         }
         if (slot >= BINDLESS_MAX_SLOTS) {
             return bindlessDummyResId;
@@ -1359,7 +1430,7 @@ class Metal {
      */
     u64 bindlessTableBuffer() {
         if (!ensureBindlessInit()) {
-            return (u64) 0;
+            return 0;
         }
         return bindlessTableBuf;
     }
@@ -1371,7 +1442,7 @@ class Metal {
      */
     u32 bindlessSlotCount() {
         if (!ensureBindlessInit()) {
-            return (u32) 0;
+            return 0;
         }
         return bindlessActiveCount;
     }
@@ -1395,18 +1466,18 @@ class Metal {
      * @return true when at least one pixel was copied
      */
     bool ioSurfaceScissorCopy(u64 srcSurf, u64 dstSurf, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
-        if (srcSurf == (u64) 0 || dstSurf == (u64) 0 || width == (u32) 0 || height == (u32) 0) return false;
+        if (srcSurf == 0 || dstSurf == 0 || width == 0 || height == 0) return false;
         if (!ensureIOSurfaceSymbols()) return false;
-        u64 srcW = RawAbi.callPtr(fnIOSurfaceGetWidth, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 srcH = RawAbi.callPtr(fnIOSurfaceGetHeight, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstW = RawAbi.callPtr(fnIOSurfaceGetWidth, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstH = RawAbi.callPtr(fnIOSurfaceGetHeight, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 srcBpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstBpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 srcStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        if (srcW == (u64) 0 || srcH == (u64) 0 || dstW == (u64) 0 || dstH == (u64) 0) return false;
-        if (srcBpp == (u64) 0 || srcBpp != dstBpp || srcStride == (u64) 0 || dstStride == (u64) 0) return false;
+        u64 srcW = RawAbi.callPtr(fnIOSurfaceGetWidth, srcSurf, 0, 0, 0, 0, 0);
+        u64 srcH = RawAbi.callPtr(fnIOSurfaceGetHeight, srcSurf, 0, 0, 0, 0, 0);
+        u64 dstW = RawAbi.callPtr(fnIOSurfaceGetWidth, dstSurf, 0, 0, 0, 0, 0);
+        u64 dstH = RawAbi.callPtr(fnIOSurfaceGetHeight, dstSurf, 0, 0, 0, 0, 0);
+        u64 srcBpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, srcSurf, 0, 0, 0, 0, 0);
+        u64 dstBpp = RawAbi.callPtr(fnIOSurfaceGetBytesPerElement, dstSurf, 0, 0, 0, 0, 0);
+        u64 srcStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, srcSurf, 0, 0, 0, 0, 0);
+        u64 dstStride = RawAbi.callPtr(fnIOSurfaceGetBytesPerRow, dstSurf, 0, 0, 0, 0, 0);
+        if (srcW == 0 || srcH == 0 || dstW == 0 || dstH == 0) return false;
+        if (srcBpp == 0 || srcBpp != dstBpp || srcStride == 0 || dstStride == 0) return false;
         if ((u64) srcX >= srcW || (u64) srcY >= srcH || (u64) dstX >= dstW || (u64) dstY >= dstH) return false;
 
         u64 copyW = (u64) width;
@@ -1415,38 +1486,48 @@ class Metal {
         u64 copyH = (u64) height;
         if (copyH > srcH - (u64) srcY) copyH = srcH - (u64) srcY;
         if (copyH > dstH - (u64) dstY) copyH = dstH - (u64) dstY;
-        if (copyW == (u64) 0 || copyH == (u64) 0) return false;
+        if (copyW == 0 || copyH == 0) return false;
 
         bytes rowBytes = (bytes) (copyW * srcBpp);
         bool sameSurf = srcSurf == dstSurf;
         if (sameSurf) {
-            RawAbi.callPtr(fnIOSurfaceLock, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            RawAbi.callPtr(fnIOSurfaceLock, srcSurf, 0, 0, 0, 0, 0);
         } else {
-            RawAbi.callPtr(fnIOSurfaceLock, srcSurf, (u64) 1, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-            RawAbi.callPtr(fnIOSurfaceLock, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            RawAbi.callPtr(fnIOSurfaceLock, srcSurf, 1, 0, 0, 0, 0);
+            RawAbi.callPtr(fnIOSurfaceLock, dstSurf, 0, 0, 0, 0, 0);
         }
-        u64 srcBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-        u64 dstBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+        u64 srcBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, srcSurf, 0, 0, 0, 0, 0);
+        u64 dstBase = RawAbi.callPtr(fnIOSurfaceGetBaseAddress, dstSurf, 0, 0, 0, 0, 0);
         bool copied = false;
-        if (srcBase != (u64) 0 && dstBase != (u64) 0) {
-            u64 row = (u64) 0;
+        if (srcBase != 0 && dstBase != 0) {
+            u64 row = 0;
             #platform_macos {
                 while (row < copyH) {
                     u64 srcOff = ((u64) srcY + row) * srcStride + (u64) srcX * srcBpp;
                     u64 dstOff = ((u64) dstY + row) * dstStride + (u64) dstX * srcBpp;
                     MacOS.copyMemory(dstBase + dstOff, srcBase + srcOff, rowBytes);
-                    row = row + (u64) 1;
+                    row = row + 1;
                 }
                 copied = true;
             }
         }
         if (sameSurf) {
-            RawAbi.callPtr(fnIOSurfaceUnlock, srcSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            RawAbi.callPtr(fnIOSurfaceUnlock, srcSurf, 0, 0, 0, 0, 0);
         } else {
-            RawAbi.callPtr(fnIOSurfaceUnlock, dstSurf, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
-            RawAbi.callPtr(fnIOSurfaceUnlock, srcSurf, (u64) 1, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            RawAbi.callPtr(fnIOSurfaceUnlock, dstSurf, 0, 0, 0, 0, 0);
+            RawAbi.callPtr(fnIOSurfaceUnlock, srcSurf, 1, 0, 0, 0, 0);
         }
         return copied;
+    }
+
+    /**
+     * Returns the diagnostic message from the most recent failed `renderPipelineCreate`
+     * or `renderPassDraw` call, or an empty string if the last call succeeded.
+     *
+     * @return last Metal render error message
+     */
+    string lastRenderError() {
+        return lastRenderErr;
     }
 
     /**
@@ -1463,15 +1544,26 @@ class Metal {
      * @return opaque +1 `id<MTLRenderPipelineState>` handle, or `0` on failure
      */
     u64 renderPipelineCreate(u64 devHandle, string mslSource, string vertexEntry, string fragmentEntry, u32[] colorFormats, u32[] blendModes, u32 colorCount) {
+        lastRenderErr = "";
         u64 dev = devicePtrFor(devHandle);
-        if (dev == 0 || !mslSource || !vertexEntry || !fragmentEntry) return 0;
-        if (colorCount == 0 || colorCount > 8) return 0;
-        if (colorFormats.len < (bytes) colorCount || blendModes.len < (bytes) colorCount) return 0;
+        if (dev == 0 || !mslSource || !vertexEntry || !fragmentEntry) {
+            lastRenderErr = "Metal.renderPipelineCreate: null device, MSL source, or entry name";
+            return 0;
+        }
+        if (colorCount == 0 || colorCount > 8) {
+            lastRenderErr = "Metal.renderPipelineCreate: invalid colorCount";
+            return 0;
+        }
+        if (colorFormats.len < (bytes) colorCount || blendModes.len < (bytes) colorCount) {
+            lastRenderErr = "Metal.renderPipelineCreate: format or blend slice shorter than colorCount";
+            return 0;
+        }
 
         u64 pool = ObjC.poolPush();
         u64 nsSrc = ObjC.nsString(mslSource);
-        u64 lib = ObjC.sendNewLibrary(dev, nsSrc);
+        u64 lib = ObjC.sendNewLibrary(dev, ObjC.sel("newLibraryWithSource:options:error:"), nsSrc, 0);
         if (lib == 0) {
+            lastRenderErr = "Metal.renderPipelineCreate: newLibraryWithSource failed (MSL compile error)";
             ObjC.poolPop(pool);
             return 0;
         }
@@ -1479,6 +1571,13 @@ class Metal {
         u64 fragFn = ObjC.send1(lib, ObjC.sel("newFunctionWithName:"), ObjC.nsString(fragmentEntry));
         ObjC.release(lib);
         if (vertFn == 0 || fragFn == 0) {
+            if (vertFn == 0 && fragFn == 0) {
+                lastRenderErr = "Metal.renderPipelineCreate: neither vertex nor fragment entry function found in library";
+            } else if (vertFn == 0) {
+                lastRenderErr = "Metal.renderPipelineCreate: vertex entry function not found in library";
+            } else {
+                lastRenderErr = "Metal.renderPipelineCreate: fragment entry function not found in library";
+            }
             if (vertFn != 0) ObjC.release(vertFn);
             if (fragFn != 0) ObjC.release(fragFn);
             ObjC.poolPop(pool);
@@ -1486,6 +1585,7 @@ class Metal {
         }
         u64 clsDesc = ObjC.getClass("MTLRenderPipelineDescriptor");
         if (clsDesc == 0) {
+            lastRenderErr = "Metal.renderPipelineCreate: MTLRenderPipelineDescriptor class missing";
             ObjC.release(vertFn);
             ObjC.release(fragFn);
             ObjC.poolPop(pool);
@@ -1493,6 +1593,7 @@ class Metal {
         }
         u64 desc = ObjC.send0(ObjC.send0(clsDesc, ObjC.sel("alloc")), ObjC.sel("init"));
         if (desc == 0) {
+            lastRenderErr = "Metal.renderPipelineCreate: MTLRenderPipelineDescriptor alloc/init failed";
             ObjC.release(vertFn);
             ObjC.release(fragFn);
             ObjC.poolPop(pool);
@@ -1541,6 +1642,149 @@ class Metal {
             }
         }
         u64 pso = ObjC.send2(dev, ObjC.sel("newRenderPipelineStateWithDescriptor:error:"), desc, 0);
+        if (pso == 0) {
+            lastRenderErr = "Metal.renderPipelineCreate: newRenderPipelineStateWithDescriptor failed";
+        }
+        ObjC.release(desc);
+        ObjC.release(vertFn);
+        ObjC.release(fragFn);
+        ObjC.poolPop(pool);
+        return pso;
+    }
+
+    /**
+     * Builds an `MTLRenderPipelineState` by loading the fragment function directly
+     * from a precompiled Metal AIR `.metallib` payload (`newLibraryWithData:error:`)
+     * paired with a vertex shader source.
+     *
+     * @param devHandle     open Metal device handle
+     * @param vertMslSource Metal vertex shader source (e.g. built-in fullscreen triangle)
+     * @param vertexEntry   vertex function name
+     * @param fragMetallib  raw binary Metal AIR `.metallib` bytes for the fragment function
+     * @param fragmentEntry fragment function name inside `fragMetallib`
+     * @param colorFormats  array of `PixelFormat` ordinals (`colorCount` entries)
+     * @param blendModes    array of blend mode constants (`colorCount` entries)
+     * @param colorCount    number of color attachments (`1..8`)
+     * @return opaque `MTLRenderPipelineState` handle, or `0` on failure
+     */
+    u64 renderPipelineCreateAir(
+        u64 devHandle,
+        string vertMslSource,
+        string vertexEntry,
+        string fragMetallib,
+        string fragmentEntry,
+        u32[] colorFormats,
+        u32[] blendModes,
+        u32 colorCount
+    ) {
+        lastRenderErr = "";
+        u64 dev = devicePtrFor(devHandle);
+        if (dev == 0 || !vertMslSource || !vertexEntry || !fragMetallib || !fragmentEntry) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: null device, vertex source, AIR metallib, or entry name";
+            return 0;
+        }
+        if (colorCount == 0 || colorCount > 8) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: invalid colorCount";
+            return 0;
+        }
+        if (colorFormats.len < (bytes) colorCount || blendModes.len < (bytes) colorCount) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: format or blend slice shorter than colorCount";
+            return 0;
+        }
+
+        u64 pool = ObjC.poolPush();
+        u64 fragLib = ObjC.sendNewLibraryData(dev, ObjC.sel("newLibraryWithData:error:"), fragMetallib);
+        if (fragLib == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: newLibraryWithData failed (invalid AIR metallib)";
+            ObjC.poolPop(pool);
+            return 0;
+        }
+        u64 fragFn = ObjC.send1(fragLib, ObjC.sel("newFunctionWithName:"), ObjC.nsString(fragmentEntry));
+        ObjC.release(fragLib);
+        if (fragFn == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: fragment entry function not found in AIR metallib";
+            ObjC.poolPop(pool);
+            return 0;
+        }
+
+        u64 vertLib = ObjC.sendNewLibrary(dev, ObjC.sel("newLibraryWithSource:options:error:"), ObjC.nsString(vertMslSource), 0);
+        if (vertLib == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: vertex shader compile failed";
+            ObjC.release(fragFn);
+            ObjC.poolPop(pool);
+            return 0;
+        }
+        u64 vertFn = ObjC.send1(vertLib, ObjC.sel("newFunctionWithName:"), ObjC.nsString(vertexEntry));
+        ObjC.release(vertLib);
+        if (vertFn == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: vertex entry function not found in vertex library";
+            ObjC.release(fragFn);
+            ObjC.poolPop(pool);
+            return 0;
+        }
+
+        u64 clsDesc = ObjC.getClass("MTLRenderPipelineDescriptor");
+        if (clsDesc == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: MTLRenderPipelineDescriptor class missing";
+            ObjC.release(vertFn);
+            ObjC.release(fragFn);
+            ObjC.poolPop(pool);
+            return 0;
+        }
+        u64 desc = ObjC.send0(ObjC.send0(clsDesc, ObjC.sel("alloc")), ObjC.sel("init"));
+        if (desc == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: MTLRenderPipelineDescriptor alloc/init failed";
+            ObjC.release(vertFn);
+            ObjC.release(fragFn);
+            ObjC.poolPop(pool);
+            return 0;
+        }
+        ObjC.send1(desc, ObjC.sel("setVertexFunction:"), vertFn);
+        ObjC.send1(desc, ObjC.sel("setFragmentFunction:"), fragFn);
+        u64 colors = ObjC.send0(desc, ObjC.sel("colorAttachments"));
+        u64 selAtt = ObjC.sel("objectAtIndexedSubscript:");
+        u64 selFmt = ObjC.sel("setPixelFormat:");
+        u64 selBlend = ObjC.sel("setBlendingEnabled:");
+        u64 selSrcRgb = ObjC.sel("setSourceRGBBlendFactor:");
+        u64 selDstRgb = ObjC.sel("setDestinationRGBBlendFactor:");
+        u64 selOpRgb = ObjC.sel("setRgbBlendOperation:");
+        u64 selSrcA = ObjC.sel("setSourceAlphaBlendFactor:");
+        u64 selDstA = ObjC.sel("setDestinationAlphaBlendFactor:");
+        u64 selOpA = ObjC.sel("setAlphaBlendOperation:");
+        for (u32 i : [0, colorCount]) {
+            if ((bytes) i < colorFormats.len && (bytes) i < blendModes.len) {
+                u64 att = ObjC.send1(colors, selAtt, (u64) i);
+                if (att != 0) {
+                    ObjC.send1(att, selFmt, mapPixelFormat(colorFormats[i]));
+                    u32 bm = blendModes[i];
+                    switch (bm) {
+                        case 1: {
+                            ObjC.send1(att, selBlend, 1);
+                            ObjC.send1(att, selSrcRgb, 4);
+                            ObjC.send1(att, selDstRgb, 5);
+                            ObjC.send1(att, selOpRgb, 0);
+                            ObjC.send1(att, selSrcA, 1);
+                            ObjC.send1(att, selDstA, 5);
+                            ObjC.send1(att, selOpA, 0);
+                        }
+                        case 2: {
+                            ObjC.send1(att, selBlend, 1);
+                            ObjC.send1(att, selSrcRgb, 4);
+                            ObjC.send1(att, selDstRgb, 1);
+                            ObjC.send1(att, selOpRgb, 0);
+                            ObjC.send1(att, selSrcA, 1);
+                            ObjC.send1(att, selDstA, 1);
+                            ObjC.send1(att, selOpA, 0);
+                        }
+                        else: ObjC.send1(att, selBlend, 0);
+                    }
+                }
+            }
+        }
+        u64 pso = ObjC.send2(dev, ObjC.sel("newRenderPipelineStateWithDescriptor:error:"), desc, 0);
+        if (pso == 0) {
+            lastRenderErr = "Metal.renderPipelineCreateAir: newRenderPipelineStateWithDescriptor failed";
+        }
         ObjC.release(desc);
         ObjC.release(vertFn);
         ObjC.release(fragFn);
@@ -1579,20 +1823,30 @@ class Metal {
      * @return true when the command buffer commits (and completes if `waitSync` is true)
      */
     bool renderPassDraw(u64 devHandle, u64 psoHandle, u64[] colorTextures, u32[] clearRgbas, u32[] loadClears, u32 colorCount, u64[] vertexBuffers, u32 vertexBufCount, u64[] fragmentBuffers, u32 fragmentBufCount, u32 primitiveType, u32 vertexStart, u32 vertexCount, u32 instanceCount, bool waitSync) {
+        lastRenderErr = "";
         u64 queue = queuePtrFor(devHandle);
-        if (queue == 0 || psoHandle == 0 || colorCount == 0 || colorCount > 8) return false;
-        if (vertexCount == 0 || instanceCount == 0) return false;
+        if (queue == 0 || psoHandle == 0 || colorCount == 0 || colorCount > 8) {
+            lastRenderErr = "Metal.renderPassDraw: null command queue, pso, or invalid colorCount";
+            return false;
+        }
+        if (vertexCount == 0 || instanceCount == 0) {
+            lastRenderErr = "Metal.renderPassDraw: vertexCount or instanceCount is 0";
+            return false;
+        }
         if (colorTextures.len < (bytes) colorCount || clearRgbas.len < (bytes) colorCount || loadClears.len < (bytes) colorCount) {
+            lastRenderErr = "Metal.renderPassDraw: attachment slice shorter than colorCount";
             return false;
         }
         u64 pool = ObjC.poolPush();
         u64 clsPass = ObjC.getClass("MTLRenderPassDescriptor");
         if (clsPass == 0) {
+            lastRenderErr = "Metal.renderPassDraw: MTLRenderPassDescriptor class missing";
             ObjC.poolPop(pool);
             return false;
         }
         u64 pass = ObjC.send0(clsPass, ObjC.sel("renderPassDescriptor"));
         if (pass == 0) {
+            lastRenderErr = "Metal.renderPassDraw: renderPassDescriptor returned 0";
             ObjC.poolPop(pool);
             return false;
         }
@@ -1606,11 +1860,13 @@ class Metal {
             if ((bytes) i < colorTextures.len && (bytes) i < loadClears.len && (bytes) i < clearRgbas.len) {
                 u64 tex = colorTextures[i];
                 if (tex == 0) {
+                    lastRenderErr = "Metal.renderPassDraw: color attachment texture handle is 0";
                     ObjC.poolPop(pool);
                     return false;
                 }
                 u64 att = ObjC.send1(colors, selAtt, (u64) i);
                 if (att == 0) {
+                    lastRenderErr = "Metal.renderPassDraw: colorAttachment descriptor is 0";
                     ObjC.poolPop(pool);
                     return false;
                 }
@@ -1631,11 +1887,13 @@ class Metal {
         }
         u64 cmd = ObjC.send0(queue, ObjC.sel("commandBuffer"));
         if (cmd == 0) {
+            lastRenderErr = "Metal.renderPassDraw: commandBuffer returned 0";
             ObjC.poolPop(pool);
             return false;
         }
         u64 enc = ObjC.send1(cmd, ObjC.sel("renderCommandEncoderWithDescriptor:"), pass);
         if (enc == 0) {
+            lastRenderErr = "Metal.renderPassDraw: renderCommandEncoderWithDescriptor returned 0";
             ObjC.poolPop(pool);
             return false;
         }
@@ -1671,6 +1929,156 @@ class Metal {
             ObjC.send0(cmd, ObjC.sel("waitUntilCompleted"));
             u64 status = ObjC.send0(cmd, ObjC.sel("status"));
             ok = status == 4;
+            if (!ok) {
+                lastRenderErr = "Metal.renderPassDraw: commandBuffer failed on GPU (status != Completed)";
+            }
+        }
+        ObjC.poolPop(pool);
+        return ok;
+    }
+
+    /**
+     * Executes a single-pass Metal MRT render pass with optional sampled/read fragment
+     * `MTLTexture` bindings (`setFragmentTexture:atIndex:`).
+     *
+     * @param devHandle        open Metal device handle
+     * @param psoHandle        compiled `MTLRenderPipelineState` handle
+     * @param colorTextures    array of render-target `MTLTexture` handles (`colorCount` entries)
+     * @param clearRgbas       array of packed `0xRRGGBBAA` clear colors
+     * @param loadClears       array of load-action flags (`1` = clear, `0` = load)
+     * @param colorCount       number of active color attachments (`1..8`)
+     * @param vertexBuffers    optional `MTLBuffer` handles bound at vertex indices `0..vertexBufCount-1`
+     * @param vertexBufCount   number of vertex buffer slots to inspect
+     * @param fragmentBuffers  optional `MTLBuffer` handles bound at fragment indices `0..fragmentBufCount-1`
+     * @param fragmentBufCount number of fragment buffer slots to inspect
+     * @param fragmentTextures optional `MTLTexture` handles bound at fragment texture indices `0..fragmentTexCount-1`
+     * @param fragmentTexCount number of fragment texture slots to inspect
+     * @param primitiveType    `MTLPrimitiveType` (`0..4`)
+     * @param vertexStart      starting vertex index
+     * @param vertexCount      number of vertices to draw (> 0)
+     * @param instanceCount    number of instances to draw (> 0)
+     * @param waitSync         true to wait synchronously until the GPU finishes
+     * @return true when the command buffer commits (and completes if `waitSync` is true)
+     */
+    #overload
+    bool renderPassDraw(u64 devHandle, u64 psoHandle, u64[] colorTextures, u32[] clearRgbas, u32[] loadClears, u32 colorCount, u64[] vertexBuffers, u32 vertexBufCount, u64[] fragmentBuffers, u32 fragmentBufCount, u64[] fragmentTextures, u32 fragmentTexCount, u32 primitiveType, u32 vertexStart, u32 vertexCount, u32 instanceCount, bool waitSync) {
+        lastRenderErr = "";
+        u64 queue = queuePtrFor(devHandle);
+        if (queue == 0 || psoHandle == 0 || colorCount == 0 || colorCount > 8) {
+            lastRenderErr = "Metal.renderPassDraw: null command queue, pso, or invalid colorCount";
+            return false;
+        }
+        if (vertexCount == 0 || instanceCount == 0) {
+            lastRenderErr = "Metal.renderPassDraw: vertexCount or instanceCount is 0";
+            return false;
+        }
+        if (colorTextures.len < (bytes) colorCount || clearRgbas.len < (bytes) colorCount || loadClears.len < (bytes) colorCount) {
+            lastRenderErr = "Metal.renderPassDraw: attachment slice shorter than colorCount";
+            return false;
+        }
+        u64 pool = ObjC.poolPush();
+        u64 clsPass = ObjC.getClass("MTLRenderPassDescriptor");
+        if (clsPass == 0) {
+            lastRenderErr = "Metal.renderPassDraw: MTLRenderPassDescriptor class missing";
+            ObjC.poolPop(pool);
+            return false;
+        }
+        u64 pass = ObjC.send0(clsPass, ObjC.sel("renderPassDescriptor"));
+        if (pass == 0) {
+            lastRenderErr = "Metal.renderPassDraw: renderPassDescriptor returned 0";
+            ObjC.poolPop(pool);
+            return false;
+        }
+        u64 colors = ObjC.send0(pass, ObjC.sel("colorAttachments"));
+        u64 selAtt = ObjC.sel("objectAtIndexedSubscript:");
+        u64 selTex = ObjC.sel("setTexture:");
+        u64 selLoad = ObjC.sel("setLoadAction:");
+        u64 selStore = ObjC.sel("setStoreAction:");
+        u64 selClear = ObjC.sel("setClearColor:");
+        for (u32 i : [0, colorCount]) {
+            if ((bytes) i < colorTextures.len && (bytes) i < loadClears.len && (bytes) i < clearRgbas.len) {
+                u64 tex = colorTextures[i];
+                if (tex == 0) {
+                    lastRenderErr = "Metal.renderPassDraw: color attachment texture handle is 0";
+                    ObjC.poolPop(pool);
+                    return false;
+                }
+                u64 att = ObjC.send1(colors, selAtt, (u64) i);
+                if (att == 0) {
+                    lastRenderErr = "Metal.renderPassDraw: colorAttachment descriptor is 0";
+                    ObjC.poolPop(pool);
+                    return false;
+                }
+                ObjC.send1(att, selTex, tex);
+                ObjC.send1(att, selStore, 1);
+                if (loadClears[i] != 0) {
+                    u32 rgba = clearRgbas[i];
+                    f64 r = (f64) ((rgba >> 24) & 255) / 255.0d;
+                    f64 g = (f64) ((rgba >> 16) & 255) / 255.0d;
+                    f64 b = (f64) ((rgba >> 8) & 255) / 255.0d;
+                    f64 a = (f64) (rgba & 255) / 255.0d;
+                    ObjC.send1(att, selLoad, 2);
+                    ObjC.sendClearColor(att, selClear, r, g, b, a);
+                } else {
+                    ObjC.send1(att, selLoad, 1);
+                }
+            }
+        }
+        u64 cmd = ObjC.send0(queue, ObjC.sel("commandBuffer"));
+        if (cmd == 0) {
+            lastRenderErr = "Metal.renderPassDraw: commandBuffer returned 0";
+            ObjC.poolPop(pool);
+            return false;
+        }
+        u64 enc = ObjC.send1(cmd, ObjC.sel("renderCommandEncoderWithDescriptor:"), pass);
+        if (enc == 0) {
+            lastRenderErr = "Metal.renderPassDraw: renderCommandEncoderWithDescriptor returned 0";
+            ObjC.poolPop(pool);
+            return false;
+        }
+        ObjC.send1(enc, ObjC.sel("setRenderPipelineState:"), psoHandle);
+        u64 selSetVB = ObjC.sel("setVertexBuffer:offset:atIndex:");
+        for (u32 i : [0, vertexBufCount]) {
+            if ((bytes) i < vertexBuffers.len) {
+                if (vertexBuffers[i] != 0) {
+                    ObjC.send3(enc, selSetVB, vertexBuffers[i], 0, (u64) i);
+                }
+            }
+        }
+        u64 selSetFB = ObjC.sel("setFragmentBuffer:offset:atIndex:");
+        for (u32 i : [0, fragmentBufCount]) {
+            if ((bytes) i < fragmentBuffers.len) {
+                if (fragmentBuffers[i] != 0) {
+                    ObjC.send3(enc, selSetFB, fragmentBuffers[i], 0, (u64) i);
+                }
+            }
+        }
+        u64 selSetFT = ObjC.sel("setFragmentTexture:atIndex:");
+        for (u32 i : [0, fragmentTexCount]) {
+            if ((bytes) i < fragmentTextures.len) {
+                if (fragmentTextures[i] != 0) {
+                    ObjC.send2(enc, selSetFT, fragmentTextures[i], (u64) i);
+                }
+            }
+        }
+        ObjC.send4(
+            enc,
+            ObjC.sel("drawPrimitives:vertexStart:vertexCount:instanceCount:"),
+            (u64) primitiveType,
+            (u64) vertexStart,
+            (u64) vertexCount,
+            (u64) instanceCount
+        );
+        ObjC.send0(enc, ObjC.sel("endEncoding"));
+        ObjC.send0(cmd, ObjC.sel("commit"));
+        bool ok = true;
+        if (waitSync) {
+            ObjC.send0(cmd, ObjC.sel("waitUntilCompleted"));
+            u64 status = ObjC.send0(cmd, ObjC.sel("status"));
+            ok = status == 4;
+            if (!ok) {
+                lastRenderErr = "Metal.renderPassDraw: commandBuffer failed on GPU (status != Completed)";
+            }
         }
         ObjC.poolPop(pool);
         return ok;
