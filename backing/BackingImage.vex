@@ -63,8 +63,8 @@
  *
  * Example:
  * ```vex
- * BackingImage img = BackingImage((u32) 64, (u32) 64, PixelFormat.BGRA8_UNORM);
- * img.clear(PixelFormat.packRgba((u8) 20, (u8) 30, (u8) 40, (u8) 255));
+ * BackingImage img = BackingImage(64, 64, PixelFormat.BGRA8_UNORM);
+ * img.clear(PixelFormat.packRgba(20, 30, 40, 255));
  * img.close();
  * deconstruct(img);
  * ```
@@ -111,12 +111,12 @@ class BackingImage {
     /**
      * Dummy white fallback bindless slot index (always 0).
      */
-    #final u32 DUMMY_SLOT = (u32) 0;
+    #final u32 DUMMY_SLOT = 0;
 
     /**
      * Maximum concurrent live `BackingImage` records in the contiguous slot table.
      */
-    #final u32 MAX_LIVE_IMAGES = (u32) 1024;
+    #final u32 MAX_LIVE_IMAGES = 1024;
 
     bool tableInit = false;
     array<u64> slotTextures;
@@ -126,8 +126,8 @@ class BackingImage {
     array<u32> slotStrides;
     array<u32> slotGenerations;
     array<u32> slotUsed;
-    u32 liveImages = (u32) 0;
-    u32 nextGen = (u32) 1;
+    u32 liveImages = 0;
+    u32 nextGen = 1;
 
     struct {
         u64 texHandle,
@@ -154,95 +154,95 @@ class BackingImage {
         slotStrides = Array((u64) MAX_LIVE_IMAGES);
         slotGenerations = Array((u64) MAX_LIVE_IMAGES);
         slotUsed = Array((u64) MAX_LIVE_IMAGES);
-        liveImages = (u32) 0;
-        nextGen = (u32) 1;
+        liveImages = 0;
+        nextGen = 1;
     }
 
     private u32 registerLiveSlot(u64 tex, u64 surf, u32 width, u32 height, u32 stride, u32 gen) {
         ensureTableInit();
         for (u32 i : [1, MAX_LIVE_IMAGES]) {
-            if (slotUsed[i] == (u32) 0) {
-                slotUsed[i] = (u32) 1;
+            if (slotUsed[i] == 0) {
+                slotUsed[i] = 1;
                 slotTextures[i] = tex;
                 slotIoSurfaces[i] = surf;
                 slotWidths[i] = width;
                 slotHeights[i] = height;
                 slotStrides[i] = stride;
                 slotGenerations[i] = gen;
-                liveImages = liveImages + (u32) 1;
+                liveImages = liveImages + 1;
                 return i;
             }
         }
-        return (u32) 0;
+        return 0;
     }
 
     private fn releaseLiveSlot(u32 slot) {
-        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return;
-        if (slotUsed[slot] != (u32) 0) {
-            slotUsed[slot] = (u32) 0;
-            slotTextures[slot] = (u64) 0;
-            slotIoSurfaces[slot] = (u64) 0;
-            slotWidths[slot] = (u32) 0;
-            slotHeights[slot] = (u32) 0;
-            slotStrides[slot] = (u32) 0;
-            slotGenerations[slot] = slotGenerations[slot] + (u32) 1;
-            if (liveImages > (u32) 0) liveImages = liveImages - (u32) 1;
+        if (!tableInit || slot == 0 || slot >= MAX_LIVE_IMAGES) return;
+        if (slotUsed[slot] != 0) {
+            slotUsed[slot] = 0;
+            slotTextures[slot] = 0;
+            slotIoSurfaces[slot] = 0;
+            slotWidths[slot] = 0;
+            slotHeights[slot] = 0;
+            slotStrides[slot] = 0;
+            slotGenerations[slot] = slotGenerations[slot] + 1;
+            if (liveImages > 0) liveImages = liveImages - 1;
         }
     }
 
     private fn initWithDevice(self, u64 dh, enum b, u32 width, u32 height, PixelFormat format) {
-        self.texHandle = (u64) 0;
-        self.ioSurface = (u64) 0;
-        self.devHandle = (u64) 0;
-        self.imgWidth = (u32) 0;
-        self.imgHeight = (u32) 0;
-        self.rowStride = (u32) 0;
+        self.texHandle = 0;
+        self.ioSurface = 0;
+        self.devHandle = 0;
+        self.imgWidth = 0;
+        self.imgHeight = 0;
+        self.rowStride = 0;
         self.imgFormat = format;
         self.backendKind = GraphicsBackend.NONE;
-        self.tableSlot = (u32) 0;
-        self.slotGen = (u32) 0;
-        self.gpuBindlessSlot = (u32) 0;
+        self.tableSlot = 0;
+        self.slotGen = 0;
+        self.gpuBindlessSlot = 0;
         self.writing = false;
-        if (dh == (u64) 0 || width == (u32) 0 || height == (u32) 0) return;
+        if (dh == 0 || width == 0 || height == 0) return;
 
         u32 ord = PixelFormat.ordinal(format);
         u32 bpp = PixelFormat.bytesPerPixel(format);
-        u64 surf = (u64) 0;
-        u64 tex = (u64) 0;
+        u64 surf = 0;
+        u64 tex = 0;
         u32 stride = width * bpp;
 
         if (b == GraphicsBackend.METAL) {
             if (format == PixelFormat.RGBA8_UNORM || format == PixelFormat.RGBA8_SRGB ||
                 format == PixelFormat.BGRA8_UNORM || format == PixelFormat.BGRA8_SRGB) {
                 surf = Metal.ioSurfaceCreate(width, height, bpp);
-                if (surf != (u64) 0) {
+                if (surf != 0) {
                     u32 aligned = Metal.ioSurfaceStride(surf);
-                    if (aligned > (u32) 0) stride = aligned;
+                    if (aligned > 0) stride = aligned;
                     tex = Metal.textureFromIOSurface(dh, surf, width, height, ord);
-                    if (tex == (u64) 0) {
+                    if (tex == 0) {
                         Metal.ioSurfaceFree(surf);
-                        surf = (u64) 0;
+                        surf = 0;
                     }
                 }
             }
-            if (tex == (u64) 0) {
+            if (tex == 0) {
                 tex = Metal.textureAlloc(dh, width, height, ord);
                 stride = width * bpp;
             }
         } else if (b == GraphicsBackend.VULKAN) {
             tex = vulkan_texture_alloc(dh, width, height, ord);
-            if (tex != (u64) 0) {
+            if (tex != 0) {
                 surf = vulkan_backing_create(width, height, bpp);
-                if (surf != (u64) 0) {
+                if (surf != 0) {
                     u32 aligned = vulkan_backing_stride(surf);
-                    if (aligned > (u32) 0) stride = aligned;
+                    if (aligned > 0) stride = aligned;
                 }
             }
         }
 
-        if (tex != (u64) 0) {
+        if (tex != 0) {
             u32 gen = nextGen;
-            nextGen = nextGen + (u32) 1;
+            nextGen = nextGen + 1;
             self.texHandle = tex;
             self.ioSurface = surf;
             self.devHandle = dh;
@@ -272,8 +272,8 @@ class BackingImage {
      * @return native texture handle, or `0`
      */
     u64 slotTextureHandle(u32 slot) {
-        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u64) 0;
-        if (slotUsed[slot] == (u32) 0) return (u64) 0;
+        if (!tableInit || slot == 0 || slot >= MAX_LIVE_IMAGES) return 0;
+        if (slotUsed[slot] == 0) return 0;
         return slotTextures[slot];
     }
 
@@ -284,8 +284,8 @@ class BackingImage {
      * @return native backing handle, or `0`
      */
     u64 slotIoSurfaceHandle(u32 slot) {
-        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u64) 0;
-        if (slotUsed[slot] == (u32) 0) return (u64) 0;
+        if (!tableInit || slot == 0 || slot >= MAX_LIVE_IMAGES) return 0;
+        if (slotUsed[slot] == 0) return 0;
         return slotIoSurfaces[slot];
     }
 
@@ -296,8 +296,8 @@ class BackingImage {
      * @return width in pixels
      */
     u32 slotWidth(u32 slot) {
-        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u32) 0;
-        if (slotUsed[slot] == (u32) 0) return (u32) 0;
+        if (!tableInit || slot == 0 || slot >= MAX_LIVE_IMAGES) return 0;
+        if (slotUsed[slot] == 0) return 0;
         return slotWidths[slot];
     }
 
@@ -308,8 +308,8 @@ class BackingImage {
      * @return height in pixels
      */
     u32 slotHeight(u32 slot) {
-        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u32) 0;
-        if (slotUsed[slot] == (u32) 0) return (u32) 0;
+        if (!tableInit || slot == 0 || slot >= MAX_LIVE_IMAGES) return 0;
+        if (slotUsed[slot] == 0) return 0;
         return slotHeights[slot];
     }
 
@@ -320,7 +320,7 @@ class BackingImage {
      * @return generation counter
      */
     u32 slotGeneration(u32 slot) {
-        if (!tableInit || slot == (u32) 0 || slot >= MAX_LIVE_IMAGES) return (u32) 0;
+        if (!tableInit || slot == 0 || slot >= MAX_LIVE_IMAGES) return 0;
         return slotGenerations[slot];
     }
 
@@ -558,7 +558,7 @@ class BackingImage {
      */
     construct(GraphicsDevice device, u32 width, u32 height, PixelFormat format) {
         enum b = GraphicsBackend.NONE;
-        u64 dh = (u64) 0;
+        u64 dh = 0;
         if (device && GraphicsDevice.isOpen(device)) {
             b = GraphicsDevice.backend(device);
             dh = GraphicsDevice.nativeHandle(device);
@@ -574,7 +574,7 @@ class BackingImage {
      */
     #hotcode
     bool isOpen(self) {
-        return self.texHandle != (u64) 0;
+        return self.texHandle != 0;
     }
 
     /**
@@ -585,7 +585,7 @@ class BackingImage {
      */
     #hotcode
     bool hasIOSurface(self) {
-        return self.ioSurface != (u64) 0;
+        return self.ioSurface != 0;
     }
 
     /**
@@ -730,7 +730,7 @@ class BackingImage {
      */
     #hotcode
     bool beginWrite(self) {
-        if (self.texHandle == (u64) 0 || self.writing) return false;
+        if (self.texHandle == 0 || self.writing) return false;
         self.writing = true;
         return true;
     }
@@ -754,9 +754,9 @@ class BackingImage {
      * @return true on success
      */
     bool upload(self, u8[] pixels, bytes rowStrideBytes) {
-        if (self.texHandle == (u64) 0) return false;
+        if (self.texHandle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
-            if (self.ioSurface != (u64) 0) {
+            if (self.ioSurface != 0) {
                 return Metal.ioSurfaceUploadRgba(self.ioSurface, pixels, rowStrideBytes);
             }
             return Metal.textureUpload(self.texHandle, pixels, rowStrideBytes);
@@ -776,9 +776,9 @@ class BackingImage {
      * @return true on success
      */
     bool readback(self, u8[] outPixels, bytes rowStrideBytes) {
-        if (self.texHandle == (u64) 0) return false;
+        if (self.texHandle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
-            if (self.ioSurface != (u64) 0) {
+            if (self.ioSurface != 0) {
                 return Metal.ioSurfaceReadRgba(self.ioSurface, outPixels, rowStrideBytes);
             }
             return Metal.textureReadback(self.texHandle, outPixels, rowStrideBytes);
@@ -797,7 +797,7 @@ class BackingImage {
      * @return true on success
      */
     bool clear(self, u32 rgba) {
-        if (self.texHandle == (u64) 0 || self.devHandle == (u64) 0) return false;
+        if (self.texHandle == 0 || self.devHandle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.textureClear(self.devHandle, self.texHandle, rgba);
         }
@@ -824,8 +824,8 @@ class BackingImage {
      * @return true when pixels were copied
      */
     bool scissor(self, BackingImage dst, u32 srcX, u32 srcY, u32 width, u32 height, u32 dstX, u32 dstY) {
-        if (!dst || self.texHandle == (u64) 0 || dst.texHandle == (u64) 0) return false;
-        if (width == (u32) 0 || height == (u32) 0) return false;
+        if (!dst || self.texHandle == 0 || dst.texHandle == 0) return false;
+        if (width == 0 || height == 0) return false;
         if (srcX >= self.imgWidth || srcY >= self.imgHeight) return false;
         if (dstX >= dst.imgWidth || dstY >= dst.imgHeight) return false;
 
@@ -835,17 +835,17 @@ class BackingImage {
         u32 copyH = height;
         if (copyH > self.imgHeight - srcY) copyH = self.imgHeight - srcY;
         if (copyH > dst.imgHeight - dstY) copyH = dst.imgHeight - dstY;
-        if (copyW == (u32) 0 || copyH == (u32) 0) return false;
+        if (copyW == 0 || copyH == 0) return false;
 
         if (self.backendKind == GraphicsBackend.METAL && dst.backendKind == GraphicsBackend.METAL) {
-            if (self.ioSurface != (u64) 0 && dst.ioSurface != (u64) 0) {
+            if (self.ioSurface != 0 && dst.ioSurface != 0) {
                 return Metal.ioSurfaceScissorCopy(self.ioSurface, dst.ioSurface, srcX, srcY, copyW, copyH, dstX, dstY);
             }
         }
 
         u32 srcBpp = PixelFormat.bytesPerPixel(self.imgFormat);
         u32 dstBpp = PixelFormat.bytesPerPixel(dst.imgFormat);
-        if (srcBpp == (u32) 0 || srcBpp != dstBpp) return false;
+        if (srcBpp == 0 || srcBpp != dstBpp) return false;
 
         bytes srcRowStride = (bytes) (self.imgWidth * srcBpp);
         bytes dstRowStride = (bytes) (dst.imgWidth * dstBpp);
@@ -894,7 +894,7 @@ class BackingImage {
      */
     #overload
     bool scissor(self, BackingImage dst) {
-        return scissor(self, dst, (u32) 0, (u32) 0, self.imgWidth, self.imgHeight, (u32) 0, (u32) 0);
+        return scissor(self, dst, 0, 0, self.imgWidth, self.imgHeight, 0, 0);
     }
 
     /**
@@ -904,10 +904,10 @@ class BackingImage {
      * @return non-zero bindless slot index, or `0` on failure
      */
     u32 registerBindless(self) {
-        if (self.ioSurface == (u64) 0 || self.imgWidth == (u32) 0 || self.imgHeight == (u32) 0) return (u32) 0;
-        if (self.gpuBindlessSlot != (u32) 0) {
+        if (self.ioSurface == 0 || self.imgWidth == 0 || self.imgHeight == 0) return 0;
+        if (self.gpuBindlessSlot != 0) {
             if (!replaceBacking(self.gpuBindlessSlot, self.ioSurface, self.imgWidth, self.imgHeight, self.imgFormat)) {
-                return (u32) 0;
+                return 0;
             }
             return self.gpuBindlessSlot;
         }
@@ -924,7 +924,7 @@ class BackingImage {
      * @return true on success
      */
     bool swapIntoBindlessSlot(self, u32 slot) {
-        if (slot == (u32) 0 || self.ioSurface == (u64) 0 || self.imgWidth == (u32) 0 || self.imgHeight == (u32) 0) {
+        if (slot == 0 || self.ioSurface == 0 || self.imgWidth == 0 || self.imgHeight == 0) {
             return false;
         }
         bool ok = replaceBacking(slot, self.ioSurface, self.imgWidth, self.imgHeight, self.imgFormat);
@@ -938,9 +938,9 @@ class BackingImage {
      * @param self backing image instance
      */
     fn unregisterBindless(self) {
-        if (self.gpuBindlessSlot != (u32) 0) {
+        if (self.gpuBindlessSlot != 0) {
             unregister(self.gpuBindlessSlot);
-            self.gpuBindlessSlot = (u32) 0;
+            self.gpuBindlessSlot = 0;
         }
     }
 
@@ -954,35 +954,35 @@ class BackingImage {
      */
     fn close(self) {
         self.writing = false;
-        if (self.gpuBindlessSlot != (u32) 0) {
+        if (self.gpuBindlessSlot != 0) {
             unregister(self.gpuBindlessSlot);
-            self.gpuBindlessSlot = (u32) 0;
+            self.gpuBindlessSlot = 0;
         }
-        if (self.tableSlot != (u32) 0) {
+        if (self.tableSlot != 0) {
             releaseLiveSlot(self.tableSlot);
-            self.tableSlot = (u32) 0;
+            self.tableSlot = 0;
         }
-        if (self.texHandle != (u64) 0) {
+        if (self.texHandle != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.retireTextureDeferred(self.texHandle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 vulkan_texture_free(self.texHandle);
             }
-            self.texHandle = (u64) 0;
+            self.texHandle = 0;
         }
-        if (self.ioSurface != (u64) 0) {
+        if (self.ioSurface != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.ioSurfaceFree(self.ioSurface);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 vulkan_backing_free(self.ioSurface);
             }
-            self.ioSurface = (u64) 0;
+            self.ioSurface = 0;
         }
-        self.devHandle = (u64) 0;
-        self.imgWidth = (u32) 0;
-        self.imgHeight = (u32) 0;
-        self.rowStride = (u32) 0;
-        self.slotGen = (u32) 0;
+        self.devHandle = 0;
+        self.imgWidth = 0;
+        self.imgHeight = 0;
+        self.rowStride = 0;
+        self.slotGen = 0;
         self.backendKind = GraphicsBackend.NONE;
     }
 }

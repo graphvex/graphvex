@@ -57,8 +57,8 @@
  *
  * Example:
  * ```vex
- * BackingSurface surf = BackingSurface(caLayer, (u32) 800, (u32) 600, 2.0d);
- * surf.clearAndPresent(PixelFormat.packRgba((u8) 14, (u8) 16, (u8) 22, (u8) 255), true);
+ * BackingSurface surf = BackingSurface(caLayer, 800, 600, 2.0d);
+ * surf.clearAndPresent(PixelFormat.packRgba(14, 16, 22, 255), true);
  * surf.close();
  * deconstruct(surf);
  * ```
@@ -95,21 +95,21 @@ class BackingSurface {
     private u32 computePixels(u32 logicalDim, f64 scale) {
         f64 s = scale > 0.0d ? scale : 1.0d;
         f64 raw = (f64) logicalDim * s + 0.5d;
-        u32 px = raw >= 1.0d ? (u32) raw : (u32) 1;
+        u32 px = raw >= 1.0d ? (u32) raw : 1;
         return px;
     }
 
     private fn configurePlainLayer(u64 layer, f64 scale) {
-        if (layer == (u64) 0) return;
+        if (layer == 0) return;
         u64 pool = ObjC.poolPush();
         ObjC.send1(layer, ObjC.sel("setContentsGravity:"), ObjC.nsString("topLeft"));
         ObjC.sendSetF64(layer, ObjC.sel("setContentsScale:"), scale > 0.0d ? scale : 1.0d);
-        ObjC.send1(layer, ObjC.sel("setOpaque:"), (u64) 1);
+        ObjC.send1(layer, ObjC.sel("setOpaque:"), 1);
         u64 clsDict = ObjC.getClass("NSMutableDictionary");
         u64 clsNull = ObjC.getClass("NSNull");
-        if (clsDict != (u64) 0 && clsNull != (u64) 0) {
+        if (clsDict != 0 && clsNull != 0) {
             u64 nsNull = ObjC.send0(clsNull, ObjC.sel("null"));
-            u64 actions = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), (u64) 3);
+            u64 actions = ObjC.send1(clsDict, ObjC.sel("dictionaryWithCapacity:"), 3);
             u64 selSet = ObjC.sel("setObject:forKey:");
             ObjC.send2(actions, selSet, nsNull, ObjC.nsString("contents"));
             ObjC.send2(actions, selSet, nsNull, ObjC.nsString("bounds"));
@@ -140,7 +140,7 @@ class BackingSurface {
         self.slot1 = b1;
         self.pixelW = pxW;
         self.pixelH = pxH;
-        self.backIndex = (u32) 0;
+        self.backIndex = 0;
         return BackingImage.isOpen(b0) && BackingImage.isOpen(b1);
     }
 
@@ -152,19 +152,19 @@ class BackingSurface {
      * @param scale    display backing scale factor (> 0, defaults to `1.0d`)
      */
     construct(u32 logicalW, u32 logicalH, f64 scale) {
-        u32 lw = logicalW > (u32) 0 ? logicalW : (u32) 1;
-        u32 lh = logicalH > (u32) 0 ? logicalH : (u32) 1;
+        u32 lw = logicalW > 0 ? logicalW : 1;
+        u32 lh = logicalH > 0 ? logicalH : 1;
         f64 sc = scale > 0.0d ? scale : 1.0d;
         self.slot0 = null;
         self.slot1 = null;
-        self.caLayer = (u64) 0;
+        self.caLayer = 0;
         self.logicalW = lw;
         self.logicalH = lh;
         self.pixelW = computePixels(lw, sc);
         self.pixelH = computePixels(lh, sc);
         self.backingScale = sc;
-        self.backIndex = (u32) 0;
-        self.framesShown = (u64) 0;
+        self.backIndex = 0;
+        self.framesShown = 0;
         self.open = allocatePair(self, self.pixelW, self.pixelH);
     }
 
@@ -177,8 +177,8 @@ class BackingSurface {
      * @param scale    display backing scale factor (> 0, defaults to `1.0d`)
      */
     construct(u64 caLayer, u32 logicalW, u32 logicalH, f64 scale) {
-        u32 lw = logicalW > (u32) 0 ? logicalW : (u32) 1;
-        u32 lh = logicalH > (u32) 0 ? logicalH : (u32) 1;
+        u32 lw = logicalW > 0 ? logicalW : 1;
+        u32 lh = logicalH > 0 ? logicalH : 1;
         f64 sc = scale > 0.0d ? scale : 1.0d;
         self.slot0 = null;
         self.slot1 = null;
@@ -188,9 +188,9 @@ class BackingSurface {
         self.pixelW = computePixels(lw, sc);
         self.pixelH = computePixels(lh, sc);
         self.backingScale = sc;
-        self.backIndex = (u32) 0;
-        self.framesShown = (u64) 0;
-        if (caLayer != (u64) 0) {
+        self.backIndex = 0;
+        self.framesShown = 0;
+        if (caLayer != 0) {
             configurePlainLayer(caLayer, sc);
         }
         self.open = allocatePair(self, self.pixelW, self.pixelH);
@@ -207,7 +207,7 @@ class BackingSurface {
     fn attachLayer(self, u64 caLayer, f64 scale) {
         self.caLayer = caLayer;
         if (scale > 0.0d) self.backingScale = scale;
-        if (caLayer != (u64) 0) {
+        if (caLayer != 0) {
             configurePlainLayer(caLayer, self.backingScale);
         }
     }
@@ -219,7 +219,7 @@ class BackingSurface {
      */
     #hotcode
     fn detachLayer(self) {
-        self.caLayer = (u64) 0;
+        self.caLayer = 0;
     }
 
     /**
@@ -235,8 +235,8 @@ class BackingSurface {
      * @return true when the surface is ready at the requested size
      */
     bool resize(self, u32 logicalW, u32 logicalH, f64 scale) {
-        u32 lw = logicalW > (u32) 0 ? logicalW : (u32) 1;
-        u32 lh = logicalH > (u32) 0 ? logicalH : (u32) 1;
+        u32 lw = logicalW > 0 ? logicalW : 1;
+        u32 lh = logicalH > 0 ? logicalH : 1;
         f64 sc = scale > 0.0d ? scale : 1.0d;
         u32 pxW = computePixels(lw, sc);
         u32 pxH = computePixels(lh, sc);
@@ -258,7 +258,7 @@ class BackingSurface {
      */
     #hotcode
     BackingImage backBuffer(self) {
-        if (self.backIndex == (u32) 0) return self.slot0;
+        if (self.backIndex == 0) return self.slot0;
         return self.slot1;
     }
 
@@ -270,7 +270,7 @@ class BackingSurface {
      */
     #hotcode
     BackingImage frontBuffer(self) {
-        if (self.backIndex == (u32) 0) return self.slot1;
+        if (self.backIndex == 0) return self.slot1;
         return self.slot0;
     }
 
@@ -296,15 +296,15 @@ class BackingSurface {
             deconstruct(dev);
         }
 
-        if (self.caLayer != (u64) 0) {
+        if (self.caLayer != 0) {
             u64 surf = BackingImage.ioSurfaceHandle(back);
-            if (surf != (u64) 0) {
+            if (surf != 0) {
                 Metal.presentLayerIOSurface(self.caLayer, surf, self.backingScale, syncFlush);
             }
         }
 
-        self.backIndex = (u32) 1 - self.backIndex;
-        self.framesShown = self.framesShown + (u64) 1;
+        self.backIndex = 1 - self.backIndex;
+        self.framesShown = self.framesShown + 1;
         BackingImage.advanceFrame();
         return true;
     }
@@ -344,7 +344,7 @@ class BackingSurface {
      */
     #hotcode
     bool isAttached(self) {
-        return self.caLayer != (u64) 0;
+        return self.caLayer != 0;
     }
 
     /**
@@ -444,11 +444,11 @@ class BackingSurface {
      */
     fn close(self) {
         self.open = false;
-        self.caLayer = (u64) 0;
+        self.caLayer = 0;
         releasePair(self);
-        self.logicalW = (u32) 0;
-        self.logicalH = (u32) 0;
-        self.pixelW = (u32) 0;
-        self.pixelH = (u32) 0;
+        self.logicalW = 0;
+        self.logicalH = 0;
+        self.pixelW = 0;
+        self.pixelH = 0;
     }
 }
