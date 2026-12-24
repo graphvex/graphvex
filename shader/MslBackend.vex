@@ -19,7 +19,6 @@
 #package vex.graphics.shader
 
 #import vex.lang.String
-#import vex.re.StringBuilder
 #import vex.graphics.shader.ShaderType
 #import vex.graphics.shader.ShaderModule
 
@@ -40,8 +39,8 @@
  * and WGSL builtins (`global_invocation_id`, `vertex_index`, `workgroupBarrier`,
  * `select`, etc.) are lowered to their exact MSL equivalents.
  *
- * Memory, Ownership & `#hotcode`: allocates a `StringBuilder` and resulting MSL
- * string in the active arena (not `#hotcode`-safe). `isOk` is O(1) (`#hotcode`-safe).
+ * Memory, Ownership & `#hotcode`: allocates a buffered `string` in the active
+ * arena (not `#hotcode`-safe). `isOk` is O(1) (`#hotcode`-safe).
  *
  * Scope and Limitations:
  * - Maps `@binding(B)` directly to Metal `[[buffer(B)]]` / `[[texture(B)]]` /
@@ -84,176 +83,168 @@ class MslBackend {
         self.errMsg = "";
     }
 
-    private fn appendIndent(StringBuilder sb, u32 depth) {
-        u32 i = (u32) 0;
-        while (i < depth) {
-            StringBuilder.append(sb, "    ");
-            i = i + (u32) 1;
+    private fn appendIndent(self, u32 depth) {
+        for (u32 i : [0, depth]) {
+            self.msl += "    ";
         }
     }
 
     private string mslScalarPrefix(u32 kind) {
-        if (kind == ShaderType.KIND_BOOL) { return "bool"; }
-        if (kind == ShaderType.KIND_I32) { return "int"; }
-        if (kind == ShaderType.KIND_U32) { return "uint"; }
-        if (kind == ShaderType.KIND_F32) { return "float"; }
-        if (kind == ShaderType.KIND_F16) { return "half"; }
+        if (kind == ShaderType.KIND_BOOL) return "bool";
+        if (kind == ShaderType.KIND_I32) return "int";
+        if (kind == ShaderType.KIND_U32) return "uint";
+        if (kind == ShaderType.KIND_F32) return "float";
+        if (kind == ShaderType.KIND_F16) return "half";
         return "void";
     }
 
-    private fn emitType(ShaderModule mod, StringBuilder sb, u32 typeIdx) {
+    private fn emitType(self, ShaderModule mod, u32 typeIdx) {
         if (typeIdx >= mod.typeLen) {
-            StringBuilder.append(sb, "void");
+            self.msl += "void";
             return;
         }
         ShaderType t = mod.typeItems[typeIdx];
         if (t.kind == ShaderType.KIND_VOID) {
-            StringBuilder.append(sb, "void");
+            self.msl += "void";
             return;
         }
         if (ShaderType.isScalar(t)) {
-            StringBuilder.append(sb, MslBackend.mslScalarPrefix(t.kind));
+            self.msl += MslBackend.mslScalarPrefix(t.kind);
             return;
         }
         if (t.kind == ShaderType.KIND_VEC) {
             ShaderType elem = mod.typeItems[t.elemType];
-            StringBuilder.append(sb, MslBackend.mslScalarPrefix(elem.kind));
-            StringBuilder.appendU64(sb, (u64) t.vecWidth);
+            self.msl += MslBackend.mslScalarPrefix(elem.kind);
+            String.appendU64(self.msl, (u64) t.vecWidth);
             return;
         }
         if (t.kind == ShaderType.KIND_MAT) {
             ShaderType elem = mod.typeItems[t.elemType];
-            StringBuilder.append(sb, MslBackend.mslScalarPrefix(elem.kind));
-            StringBuilder.appendU64(sb, (u64) t.matCols);
-            StringBuilder.append(sb, "x");
-            StringBuilder.appendU64(sb, (u64) t.vecWidth);
+            self.msl += MslBackend.mslScalarPrefix(elem.kind);
+            String.appendU64(self.msl, (u64) t.matCols);
+            self.msl += "x";
+            String.appendU64(self.msl, (u64) t.vecWidth);
             return;
         }
         if (t.kind == ShaderType.KIND_TEXTURE_2D) {
             ShaderType elem = mod.typeItems[t.elemType];
-            StringBuilder.append(sb, "texture2d<");
-            StringBuilder.append(sb, MslBackend.mslScalarPrefix(elem.kind));
-            StringBuilder.append(sb, ">");
+            self.msl += "texture2d<";
+            self.msl += MslBackend.mslScalarPrefix(elem.kind);
+            self.msl += ">";
             return;
         }
         if (t.kind == ShaderType.KIND_SAMPLER) {
-            StringBuilder.append(sb, "sampler");
+            self.msl += "sampler";
             return;
         }
         if (t.kind == ShaderType.KIND_STRUCT) {
-            StringBuilder.append(sb, t.name);
+            self.msl += t.name;
             return;
         }
         if (t.kind == ShaderType.KIND_ARRAY) {
-            if (t.arrayLen > (u32) 0) {
-                StringBuilder.append(sb, "array<");
-                MslBackend.emitType(mod, sb, t.elemType);
-                StringBuilder.append(sb, ", ");
-                StringBuilder.appendU64(sb, (u64) t.arrayLen);
-                StringBuilder.append(sb, ">");
+            if (t.arrayLen > 0) {
+                self.msl += "array<";
+                MslBackend.emitType(self, mod, t.elemType);
+                self.msl += ", ";
+                String.appendU64(self.msl, (u64) t.arrayLen);
+                self.msl += ">";
             } else {
-                MslBackend.emitType(mod, sb, t.elemType);
+                MslBackend.emitType(self, mod, t.elemType);
             }
             return;
         }
-        StringBuilder.append(sb, "void");
+        self.msl += "void";
     }
 
     private string mslBuiltinAttr(u32 builtin) {
-        if (builtin == ShaderModule.BUILTIN_GLOBAL_INVOCATION_ID) { return "[[thread_position_in_grid]]"; }
-        if (builtin == ShaderModule.BUILTIN_LOCAL_INVOCATION_ID) { return "[[thread_position_in_threadgroup]]"; }
-        if (builtin == ShaderModule.BUILTIN_WORKGROUP_ID) { return "[[threadgroup_position_in_grid]]"; }
-        if (builtin == ShaderModule.BUILTIN_NUM_WORKGROUPS) { return "[[threadgroups_per_grid]]"; }
-        if (builtin == ShaderModule.BUILTIN_LOCAL_INVOCATION_INDEX) { return "[[thread_index_in_threadgroup]]"; }
-        if (builtin == ShaderModule.BUILTIN_VERTEX_INDEX) { return "[[vertex_id]]"; }
-        if (builtin == ShaderModule.BUILTIN_INSTANCE_INDEX) { return "[[instance_id]]"; }
-        if (builtin == ShaderModule.BUILTIN_POSITION || builtin == ShaderModule.BUILTIN_FRAG_COORD) { return "[[position]]"; }
+        if (builtin == ShaderModule.BUILTIN_GLOBAL_INVOCATION_ID) return "[[thread_position_in_grid]]";
+        if (builtin == ShaderModule.BUILTIN_LOCAL_INVOCATION_ID) return "[[thread_position_in_threadgroup]]";
+        if (builtin == ShaderModule.BUILTIN_WORKGROUP_ID) return "[[threadgroup_position_in_grid]]";
+        if (builtin == ShaderModule.BUILTIN_NUM_WORKGROUPS) return "[[threadgroups_per_grid]]";
+        if (builtin == ShaderModule.BUILTIN_LOCAL_INVOCATION_INDEX) return "[[thread_index_in_threadgroup]]";
+        if (builtin == ShaderModule.BUILTIN_VERTEX_INDEX) return "[[vertex_id]]";
+        if (builtin == ShaderModule.BUILTIN_INSTANCE_INDEX) return "[[instance_id]]";
+        if (builtin == ShaderModule.BUILTIN_POSITION || builtin == ShaderModule.BUILTIN_FRAG_COORD) return "[[position]]";
         return "";
     }
 
     private string mslBinOp(u32 op) {
-        if (op == ShaderModule.OP_ADD) { return "+"; }
-        if (op == ShaderModule.OP_SUB) { return "-"; }
-        if (op == ShaderModule.OP_MUL) { return "*"; }
-        if (op == ShaderModule.OP_DIV) { return "/"; }
-        if (op == ShaderModule.OP_MOD) { return "%"; }
-        if (op == ShaderModule.OP_BAND) { return "&"; }
-        if (op == ShaderModule.OP_BOR) { return "|"; }
-        if (op == ShaderModule.OP_BXOR) { return "^"; }
-        if (op == ShaderModule.OP_SHL) { return "<<"; }
-        if (op == ShaderModule.OP_SHR) { return ">>"; }
-        if (op == ShaderModule.OP_EQ) { return "=="; }
-        if (op == ShaderModule.OP_NEQ) { return "!="; }
-        if (op == ShaderModule.OP_LT) { return "<"; }
-        if (op == ShaderModule.OP_LTE) { return "<="; }
-        if (op == ShaderModule.OP_GT) { return ">"; }
-        if (op == ShaderModule.OP_GTE) { return ">="; }
-        if (op == ShaderModule.OP_AND) { return "&&"; }
-        if (op == ShaderModule.OP_OR) { return "||"; }
+        if (op == ShaderModule.OP_ADD) return "+";
+        if (op == ShaderModule.OP_SUB) return "-";
+        if (op == ShaderModule.OP_MUL) return "*";
+        if (op == ShaderModule.OP_DIV) return "/";
+        if (op == ShaderModule.OP_MOD) return "%";
+        if (op == ShaderModule.OP_BAND) return "&";
+        if (op == ShaderModule.OP_BOR) return "|";
+        if (op == ShaderModule.OP_BXOR) return "^";
+        if (op == ShaderModule.OP_SHL) return "<<";
+        if (op == ShaderModule.OP_SHR) return ">>";
+        if (op == ShaderModule.OP_EQ) return "==";
+        if (op == ShaderModule.OP_NEQ) return "!=";
+        if (op == ShaderModule.OP_LT) return "<";
+        if (op == ShaderModule.OP_LTE) return "<=";
+        if (op == ShaderModule.OP_GT) return ">";
+        if (op == ShaderModule.OP_GTE) return ">=";
+        if (op == ShaderModule.OP_AND) return "&&";
+        if (op == ShaderModule.OP_OR) return "||";
         return "+";
     }
 
-    private fn emitExpr(ShaderModule mod, StringBuilder sb, u32 exprIdx) {
-        if (exprIdx >= mod.exprLen) {
-            return;
-        }
+    private fn emitExpr(self, ShaderModule mod, u32 exprIdx) {
+        if (exprIdx >= mod.exprLen) return;
         u32 k = mod.exprKind[exprIdx];
         if (k == ShaderModule.EXPR_INT_LIT) {
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
+            self.msl += mod.exprText[exprIdx];
             return;
         }
         if (k == ShaderModule.EXPR_UINT_LIT) {
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
-            StringBuilder.append(sb, "u");
+            self.msl += mod.exprText[exprIdx];
+            self.msl += "u";
             return;
         }
         if (k == ShaderModule.EXPR_FLOAT_LIT) {
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
-            StringBuilder.append(sb, "f");
+            self.msl += mod.exprText[exprIdx];
+            self.msl += "f";
             return;
         }
         if (k == ShaderModule.EXPR_BOOL_LIT) {
-            StringBuilder.append(sb, mod.exprIntVal[exprIdx] != (i64) 0 ? "true" : "false");
+            self.msl += mod.exprIntVal[exprIdx] != 0 ? "true" : "false";
             return;
         }
         if (k == ShaderModule.EXPR_IDENT) {
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
+            self.msl += mod.exprText[exprIdx];
             return;
         }
         if (k == ShaderModule.EXPR_UNARY) {
             u32 op = mod.exprOp[exprIdx];
-            if (op == ShaderModule.OP_NEG) {
-                StringBuilder.append(sb, "(-");
-            } else if (op == ShaderModule.OP_NOT) {
-                StringBuilder.append(sb, "(!");
-            } else {
-                StringBuilder.append(sb, "(~");
-            }
-            MslBackend.emitExpr(mod, sb, mod.exprA[exprIdx]);
-            StringBuilder.append(sb, ")");
+            if (op == ShaderModule.OP_NEG) self.msl += "(-";
+            else if (op == ShaderModule.OP_NOT) self.msl += "(!";
+            else self.msl += "(~";
+            MslBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.msl += ")";
             return;
         }
         if (k == ShaderModule.EXPR_BINARY) {
-            StringBuilder.append(sb, "(");
-            MslBackend.emitExpr(mod, sb, mod.exprA[exprIdx]);
-            StringBuilder.append(sb, " ");
-            StringBuilder.append(sb, MslBackend.mslBinOp(mod.exprOp[exprIdx]));
-            StringBuilder.append(sb, " ");
-            MslBackend.emitExpr(mod, sb, mod.exprB[exprIdx]);
-            StringBuilder.append(sb, ")");
+            self.msl += "(";
+            MslBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.msl += " ";
+            self.msl += MslBackend.mslBinOp(mod.exprOp[exprIdx]);
+            self.msl += " ";
+            MslBackend.emitExpr(self, mod, mod.exprB[exprIdx]);
+            self.msl += ")";
             return;
         }
         if (k == ShaderModule.EXPR_INDEX) {
-            MslBackend.emitExpr(mod, sb, mod.exprA[exprIdx]);
-            StringBuilder.append(sb, "[");
-            MslBackend.emitExpr(mod, sb, mod.exprB[exprIdx]);
-            StringBuilder.append(sb, "]");
+            MslBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.msl += "[";
+            MslBackend.emitExpr(self, mod, mod.exprB[exprIdx]);
+            self.msl += "]";
             return;
         }
         if (k == ShaderModule.EXPR_MEMBER) {
-            MslBackend.emitExpr(mod, sb, mod.exprA[exprIdx]);
-            StringBuilder.append(sb, ".");
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
+            MslBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.msl += ".";
+            self.msl += mod.exprText[exprIdx];
             return;
         }
         if (k == ShaderModule.EXPR_CONSTRUCT) {
@@ -261,209 +252,168 @@ class MslBackend {
             u32 argStart = mod.exprArgStart[exprIdx];
             u32 argCount = mod.exprArgCount[exprIdx];
             ShaderType t = mod.typeItems[tyIdx];
-            if (ShaderType.isScalar(t) && argCount == (u32) 1) {
-                StringBuilder.append(sb, "static_cast<");
-                MslBackend.emitType(mod, sb, tyIdx);
-                StringBuilder.append(sb, ">(");
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart]);
-                StringBuilder.append(sb, ")");
+            if (ShaderType.isScalar(t) && argCount == 1) {
+                self.msl += "static_cast<";
+                MslBackend.emitType(self, mod, tyIdx);
+                self.msl += ">(";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart]);
+                self.msl += ")";
                 return;
             }
-            MslBackend.emitType(mod, sb, tyIdx);
-            StringBuilder.append(sb, "(");
-            u32 ai = (u32) 0;
-            while (ai < argCount) {
-                if (ai > (u32) 0) {
-                    StringBuilder.append(sb, ", ");
-                }
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart + ai]);
-                ai = ai + (u32) 1;
+            MslBackend.emitType(self, mod, tyIdx);
+            self.msl += "(";
+            for (u32 ai : [0, argCount]) {
+                if (ai > 0) self.msl += ", ";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart + ai]);
             }
-            StringBuilder.append(sb, ")");
+            self.msl += ")";
             return;
         }
         if (k == ShaderModule.EXPR_CALL) {
             string callee = mod.exprText[exprIdx];
             u32 argStart = mod.exprArgStart[exprIdx];
             u32 argCount = mod.exprArgCount[exprIdx];
-            if (String.equals(callee, "textureSample") && argCount == (u32) 3) {
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart]);
-                StringBuilder.append(sb, ".sample(");
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart + (u32) 1]);
-                StringBuilder.append(sb, ", ");
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart + (u32) 2]);
-                StringBuilder.append(sb, ")");
+            if (String.equals(callee, "textureSample") && argCount == 3) {
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart]);
+                self.msl += ".sample(";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart + 1]);
+                self.msl += ", ";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart + 2]);
+                self.msl += ")";
                 return;
             }
-            if (String.equals(callee, "select") && argCount == (u32) 3) {
-                StringBuilder.append(sb, "select(");
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart]);
-                StringBuilder.append(sb, ", ");
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart + (u32) 1]);
-                StringBuilder.append(sb, ", ");
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart + (u32) 2]);
-                StringBuilder.append(sb, ")");
+            if (String.equals(callee, "select") && argCount == 3) {
+                self.msl += "select(";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart]);
+                self.msl += ", ";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart + 1]);
+                self.msl += ", ";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart + 2]);
+                self.msl += ")";
                 return;
             }
-            if (String.equals(callee, "inverseSqrt")) {
-                callee = "rsqrt";
-            } else if (String.equals(callee, "fract")) {
-                callee = "fract";
+            if (String.equals(callee, "inverseSqrt")) callee = "rsqrt";
+            else if (String.equals(callee, "fract")) callee = "fract";
+            self.msl += callee;
+            self.msl += "(";
+            for (u32 ai : [0, argCount]) {
+                if (ai > 0) self.msl += ", ";
+                MslBackend.emitExpr(self, mod, mod.argExprs[argStart + ai]);
             }
-            StringBuilder.append(sb, callee);
-            StringBuilder.append(sb, "(");
-            u32 ai = (u32) 0;
-            while (ai < argCount) {
-                if (ai > (u32) 0) {
-                    StringBuilder.append(sb, ", ");
-                }
-                MslBackend.emitExpr(mod, sb, mod.argExprs[argStart + ai]);
-                ai = ai + (u32) 1;
-            }
-            StringBuilder.append(sb, ")");
-            return;
+            self.msl += ")";
         }
     }
 
-    private fn emitInlineStmt(ShaderModule mod, StringBuilder sb, u32 stmtIdx) {
-        if (stmtIdx >= mod.stmtLen) {
-            return;
-        }
+    private fn emitInlineStmt(self, ShaderModule mod, u32 stmtIdx) {
+        if (stmtIdx >= mod.stmtLen) return;
         u32 k = mod.stmtKind[stmtIdx];
         if (k == ShaderModule.STMT_LET || k == ShaderModule.STMT_VAR) {
-            if (k == ShaderModule.STMT_LET) {
-                StringBuilder.append(sb, "const ");
-            }
+            if (k == ShaderModule.STMT_LET) self.msl += "const ";
             u32 ty = mod.stmtType[stmtIdx];
-            if (ty != ShaderModule.INVALID_ID) {
-                MslBackend.emitType(mod, sb, ty);
-            } else {
-                StringBuilder.append(sb, "auto");
-            }
-            StringBuilder.append(sb, " ");
-            StringBuilder.append(sb, mod.stmtName[stmtIdx]);
+            if (ty != ShaderModule.INVALID_ID) MslBackend.emitType(self, mod, ty);
+            else self.msl += "auto";
+            self.msl += " ";
+            self.msl += mod.stmtName[stmtIdx];
             if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) {
-                StringBuilder.append(sb, " = ");
-                MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
+                self.msl += " = ";
+                MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
             }
             return;
         }
         if (k == ShaderModule.STMT_ASSIGN) {
-            MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
+            MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
             u32 op = mod.stmtOp[stmtIdx];
-            if (op == ShaderModule.OP_ADD) {
-                StringBuilder.append(sb, " += ");
-            } else if (op == ShaderModule.OP_SUB) {
-                StringBuilder.append(sb, " -= ");
-            } else if (op == ShaderModule.OP_MUL) {
-                StringBuilder.append(sb, " *= ");
-            } else if (op == ShaderModule.OP_DIV) {
-                StringBuilder.append(sb, " /= ");
-            } else {
-                StringBuilder.append(sb, " = ");
-            }
-            MslBackend.emitExpr(mod, sb, mod.stmtExprB[stmtIdx]);
+            if (op == ShaderModule.OP_ADD) self.msl += " += ";
+            else if (op == ShaderModule.OP_SUB) self.msl += " -= ";
+            else if (op == ShaderModule.OP_MUL) self.msl += " *= ";
+            else if (op == ShaderModule.OP_DIV) self.msl += " /= ";
+            else self.msl += " = ";
+            MslBackend.emitExpr(self, mod, mod.stmtExprB[stmtIdx]);
             return;
         }
-        if (k == ShaderModule.STMT_EXPR) {
-            MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
-        }
+        if (k == ShaderModule.STMT_EXPR) MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
     }
 
-    private fn emitStmt(ShaderModule mod, StringBuilder sb, u32 stmtIdx, u32 depth) {
-        if (stmtIdx >= mod.stmtLen) {
-            return;
-        }
+    private fn emitStmt(self, ShaderModule mod, u32 stmtIdx, u32 depth) {
+        if (stmtIdx >= mod.stmtLen) return;
         u32 k = mod.stmtKind[stmtIdx];
         if (k == ShaderModule.STMT_BLOCK) {
             u32 start = mod.stmtChildStart[stmtIdx];
             u32 count = mod.stmtChildCount[stmtIdx];
-            u32 i = (u32) 0;
-            while (i < count) {
-                MslBackend.emitStmt(mod, sb, mod.stmtChildren[start + i], depth);
-                i = i + (u32) 1;
+            for (u32 i : [0, count]) {
+                MslBackend.emitStmt(self, mod, mod.stmtChildren[start + i], depth);
             }
             return;
         }
-        MslBackend.appendIndent(sb, depth);
+        MslBackend.appendIndent(self, depth);
         if (k == ShaderModule.STMT_LET || k == ShaderModule.STMT_VAR ||
             k == ShaderModule.STMT_ASSIGN || k == ShaderModule.STMT_EXPR) {
-            MslBackend.emitInlineStmt(mod, sb, stmtIdx);
-            StringBuilder.append(sb, ";\n");
+            MslBackend.emitInlineStmt(self, mod, stmtIdx);
+            self.msl += ";\n";
             return;
         }
         if (k == ShaderModule.STMT_RETURN) {
-            StringBuilder.append(sb, "return");
+            self.msl += "return";
             if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) {
-                StringBuilder.append(sb, " ");
-                MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
+                self.msl += " ";
+                MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
             }
-            StringBuilder.append(sb, ";\n");
+            self.msl += ";\n";
             return;
         }
         if (k == ShaderModule.STMT_BREAK) {
-            StringBuilder.append(sb, "break;\n");
+            self.msl += "break;\n";
             return;
         }
         if (k == ShaderModule.STMT_CONTINUE) {
-            StringBuilder.append(sb, "continue;\n");
+            self.msl += "continue;\n";
             return;
         }
         if (k == ShaderModule.STMT_BARRIER) {
-            if (mod.stmtOp[stmtIdx] == ShaderModule.BARRIER_WORKGROUP) {
-                StringBuilder.append(sb, "threadgroup_barrier(mem_flags::mem_threadgroup);\n");
-            } else {
-                StringBuilder.append(sb, "threadgroup_barrier(mem_flags::mem_device);\n");
-            }
+            if (mod.stmtOp[stmtIdx] == ShaderModule.BARRIER_WORKGROUP) self.msl += "threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+            else self.msl += "threadgroup_barrier(mem_flags::mem_device);\n";
             return;
         }
         if (k == ShaderModule.STMT_IF) {
-            StringBuilder.append(sb, "if (");
-            MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
-            StringBuilder.append(sb, ") {\n");
-            MslBackend.emitStmt(mod, sb, mod.stmtSubA[stmtIdx], depth + (u32) 1);
-            MslBackend.appendIndent(sb, depth);
-            StringBuilder.append(sb, "}");
+            self.msl += "if (";
+            MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.msl += ") {\n";
+            MslBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + 1);
+            MslBackend.appendIndent(self, depth);
+            self.msl += "}";
             if (mod.stmtSubB[stmtIdx] != ShaderModule.INVALID_ID) {
-                StringBuilder.append(sb, " else {\n");
-                MslBackend.emitStmt(mod, sb, mod.stmtSubB[stmtIdx], depth + (u32) 1);
-                MslBackend.appendIndent(sb, depth);
-                StringBuilder.append(sb, "}");
+                self.msl += " else {\n";
+                MslBackend.emitStmt(self, mod, mod.stmtSubB[stmtIdx], depth + 1);
+                MslBackend.appendIndent(self, depth);
+                self.msl += "}";
             }
-            StringBuilder.append(sb, "\n");
+            self.msl += "\n";
             return;
         }
         if (k == ShaderModule.STMT_WHILE) {
-            StringBuilder.append(sb, "while (");
-            MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
-            StringBuilder.append(sb, ") {\n");
-            MslBackend.emitStmt(mod, sb, mod.stmtSubA[stmtIdx], depth + (u32) 1);
-            MslBackend.appendIndent(sb, depth);
-            StringBuilder.append(sb, "}\n");
+            self.msl += "while (";
+            MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.msl += ") {\n";
+            MslBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + 1);
+            MslBackend.appendIndent(self, depth);
+            self.msl += "}\n";
             return;
         }
         if (k == ShaderModule.STMT_FOR) {
-            StringBuilder.append(sb, "for (");
-            if (mod.stmtType[stmtIdx] != ShaderModule.INVALID_ID) {
-                MslBackend.emitInlineStmt(mod, sb, mod.stmtType[stmtIdx]);
-            }
-            StringBuilder.append(sb, "; ");
-            if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) {
-                MslBackend.emitExpr(mod, sb, mod.stmtExprA[stmtIdx]);
-            }
-            StringBuilder.append(sb, "; ");
-            if (mod.stmtSubB[stmtIdx] != ShaderModule.INVALID_ID) {
-                MslBackend.emitInlineStmt(mod, sb, mod.stmtSubB[stmtIdx]);
-            }
-            StringBuilder.append(sb, ") {\n");
-            MslBackend.emitStmt(mod, sb, mod.stmtSubA[stmtIdx], depth + (u32) 1);
-            MslBackend.appendIndent(sb, depth);
-            StringBuilder.append(sb, "}\n");
-            return;
+            self.msl += "for (";
+            if (mod.stmtType[stmtIdx] != ShaderModule.INVALID_ID) MslBackend.emitInlineStmt(self, mod, mod.stmtType[stmtIdx]);
+            self.msl += "; ";
+            if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) MslBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.msl += "; ";
+            if (mod.stmtSubB[stmtIdx] != ShaderModule.INVALID_ID) MslBackend.emitInlineStmt(self, mod, mod.stmtSubB[stmtIdx]);
+            self.msl += ") {\n";
+            MslBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + 1);
+            MslBackend.appendIndent(self, depth);
+            self.msl += "}\n";
         }
     }
 
-    private fn emitBindingParam(ShaderModule mod, StringBuilder sb, u32 bi) {
+    private fn emitBindingParam(self, ShaderModule mod, u32 bi) {
         u32 sp = mod.bindSpace[bi];
         u32 tyIdx = mod.bindType[bi];
         ShaderType t = mod.typeItems[tyIdx];
@@ -471,59 +421,52 @@ class MslBackend {
         u32 slot = mod.bindSlot[bi];
 
         if (sp == ShaderType.SPACE_STORAGE_READ) {
-            StringBuilder.append(sb, "device const ");
-            MslBackend.emitType(mod, sb, tyIdx);
-            if (t.kind == ShaderType.KIND_ARRAY && t.arrayLen == (u32) 0) {
-                StringBuilder.append(sb, "* ");
-            } else {
-                StringBuilder.append(sb, "& ");
-            }
-            StringBuilder.append(sb, bname);
-            StringBuilder.append(sb, " [[buffer(");
-            StringBuilder.appendU64(sb, (u64) slot);
-            StringBuilder.append(sb, ")]]");
+            self.msl += "device const ";
+            MslBackend.emitType(self, mod, tyIdx);
+            if (t.kind == ShaderType.KIND_ARRAY && t.arrayLen == 0) self.msl += "* ";
+            else self.msl += "& ";
+            self.msl += bname;
+            self.msl += " [[buffer(";
+            String.appendU64(self.msl, (u64) slot);
+            self.msl += ")]]";
             return;
         }
         if (sp == ShaderType.SPACE_STORAGE_RW) {
-            StringBuilder.append(sb, "device ");
-            MslBackend.emitType(mod, sb, tyIdx);
-            if (t.kind == ShaderType.KIND_ARRAY && t.arrayLen == (u32) 0) {
-                StringBuilder.append(sb, "* ");
-            } else {
-                StringBuilder.append(sb, "& ");
-            }
-            StringBuilder.append(sb, bname);
-            StringBuilder.append(sb, " [[buffer(");
-            StringBuilder.appendU64(sb, (u64) slot);
-            StringBuilder.append(sb, ")]]");
+            self.msl += "device ";
+            MslBackend.emitType(self, mod, tyIdx);
+            if (t.kind == ShaderType.KIND_ARRAY && t.arrayLen == 0) self.msl += "* ";
+            else self.msl += "& ";
+            self.msl += bname;
+            self.msl += " [[buffer(";
+            String.appendU64(self.msl, (u64) slot);
+            self.msl += ")]]";
             return;
         }
         if (sp == ShaderType.SPACE_UNIFORM) {
-            StringBuilder.append(sb, "constant ");
-            MslBackend.emitType(mod, sb, tyIdx);
-            StringBuilder.append(sb, "& ");
-            StringBuilder.append(sb, bname);
-            StringBuilder.append(sb, " [[buffer(");
-            StringBuilder.appendU64(sb, (u64) slot);
-            StringBuilder.append(sb, ")]]");
+            self.msl += "constant ";
+            MslBackend.emitType(self, mod, tyIdx);
+            self.msl += "& ";
+            self.msl += bname;
+            self.msl += " [[buffer(";
+            String.appendU64(self.msl, (u64) slot);
+            self.msl += ")]]";
             return;
         }
         if (t.kind == ShaderType.KIND_TEXTURE_2D) {
-            MslBackend.emitType(mod, sb, tyIdx);
-            StringBuilder.append(sb, " ");
-            StringBuilder.append(sb, bname);
-            StringBuilder.append(sb, " [[texture(");
-            StringBuilder.appendU64(sb, (u64) slot);
-            StringBuilder.append(sb, ")]]");
+            MslBackend.emitType(self, mod, tyIdx);
+            self.msl += " ";
+            self.msl += bname;
+            self.msl += " [[texture(";
+            String.appendU64(self.msl, (u64) slot);
+            self.msl += ")]]";
             return;
         }
         if (t.kind == ShaderType.KIND_SAMPLER) {
-            StringBuilder.append(sb, "sampler ");
-            StringBuilder.append(sb, bname);
-            StringBuilder.append(sb, " [[sampler(");
-            StringBuilder.appendU64(sb, (u64) slot);
-            StringBuilder.append(sb, ")]]");
-            return;
+            self.msl += "sampler ";
+            self.msl += bname;
+            self.msl += " [[sampler(";
+            String.appendU64(self.msl, (u64) slot);
+            self.msl += ")]]";
         }
     }
 
@@ -541,139 +484,113 @@ class MslBackend {
             return res;
         }
 
-        StringBuilder sb = StringBuilder((bytes) 512);
-        StringBuilder.append(sb, "#include <metal_stdlib>\n");
-        StringBuilder.append(sb, "using namespace metal;\n\n");
+        res.msl = String.buffer(512);
+        res.msl += "#include <metal_stdlib>\n";
+        res.msl += "using namespace metal;\n\n";
 
-        u32 bi = (u32) 0;
-        while (bi < mod.bindLen) {
-            if (mod.bindIsConst[bi] != (u32) 0) {
-                StringBuilder.append(sb, "constant ");
-                MslBackend.emitType(mod, sb, mod.bindType[bi]);
-                StringBuilder.append(sb, " ");
-                StringBuilder.append(sb, mod.bindName[bi]);
+        for (u32 bi : [0, mod.bindLen]) {
+            if (mod.bindIsConst[bi] != 0) {
+                res.msl += "constant ";
+                MslBackend.emitType(res, mod, mod.bindType[bi]);
+                res.msl += " ";
+                res.msl += mod.bindName[bi];
                 if (mod.bindInitExpr[bi] != ShaderModule.INVALID_ID) {
-                    StringBuilder.append(sb, " = ");
-                    MslBackend.emitExpr(mod, sb, mod.bindInitExpr[bi]);
+                    res.msl += " = ";
+                    MslBackend.emitExpr(res, mod, mod.bindInitExpr[bi]);
                 }
-                StringBuilder.append(sb, ";\n");
+                res.msl += ";\n";
             }
-            bi = bi + (u32) 1;
         }
 
-        u32 ti = (u32) 0;
-        while (ti < mod.typeLen) {
+        for (u32 ti : [0, mod.typeLen]) {
             ShaderType t = mod.typeItems[ti];
             if (t.kind == ShaderType.KIND_STRUCT) {
-                StringBuilder.append(sb, "struct ");
-                StringBuilder.append(sb, t.name);
-                StringBuilder.append(sb, " {\n");
-                u32 fi = (u32) 0;
-                while (fi < t.fieldCount) {
+                res.msl += "struct ";
+                res.msl += t.name;
+                res.msl += " {\n";
+                for (u32 fi : [0, t.fieldCount]) {
                     u32 idx = t.fieldStart + fi;
-                    StringBuilder.append(sb, "    ");
-                    MslBackend.emitType(mod, sb, mod.sfType[idx]);
-                    StringBuilder.append(sb, " ");
-                    StringBuilder.append(sb, mod.sfName[idx]);
+                    res.msl += "    ";
+                    MslBackend.emitType(res, mod, mod.sfType[idx]);
+                    res.msl += " ";
+                    res.msl += mod.sfName[idx];
                     u32 fb = mod.sfBuiltin[idx];
                     u32 fl = mod.sfLocation[idx];
                     if (fb != ShaderModule.BUILTIN_NONE) {
-                        StringBuilder.append(sb, " ");
-                        StringBuilder.append(sb, MslBackend.mslBuiltinAttr(fb));
+                        res.msl += " ";
+                        res.msl += MslBackend.mslBuiltinAttr(fb);
                     } else if (fl != ShaderModule.INVALID_ID) {
-                        StringBuilder.append(sb, " [[user(loc");
-                        StringBuilder.appendU64(sb, (u64) fl);
-                        StringBuilder.append(sb, ")]]");
+                        res.msl += " [[user(loc";
+                        String.appendU64(res.msl, (u64) fl);
+                        res.msl += ")]]";
                     }
-                    StringBuilder.append(sb, ";\n");
-                    fi = fi + (u32) 1;
+                    res.msl += ";\n";
                 }
-                StringBuilder.append(sb, "};\n\n");
+                res.msl += "};\n\n";
             }
-            ti = ti + (u32) 1;
         }
 
-        u32 fnIdx = (u32) 0;
-        while (fnIdx < mod.fnLen) {
+        for (u32 fnIdx : [0, mod.fnLen]) {
             u32 st = mod.fnStage[fnIdx];
-            if (st == ShaderModule.STAGE_COMPUTE) {
-                StringBuilder.append(sb, "kernel ");
-            } else if (st == ShaderModule.STAGE_VERTEX) {
-                StringBuilder.append(sb, "vertex ");
-            } else if (st == ShaderModule.STAGE_FRAGMENT) {
-                StringBuilder.append(sb, "fragment ");
-            }
-            MslBackend.emitType(mod, sb, mod.fnRetType[fnIdx]);
-            StringBuilder.append(sb, " ");
-            StringBuilder.append(sb, mod.fnName[fnIdx]);
-            StringBuilder.append(sb, "(");
+            if (st == ShaderModule.STAGE_COMPUTE) res.msl += "kernel ";
+            else if (st == ShaderModule.STAGE_VERTEX) res.msl += "vertex ";
+            else if (st == ShaderModule.STAGE_FRAGMENT) res.msl += "fragment ";
+            MslBackend.emitType(res, mod, mod.fnRetType[fnIdx]);
+            res.msl += " ";
+            res.msl += mod.fnName[fnIdx];
+            res.msl += "(";
 
-            u32 emittedParams = (u32) 0;
+            u32 emittedParams = 0;
             if (st != ShaderModule.STAGE_NONE) {
-                u32 ri = (u32) 0;
-                while (ri < mod.bindLen) {
+                for (u32 ri : [0, mod.bindLen]) {
                     u32 rSpace = mod.bindSpace[ri];
                     if (rSpace == ShaderType.SPACE_STORAGE_READ ||
                         rSpace == ShaderType.SPACE_STORAGE_RW ||
                         rSpace == ShaderType.SPACE_UNIFORM ||
                         rSpace == ShaderType.SPACE_HANDLE) {
-                        if (emittedParams > (u32) 0) {
-                            StringBuilder.append(sb, ", ");
-                        }
-                        MslBackend.emitBindingParam(mod, sb, ri);
-                        emittedParams = emittedParams + (u32) 1;
+                        if (emittedParams > 0) res.msl += ", ";
+                        MslBackend.emitBindingParam(res, mod, ri);
+                        emittedParams = emittedParams + 1;
                     }
-                    ri = ri + (u32) 1;
                 }
             }
 
             u32 pStart = mod.fnParamStart[fnIdx];
             u32 pCount = mod.fnParamCount[fnIdx];
-            u32 pi = (u32) 0;
-            while (pi < pCount) {
-                if (emittedParams > (u32) 0) {
-                    StringBuilder.append(sb, ", ");
-                }
+            for (u32 pi : [0, pCount]) {
+                if (emittedParams > 0) res.msl += ", ";
                 u32 idx = pStart + pi;
-                MslBackend.emitType(mod, sb, mod.paramType[idx]);
-                StringBuilder.append(sb, " ");
-                StringBuilder.append(sb, mod.paramName[idx]);
+                MslBackend.emitType(res, mod, mod.paramType[idx]);
+                res.msl += " ";
+                res.msl += mod.paramName[idx];
                 u32 pb = mod.paramBuiltin[idx];
                 u32 pl = mod.paramLocation[idx];
                 if (pb != ShaderModule.BUILTIN_NONE) {
-                    StringBuilder.append(sb, " ");
-                    StringBuilder.append(sb, MslBackend.mslBuiltinAttr(pb));
+                    res.msl += " ";
+                    res.msl += MslBackend.mslBuiltinAttr(pb);
                 } else if (pl != ShaderModule.INVALID_ID && st == ShaderModule.STAGE_FRAGMENT) {
-                    StringBuilder.append(sb, " [[stage_in]]");
+                    res.msl += " [[stage_in]]";
                 }
-                emittedParams = emittedParams + (u32) 1;
-                pi = pi + (u32) 1;
+                emittedParams = emittedParams + 1;
             }
-            StringBuilder.append(sb, ") {\n");
+            res.msl += ") {\n";
 
             if (st == ShaderModule.STAGE_COMPUTE) {
-                u32 wi = (u32) 0;
-                while (wi < mod.bindLen) {
+                for (u32 wi : [0, mod.bindLen]) {
                     if (mod.bindSpace[wi] == ShaderType.SPACE_WORKGROUP) {
-                        StringBuilder.append(sb, "    threadgroup ");
-                        MslBackend.emitType(mod, sb, mod.bindType[wi]);
-                        StringBuilder.append(sb, " ");
-                        StringBuilder.append(sb, mod.bindName[wi]);
-                        StringBuilder.append(sb, ";\n");
+                        res.msl += "    threadgroup ";
+                        MslBackend.emitType(res, mod, mod.bindType[wi]);
+                        res.msl += " ";
+                        res.msl += mod.bindName[wi];
+                        res.msl += ";\n";
                     }
-                    wi = wi + (u32) 1;
                 }
             }
 
-            if (mod.fnBodyStmt[fnIdx] != ShaderModule.INVALID_ID) {
-                MslBackend.emitStmt(mod, sb, mod.fnBodyStmt[fnIdx], (u32) 1);
-            }
-            StringBuilder.append(sb, "}\n\n");
-            fnIdx = fnIdx + (u32) 1;
+            if (mod.fnBodyStmt[fnIdx] != ShaderModule.INVALID_ID) MslBackend.emitStmt(res, mod, mod.fnBodyStmt[fnIdx], 1);
+            res.msl += "}\n\n";
         }
 
-        res.msl = StringBuilder.toString(sb);
-        deconstruct(sb);
         return res;
     }
 

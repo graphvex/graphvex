@@ -66,28 +66,28 @@
  * @see vex.graphics.shader.MslBackend
  */
 class ShaderType {
-    #final u32 KIND_VOID = (u32) 0;
-    #final u32 KIND_BOOL = (u32) 1;
-    #final u32 KIND_I32 = (u32) 2;
-    #final u32 KIND_U32 = (u32) 3;
-    #final u32 KIND_F32 = (u32) 4;
-    #final u32 KIND_F16 = (u32) 5;
-    #final u32 KIND_VEC = (u32) 6;
-    #final u32 KIND_MAT = (u32) 7;
-    #final u32 KIND_ARRAY = (u32) 8;
-    #final u32 KIND_STRUCT = (u32) 9;
-    #final u32 KIND_TEXTURE_2D = (u32) 10;
-    #final u32 KIND_SAMPLER = (u32) 11;
-    #final u32 KIND_PTR = (u32) 12;
+    #final u32 KIND_VOID = 0;
+    #final u32 KIND_BOOL = 1;
+    #final u32 KIND_I32 = 2;
+    #final u32 KIND_U32 = 3;
+    #final u32 KIND_F32 = 4;
+    #final u32 KIND_F16 = 5;
+    #final u32 KIND_VEC = 6;
+    #final u32 KIND_MAT = 7;
+    #final u32 KIND_ARRAY = 8;
+    #final u32 KIND_STRUCT = 9;
+    #final u32 KIND_TEXTURE_2D = 10;
+    #final u32 KIND_SAMPLER = 11;
+    #final u32 KIND_PTR = 12;
 
-    #final u32 SPACE_NONE = (u32) 0;
-    #final u32 SPACE_FUNCTION = (u32) 1;
-    #final u32 SPACE_PRIVATE = (u32) 2;
-    #final u32 SPACE_WORKGROUP = (u32) 3;
-    #final u32 SPACE_UNIFORM = (u32) 4;
-    #final u32 SPACE_STORAGE_READ = (u32) 5;
-    #final u32 SPACE_STORAGE_RW = (u32) 6;
-    #final u32 SPACE_HANDLE = (u32) 7;
+    #final u32 SPACE_NONE = 0;
+    #final u32 SPACE_FUNCTION = 1;
+    #final u32 SPACE_PRIVATE = 2;
+    #final u32 SPACE_WORKGROUP = 3;
+    #final u32 SPACE_UNIFORM = 4;
+    #final u32 SPACE_STORAGE_READ = 5;
+    #final u32 SPACE_STORAGE_RW = 6;
+    #final u32 SPACE_HANDLE = 7;
 
     struct {
         u32 kind,
@@ -109,12 +109,12 @@ class ShaderType {
      */
     construct(u32 kind, string name) {
         self.kind = kind;
-        self.elemType = (u32) 0;
-        self.vecWidth = (u32) 0;
-        self.matCols = (u32) 0;
-        self.arrayLen = (u32) 0;
-        self.fieldStart = (u32) 0;
-        self.fieldCount = (u32) 0;
+        self.elemType = 0;
+        self.vecWidth = 0;
+        self.matCols = 0;
+        self.arrayLen = 0;
+        self.fieldStart = 0;
+        self.fieldCount = 0;
         self.addressSpace = SPACE_NONE;
         self.name = name;
     }
@@ -317,11 +317,11 @@ class ShaderType {
     #hotcode
     u32 scalarByteSize(u32 kind) {
         if (kind == KIND_F16) {
-            return (u32) 2;
+            return 2;
         }
         if (kind == KIND_BOOL || kind == KIND_I32 || kind == KIND_U32 || kind == KIND_F32) {
-            return (u32) 4;
+            return 4;
         }
-        return (u32) 0;
+        return 0;
     }
 }

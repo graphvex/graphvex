@@ -130,74 +130,74 @@
  * @see vex.graphics.shader.MslBackend
  */
 class ShaderModule {
-    #final u32 INVALID_ID = (u32) 4294967295;
+    #final u32 INVALID_ID = 4294967295;
 
-    #final u32 STAGE_NONE = (u32) 0;
-    #final u32 STAGE_COMPUTE = (u32) 1;
-    #final u32 STAGE_VERTEX = (u32) 2;
-    #final u32 STAGE_FRAGMENT = (u32) 3;
+    #final u32 STAGE_NONE = 0;
+    #final u32 STAGE_COMPUTE = 1;
+    #final u32 STAGE_VERTEX = 2;
+    #final u32 STAGE_FRAGMENT = 3;
 
-    #final u32 BUILTIN_NONE = (u32) 0;
-    #final u32 BUILTIN_GLOBAL_INVOCATION_ID = (u32) 1;
-    #final u32 BUILTIN_LOCAL_INVOCATION_ID = (u32) 2;
-    #final u32 BUILTIN_WORKGROUP_ID = (u32) 3;
-    #final u32 BUILTIN_NUM_WORKGROUPS = (u32) 4;
-    #final u32 BUILTIN_LOCAL_INVOCATION_INDEX = (u32) 5;
-    #final u32 BUILTIN_VERTEX_INDEX = (u32) 6;
-    #final u32 BUILTIN_INSTANCE_INDEX = (u32) 7;
-    #final u32 BUILTIN_POSITION = (u32) 8;
-    #final u32 BUILTIN_FRAG_COORD = (u32) 9;
+    #final u32 BUILTIN_NONE = 0;
+    #final u32 BUILTIN_GLOBAL_INVOCATION_ID = 1;
+    #final u32 BUILTIN_LOCAL_INVOCATION_ID = 2;
+    #final u32 BUILTIN_WORKGROUP_ID = 3;
+    #final u32 BUILTIN_NUM_WORKGROUPS = 4;
+    #final u32 BUILTIN_LOCAL_INVOCATION_INDEX = 5;
+    #final u32 BUILTIN_VERTEX_INDEX = 6;
+    #final u32 BUILTIN_INSTANCE_INDEX = 7;
+    #final u32 BUILTIN_POSITION = 8;
+    #final u32 BUILTIN_FRAG_COORD = 9;
 
-    #final u32 EXPR_INT_LIT = (u32) 1;
-    #final u32 EXPR_UINT_LIT = (u32) 2;
-    #final u32 EXPR_FLOAT_LIT = (u32) 3;
-    #final u32 EXPR_BOOL_LIT = (u32) 4;
-    #final u32 EXPR_IDENT = (u32) 5;
-    #final u32 EXPR_BINARY = (u32) 6;
-    #final u32 EXPR_UNARY = (u32) 7;
-    #final u32 EXPR_CALL = (u32) 8;
-    #final u32 EXPR_INDEX = (u32) 9;
-    #final u32 EXPR_MEMBER = (u32) 10;
-    #final u32 EXPR_CONSTRUCT = (u32) 11;
+    #final u32 EXPR_INT_LIT = 1;
+    #final u32 EXPR_UINT_LIT = 2;
+    #final u32 EXPR_FLOAT_LIT = 3;
+    #final u32 EXPR_BOOL_LIT = 4;
+    #final u32 EXPR_IDENT = 5;
+    #final u32 EXPR_BINARY = 6;
+    #final u32 EXPR_UNARY = 7;
+    #final u32 EXPR_CALL = 8;
+    #final u32 EXPR_INDEX = 9;
+    #final u32 EXPR_MEMBER = 10;
+    #final u32 EXPR_CONSTRUCT = 11;
 
-    #final u32 OP_NONE = (u32) 0;
-    #final u32 OP_ADD = (u32) 1;
-    #final u32 OP_SUB = (u32) 2;
-    #final u32 OP_MUL = (u32) 3;
-    #final u32 OP_DIV = (u32) 4;
-    #final u32 OP_MOD = (u32) 5;
-    #final u32 OP_BAND = (u32) 6;
-    #final u32 OP_BOR = (u32) 7;
-    #final u32 OP_BXOR = (u32) 8;
-    #final u32 OP_SHL = (u32) 9;
-    #final u32 OP_SHR = (u32) 10;
-    #final u32 OP_EQ = (u32) 11;
-    #final u32 OP_NEQ = (u32) 12;
-    #final u32 OP_LT = (u32) 13;
-    #final u32 OP_LTE = (u32) 14;
-    #final u32 OP_GT = (u32) 15;
-    #final u32 OP_GTE = (u32) 16;
-    #final u32 OP_AND = (u32) 17;
-    #final u32 OP_OR = (u32) 18;
-    #final u32 OP_NEG = (u32) 19;
-    #final u32 OP_NOT = (u32) 20;
-    #final u32 OP_BNOT = (u32) 21;
+    #final u32 OP_NONE = 0;
+    #final u32 OP_ADD = 1;
+    #final u32 OP_SUB = 2;
+    #final u32 OP_MUL = 3;
+    #final u32 OP_DIV = 4;
+    #final u32 OP_MOD = 5;
+    #final u32 OP_BAND = 6;
+    #final u32 OP_BOR = 7;
+    #final u32 OP_BXOR = 8;
+    #final u32 OP_SHL = 9;
+    #final u32 OP_SHR = 10;
+    #final u32 OP_EQ = 11;
+    #final u32 OP_NEQ = 12;
+    #final u32 OP_LT = 13;
+    #final u32 OP_LTE = 14;
+    #final u32 OP_GT = 15;
+    #final u32 OP_GTE = 16;
+    #final u32 OP_AND = 17;
+    #final u32 OP_OR = 18;
+    #final u32 OP_NEG = 19;
+    #final u32 OP_NOT = 20;
+    #final u32 OP_BNOT = 21;
 
-    #final u32 STMT_BLOCK = (u32) 1;
-    #final u32 STMT_LET = (u32) 2;
-    #final u32 STMT_VAR = (u32) 3;
-    #final u32 STMT_ASSIGN = (u32) 4;
-    #final u32 STMT_IF = (u32) 5;
-    #final u32 STMT_WHILE = (u32) 6;
-    #final u32 STMT_FOR = (u32) 7;
-    #final u32 STMT_RETURN = (u32) 8;
-    #final u32 STMT_BREAK = (u32) 9;
-    #final u32 STMT_CONTINUE = (u32) 10;
-    #final u32 STMT_EXPR = (u32) 11;
-    #final u32 STMT_BARRIER = (u32) 12;
+    #final u32 STMT_BLOCK = 1;
+    #final u32 STMT_LET = 2;
+    #final u32 STMT_VAR = 3;
+    #final u32 STMT_ASSIGN = 4;
+    #final u32 STMT_IF = 5;
+    #final u32 STMT_WHILE = 6;
+    #final u32 STMT_FOR = 7;
+    #final u32 STMT_RETURN = 8;
+    #final u32 STMT_BREAK = 9;
+    #final u32 STMT_CONTINUE = 10;
+    #final u32 STMT_EXPR = 11;
+    #final u32 STMT_BARRIER = 12;
 
-    #final u32 BARRIER_WORKGROUP = (u32) 1;
-    #final u32 BARRIER_STORAGE = (u32) 2;
+    #final u32 BARRIER_WORKGROUP = 1;
+    #final u32 BARRIER_STORAGE = 2;
 
     struct {
         string name,
@@ -276,85 +276,85 @@ class ShaderModule {
      */
     construct(string name) {
         self.name = name;
-        self.typeCap = (u32) 32;
-        self.typeLen = (u32) 0;
-        self.typeItems = Array((bytes) 32);
+        self.typeCap = 32;
+        self.typeLen = 0;
+        self.typeItems = Array(32);
 
-        self.sfCap = (u32) 32;
-        self.sfLen = (u32) 0;
-        self.sfName = Array((bytes) 32);
-        self.sfType = Array((bytes) 32);
-        self.sfBuiltin = Array((bytes) 32);
-        self.sfLocation = Array((bytes) 32);
+        self.sfCap = 32;
+        self.sfLen = 0;
+        self.sfName = Array(32);
+        self.sfType = Array(32);
+        self.sfBuiltin = Array(32);
+        self.sfLocation = Array(32);
 
-        self.bindCap = (u32) 16;
-        self.bindLen = (u32) 0;
-        self.bindName = Array((bytes) 16);
-        self.bindType = Array((bytes) 16);
-        self.bindSpace = Array((bytes) 16);
-        self.bindGroup = Array((bytes) 16);
-        self.bindSlot = Array((bytes) 16);
-        self.bindInitExpr = Array((bytes) 16);
-        self.bindIsConst = Array((bytes) 16);
+        self.bindCap = 16;
+        self.bindLen = 0;
+        self.bindName = Array(16);
+        self.bindType = Array(16);
+        self.bindSpace = Array(16);
+        self.bindGroup = Array(16);
+        self.bindSlot = Array(16);
+        self.bindInitExpr = Array(16);
+        self.bindIsConst = Array(16);
 
-        self.fnCap = (u32) 16;
-        self.fnLen = (u32) 0;
-        self.fnName = Array((bytes) 16);
-        self.fnStage = Array((bytes) 16);
-        self.fnRetType = Array((bytes) 16);
-        self.fnRetBuiltin = Array((bytes) 16);
-        self.fnRetLocation = Array((bytes) 16);
-        self.fnParamStart = Array((bytes) 16);
-        self.fnParamCount = Array((bytes) 16);
-        self.fnBodyStmt = Array((bytes) 16);
-        self.fnWgX = Array((bytes) 16);
-        self.fnWgY = Array((bytes) 16);
-        self.fnWgZ = Array((bytes) 16);
+        self.fnCap = 16;
+        self.fnLen = 0;
+        self.fnName = Array(16);
+        self.fnStage = Array(16);
+        self.fnRetType = Array(16);
+        self.fnRetBuiltin = Array(16);
+        self.fnRetLocation = Array(16);
+        self.fnParamStart = Array(16);
+        self.fnParamCount = Array(16);
+        self.fnBodyStmt = Array(16);
+        self.fnWgX = Array(16);
+        self.fnWgY = Array(16);
+        self.fnWgZ = Array(16);
 
-        self.paramCap = (u32) 32;
-        self.paramLen = (u32) 0;
-        self.paramName = Array((bytes) 32);
-        self.paramType = Array((bytes) 32);
-        self.paramBuiltin = Array((bytes) 32);
-        self.paramLocation = Array((bytes) 32);
+        self.paramCap = 32;
+        self.paramLen = 0;
+        self.paramName = Array(32);
+        self.paramType = Array(32);
+        self.paramBuiltin = Array(32);
+        self.paramLocation = Array(32);
 
-        self.exprCap = (u32) 128;
-        self.exprLen = (u32) 0;
-        self.exprKind = Array((bytes) 128);
-        self.exprType = Array((bytes) 128);
-        self.exprOp = Array((bytes) 128);
-        self.exprA = Array((bytes) 128);
-        self.exprB = Array((bytes) 128);
-        self.exprArgStart = Array((bytes) 128);
-        self.exprArgCount = Array((bytes) 128);
-        self.exprIntVal = Array((bytes) 128);
-        self.exprText = Array((bytes) 128);
+        self.exprCap = 128;
+        self.exprLen = 0;
+        self.exprKind = Array(128);
+        self.exprType = Array(128);
+        self.exprOp = Array(128);
+        self.exprA = Array(128);
+        self.exprB = Array(128);
+        self.exprArgStart = Array(128);
+        self.exprArgCount = Array(128);
+        self.exprIntVal = Array(128);
+        self.exprText = Array(128);
 
-        self.argCap = (u32) 128;
-        self.argLen = (u32) 0;
-        self.argExprs = Array((bytes) 128);
+        self.argCap = 128;
+        self.argLen = 0;
+        self.argExprs = Array(128);
 
-        self.stmtCap = (u32) 128;
-        self.stmtLen = (u32) 0;
-        self.stmtKind = Array((bytes) 128);
-        self.stmtName = Array((bytes) 128);
-        self.stmtType = Array((bytes) 128);
-        self.stmtOp = Array((bytes) 128);
-        self.stmtExprA = Array((bytes) 128);
-        self.stmtExprB = Array((bytes) 128);
-        self.stmtChildStart = Array((bytes) 128);
-        self.stmtChildCount = Array((bytes) 128);
-        self.stmtSubA = Array((bytes) 128);
-        self.stmtSubB = Array((bytes) 128);
+        self.stmtCap = 128;
+        self.stmtLen = 0;
+        self.stmtKind = Array(128);
+        self.stmtName = Array(128);
+        self.stmtType = Array(128);
+        self.stmtOp = Array(128);
+        self.stmtExprA = Array(128);
+        self.stmtExprB = Array(128);
+        self.stmtChildStart = Array(128);
+        self.stmtChildCount = Array(128);
+        self.stmtSubA = Array(128);
+        self.stmtSubB = Array(128);
 
-        self.stmtChildCap = (u32) 128;
-        self.stmtChildLen = (u32) 0;
-        self.stmtChildren = Array((bytes) 128);
+        self.stmtChildCap = 128;
+        self.stmtChildLen = 0;
+        self.stmtChildren = Array(128);
     }
 
     private array<u32> growU32(self, array<u32> src, u32 len, u32 newCap) {
         array<u32> dst = Array((bytes) newCap);
-        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) len; i = i + 1) {
             if (i < src.len && i < dst.len) {
                 dst[i] = src[i];
             }
@@ -364,7 +364,7 @@ class ShaderModule {
 
     private array<i64> growI64(self, array<i64> src, u32 len, u32 newCap) {
         array<i64> dst = Array((bytes) newCap);
-        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) len; i = i + 1) {
             if (i < src.len && i < dst.len) {
                 dst[i] = src[i];
             }
@@ -374,7 +374,7 @@ class ShaderModule {
 
     private array<string> growStr(self, array<string> src, u32 len, u32 newCap) {
         array<string> dst = Array((bytes) newCap);
-        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) len; i = i + 1) {
             if (i < src.len && i < dst.len) {
                 dst[i] = src[i];
             }
@@ -391,7 +391,7 @@ class ShaderModule {
      */
     u32 addType(self, ShaderType ty) {
         if (self.typeLen >= self.typeCap) {
-            u32 nextCap = self.typeCap * (u32) 2;
+            u32 nextCap = self.typeCap * 2;
             array<ShaderType> next = Array((bytes) nextCap);
             bytes copyLen = (bytes) self.typeLen;
             if (copyLen > self.typeItems.len) {
@@ -400,7 +400,7 @@ class ShaderModule {
             if (copyLen > next.len) {
                 copyLen = next.len;
             }
-            for (bytes i = (bytes) 0; i < copyLen; i = i + (bytes) 1) {
+            for (bytes i = 0; i < copyLen; i = i + 1) {
                 next[i] = self.typeItems[i];
             }
             self.typeItems = next;
@@ -408,7 +408,7 @@ class ShaderModule {
         }
         u32 idx = self.typeLen;
         self.typeItems[idx] = ty;
-        self.typeLen = idx + (u32) 1;
+        self.typeLen = idx + 1;
         return idx;
     }
 
@@ -421,13 +421,13 @@ class ShaderModule {
      * @return interned type index
      */
     u32 internScalar(self, u32 kind, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.typeLen) {
             ShaderType cur = self.typeItems[i];
             if (cur.kind == kind) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return ShaderModule.addType(self, ShaderType.scalar(kind, name));
     }
@@ -442,13 +442,13 @@ class ShaderModule {
      * @return interned vector type index
      */
     u32 internVec(self, u32 elemType, u32 width, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.typeLen) {
             ShaderType cur = self.typeItems[i];
             if (cur.kind == ShaderType.KIND_VEC && cur.elemType == elemType && cur.vecWidth == width) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return ShaderModule.addType(self, ShaderType.vector(elemType, width, name));
     }
@@ -464,14 +464,14 @@ class ShaderModule {
      * @return interned matrix type index
      */
     u32 internMat(self, u32 elemType, u32 cols, u32 rows, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.typeLen) {
             ShaderType cur = self.typeItems[i];
             if (cur.kind == ShaderType.KIND_MAT && cur.elemType == elemType &&
                 cur.matCols == cols && cur.vecWidth == rows) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return ShaderModule.addType(self, ShaderType.matrix(elemType, cols, rows, name));
     }
@@ -486,13 +486,13 @@ class ShaderModule {
      * @return interned array type index
      */
     u32 internArray(self, u32 elemType, u32 arrayLen, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.typeLen) {
             ShaderType cur = self.typeItems[i];
             if (cur.kind == ShaderType.KIND_ARRAY && cur.elemType == elemType && cur.arrayLen == arrayLen) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return ShaderModule.addType(self, ShaderType.arrayType(elemType, arrayLen, name));
     }
@@ -506,13 +506,13 @@ class ShaderModule {
      * @return interned texture type index
      */
     u32 internTexture2D(self, u32 sampleType, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.typeLen) {
             ShaderType cur = self.typeItems[i];
             if (cur.kind == ShaderType.KIND_TEXTURE_2D && cur.elemType == sampleType) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return ShaderModule.addType(self, ShaderType.texture2D(sampleType, name));
     }
@@ -525,13 +525,13 @@ class ShaderModule {
      * @return matching type index, or `INVALID_ID` when absent
      */
     u32 findTypeByName(self, string typeName) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.typeLen) {
             ShaderType cur = self.typeItems[i];
             if (String.equals(cur.name, typeName)) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return INVALID_ID;
     }
@@ -548,7 +548,7 @@ class ShaderModule {
      */
     u32 addStructField(self, string name, u32 typeIdx, u32 builtin, u32 location) {
         if (self.sfLen >= self.sfCap) {
-            u32 nextCap = self.sfCap * (u32) 2;
+            u32 nextCap = self.sfCap * 2;
             self.sfName = ShaderModule.growStr(self, self.sfName, self.sfLen, nextCap);
             self.sfType = ShaderModule.growU32(self, self.sfType, self.sfLen, nextCap);
             self.sfBuiltin = ShaderModule.growU32(self, self.sfBuiltin, self.sfLen, nextCap);
@@ -560,7 +560,7 @@ class ShaderModule {
         self.sfType[idx] = typeIdx;
         self.sfBuiltin[idx] = builtin;
         self.sfLocation[idx] = location;
-        self.sfLen = idx + (u32) 1;
+        self.sfLen = idx + 1;
         return idx;
     }
 
@@ -579,7 +579,7 @@ class ShaderModule {
      */
     u32 addBinding(self, string name, u32 typeIdx, u32 space, u32 group, u32 slot, u32 initExpr, u32 isConst) {
         if (self.bindLen >= self.bindCap) {
-            u32 nextCap = self.bindCap * (u32) 2;
+            u32 nextCap = self.bindCap * 2;
             self.bindName = ShaderModule.growStr(self, self.bindName, self.bindLen, nextCap);
             self.bindType = ShaderModule.growU32(self, self.bindType, self.bindLen, nextCap);
             self.bindSpace = ShaderModule.growU32(self, self.bindSpace, self.bindLen, nextCap);
@@ -597,7 +597,7 @@ class ShaderModule {
         self.bindSlot[idx] = slot;
         self.bindInitExpr[idx] = initExpr;
         self.bindIsConst[idx] = isConst;
-        self.bindLen = idx + (u32) 1;
+        self.bindLen = idx + 1;
         return idx;
     }
 
@@ -613,7 +613,7 @@ class ShaderModule {
      */
     u32 addParam(self, string name, u32 typeIdx, u32 builtin, u32 location) {
         if (self.paramLen >= self.paramCap) {
-            u32 nextCap = self.paramCap * (u32) 2;
+            u32 nextCap = self.paramCap * 2;
             self.paramName = ShaderModule.growStr(self, self.paramName, self.paramLen, nextCap);
             self.paramType = ShaderModule.growU32(self, self.paramType, self.paramLen, nextCap);
             self.paramBuiltin = ShaderModule.growU32(self, self.paramBuiltin, self.paramLen, nextCap);
@@ -625,7 +625,7 @@ class ShaderModule {
         self.paramType[idx] = typeIdx;
         self.paramBuiltin[idx] = builtin;
         self.paramLocation[idx] = location;
-        self.paramLen = idx + (u32) 1;
+        self.paramLen = idx + 1;
         return idx;
     }
 
@@ -648,7 +648,7 @@ class ShaderModule {
      */
     u32 addFunction(self, string name, u32 stage, u32 retType, u32 retBuiltin, u32 retLocation, u32 paramStart, u32 paramCount, u32 bodyStmt, u32 wgX, u32 wgY, u32 wgZ) {
         if (self.fnLen >= self.fnCap) {
-            u32 nextCap = self.fnCap * (u32) 2;
+            u32 nextCap = self.fnCap * 2;
             self.fnName = ShaderModule.growStr(self, self.fnName, self.fnLen, nextCap);
             self.fnStage = ShaderModule.growU32(self, self.fnStage, self.fnLen, nextCap);
             self.fnRetType = ShaderModule.growU32(self, self.fnRetType, self.fnLen, nextCap);
@@ -674,7 +674,7 @@ class ShaderModule {
         self.fnWgX[idx] = wgX;
         self.fnWgY[idx] = wgY;
         self.fnWgZ[idx] = wgZ;
-        self.fnLen = idx + (u32) 1;
+        self.fnLen = idx + 1;
         return idx;
     }
 
@@ -695,7 +695,7 @@ class ShaderModule {
      */
     u32 addExpr(self, u32 kind, u32 typeIdx, u32 op, u32 a, u32 b, u32 argStart, u32 argCount, i64 intVal, string text) {
         if (self.exprLen >= self.exprCap) {
-            u32 nextCap = self.exprCap * (u32) 2;
+            u32 nextCap = self.exprCap * 2;
             self.exprKind = ShaderModule.growU32(self, self.exprKind, self.exprLen, nextCap);
             self.exprType = ShaderModule.growU32(self, self.exprType, self.exprLen, nextCap);
             self.exprOp = ShaderModule.growU32(self, self.exprOp, self.exprLen, nextCap);
@@ -717,7 +717,7 @@ class ShaderModule {
         self.exprArgCount[idx] = argCount;
         self.exprIntVal[idx] = intVal;
         self.exprText[idx] = text;
-        self.exprLen = idx + (u32) 1;
+        self.exprLen = idx + 1;
         return idx;
     }
 
@@ -730,13 +730,13 @@ class ShaderModule {
      */
     u32 addExprArg(self, u32 exprIdx) {
         if (self.argLen >= self.argCap) {
-            u32 nextCap = self.argCap * (u32) 2;
+            u32 nextCap = self.argCap * 2;
             self.argExprs = ShaderModule.growU32(self, self.argExprs, self.argLen, nextCap);
             self.argCap = nextCap;
         }
         u32 idx = self.argLen;
         self.argExprs[idx] = exprIdx;
-        self.argLen = idx + (u32) 1;
+        self.argLen = idx + 1;
         return idx;
     }
 
@@ -758,7 +758,7 @@ class ShaderModule {
      */
     u32 addStmt(self, u32 kind, string name, u32 typeIdx, u32 op, u32 exprA, u32 exprB, u32 childStart, u32 childCount, u32 subA, u32 subB) {
         if (self.stmtLen >= self.stmtCap) {
-            u32 nextCap = self.stmtCap * (u32) 2;
+            u32 nextCap = self.stmtCap * 2;
             self.stmtKind = ShaderModule.growU32(self, self.stmtKind, self.stmtLen, nextCap);
             self.stmtName = ShaderModule.growStr(self, self.stmtName, self.stmtLen, nextCap);
             self.stmtType = ShaderModule.growU32(self, self.stmtType, self.stmtLen, nextCap);
@@ -782,7 +782,7 @@ class ShaderModule {
         self.stmtChildCount[idx] = childCount;
         self.stmtSubA[idx] = subA;
         self.stmtSubB[idx] = subB;
-        self.stmtLen = idx + (u32) 1;
+        self.stmtLen = idx + 1;
         return idx;
     }
 
@@ -795,13 +795,13 @@ class ShaderModule {
      */
     u32 addStmtChild(self, u32 stmtIdx) {
         if (self.stmtChildLen >= self.stmtChildCap) {
-            u32 nextCap = self.stmtChildCap * (u32) 2;
+            u32 nextCap = self.stmtChildCap * 2;
             self.stmtChildren = ShaderModule.growU32(self, self.stmtChildren, self.stmtChildLen, nextCap);
             self.stmtChildCap = nextCap;
         }
         u32 idx = self.stmtChildLen;
         self.stmtChildren[idx] = stmtIdx;
-        self.stmtChildLen = idx + (u32) 1;
+        self.stmtChildLen = idx + 1;
         return idx;
     }
 
@@ -851,13 +851,13 @@ class ShaderModule {
      * @return entry-point count
      */
     u32 entryPointCount(self) {
-        u32 n = (u32) 0;
-        u32 i = (u32) 0;
+        u32 n = 0;
+        u32 i = 0;
         while (i < self.fnLen) {
             if (self.fnStage[i] != STAGE_NONE) {
-                n = n + (u32) 1;
+                n = n + 1;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return n;
     }
@@ -870,12 +870,12 @@ class ShaderModule {
      * @return function index, or `INVALID_ID` when absent
      */
     u32 findFunctionByName(self, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.fnLen) {
             if (String.equals(self.fnName[i], name)) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return INVALID_ID;
     }
@@ -888,12 +888,12 @@ class ShaderModule {
      * @return binding index, or `INVALID_ID` when absent
      */
     u32 findBindingByName(self, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.bindLen) {
             if (String.equals(self.bindName[i], name)) {
                 return i;
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return INVALID_ID;
     }

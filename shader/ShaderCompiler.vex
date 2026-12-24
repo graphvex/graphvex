@@ -92,8 +92,8 @@ class ShaderCompiler {
     construct(string moduleName) {
         self.ok = false;
         self.outSrc = "";
-        self.spvWords = Array((bytes) 1);
-        self.spvWordLen = (u32) 0;
+        self.spvWords = Array(1);
+        self.spvWordLen = 0;
         self.errMsg = "";
         self.mod = ShaderModule(moduleName);
     }

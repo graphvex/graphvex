@@ -19,7 +19,6 @@
 #package vex.graphics.shader
 
 #import vex.lang.String
-#import vex.re.StringBuilder
 #import vex.graphics.shader.ShaderType
 #import vex.graphics.shader.ShaderModule
 
@@ -82,48 +81,48 @@
  * @see vex.graphics.shader.MslBackend
  */
 class WgslFrontend {
-    #final u32 TK_EOF = (u32) 0;
-    #final u32 TK_IDENT = (u32) 1;
-    #final u32 TK_INT = (u32) 2;
-    #final u32 TK_UINT = (u32) 3;
-    #final u32 TK_FLOAT = (u32) 4;
-    #final u32 TK_AT = (u32) 5;
-    #final u32 TK_LPAREN = (u32) 6;
-    #final u32 TK_RPAREN = (u32) 7;
-    #final u32 TK_LBRACE = (u32) 8;
-    #final u32 TK_RBRACE = (u32) 9;
-    #final u32 TK_LBRACK = (u32) 10;
-    #final u32 TK_RBRACK = (u32) 11;
-    #final u32 TK_LT = (u32) 12;
-    #final u32 TK_GT = (u32) 13;
-    #final u32 TK_COMMA = (u32) 14;
-    #final u32 TK_COLON = (u32) 15;
-    #final u32 TK_SEMI = (u32) 16;
-    #final u32 TK_DOT = (u32) 17;
-    #final u32 TK_ARROW = (u32) 18;
-    #final u32 TK_EQ = (u32) 19;
-    #final u32 TK_PLUS = (u32) 20;
-    #final u32 TK_MINUS = (u32) 21;
-    #final u32 TK_STAR = (u32) 22;
-    #final u32 TK_SLASH = (u32) 23;
-    #final u32 TK_PERCENT = (u32) 24;
-    #final u32 TK_AMP = (u32) 25;
-    #final u32 TK_PIPE = (u32) 26;
-    #final u32 TK_CARET = (u32) 27;
-    #final u32 TK_BANG = (u32) 28;
-    #final u32 TK_TILDE = (u32) 29;
-    #final u32 TK_EQEQ = (u32) 30;
-    #final u32 TK_BANGEQ = (u32) 31;
-    #final u32 TK_LTEQ = (u32) 32;
-    #final u32 TK_GTEQ = (u32) 33;
-    #final u32 TK_AMPAMP = (u32) 34;
-    #final u32 TK_PIPEPIPE = (u32) 35;
-    #final u32 TK_LTLT = (u32) 36;
-    #final u32 TK_GTGT = (u32) 37;
-    #final u32 TK_PLUSEQ = (u32) 38;
-    #final u32 TK_MINUSEQ = (u32) 39;
-    #final u32 TK_STAREQ = (u32) 40;
-    #final u32 TK_SLASHEQ = (u32) 41;
+    #final u32 TK_EOF = 0;
+    #final u32 TK_IDENT = 1;
+    #final u32 TK_INT = 2;
+    #final u32 TK_UINT = 3;
+    #final u32 TK_FLOAT = 4;
+    #final u32 TK_AT = 5;
+    #final u32 TK_LPAREN = 6;
+    #final u32 TK_RPAREN = 7;
+    #final u32 TK_LBRACE = 8;
+    #final u32 TK_RBRACE = 9;
+    #final u32 TK_LBRACK = 10;
+    #final u32 TK_RBRACK = 11;
+    #final u32 TK_LT = 12;
+    #final u32 TK_GT = 13;
+    #final u32 TK_COMMA = 14;
+    #final u32 TK_COLON = 15;
+    #final u32 TK_SEMI = 16;
+    #final u32 TK_DOT = 17;
+    #final u32 TK_ARROW = 18;
+    #final u32 TK_EQ = 19;
+    #final u32 TK_PLUS = 20;
+    #final u32 TK_MINUS = 21;
+    #final u32 TK_STAR = 22;
+    #final u32 TK_SLASH = 23;
+    #final u32 TK_PERCENT = 24;
+    #final u32 TK_AMP = 25;
+    #final u32 TK_PIPE = 26;
+    #final u32 TK_CARET = 27;
+    #final u32 TK_BANG = 28;
+    #final u32 TK_TILDE = 29;
+    #final u32 TK_EQEQ = 30;
+    #final u32 TK_BANGEQ = 31;
+    #final u32 TK_LTEQ = 32;
+    #final u32 TK_GTEQ = 33;
+    #final u32 TK_AMPAMP = 34;
+    #final u32 TK_PIPEPIPE = 35;
+    #final u32 TK_LTLT = 36;
+    #final u32 TK_GTGT = 37;
+    #final u32 TK_PLUSEQ = 38;
+    #final u32 TK_MINUSEQ = 39;
+    #final u32 TK_STAREQ = 40;
+    #final u32 TK_SLASHEQ = 41;
 
     struct {
         bool ok,
@@ -151,17 +150,17 @@ class WgslFrontend {
         self.ok = true;
         self.errMsg = "";
         self.mod = ShaderModule(moduleName);
-        self.tokCap = (u32) 256;
-        self.tokLen = (u32) 0;
-        self.tokKind = Array((bytes) 256);
-        self.tokText = Array((bytes) 256);
-        self.tokLine = Array((bytes) 256);
-        self.tokCol = Array((bytes) 256);
-        self.pos = (u32) 0;
-        self.aliasCap = (u32) 16;
-        self.aliasLen = (u32) 0;
-        self.aliasName = Array((bytes) 16);
-        self.aliasType = Array((bytes) 16);
+        self.tokCap = 256;
+        self.tokLen = 0;
+        self.tokKind = Array(256);
+        self.tokText = Array(256);
+        self.tokLine = Array(256);
+        self.tokCol = Array(256);
+        self.pos = 0;
+        self.aliasCap = 16;
+        self.aliasLen = 0;
+        self.aliasName = Array(16);
+        self.aliasType = Array(16);
     }
 
     private fn fail(self, string msg) {
@@ -169,26 +168,26 @@ class WgslFrontend {
             return;
         }
         self.ok = false;
-        StringBuilder sb = StringBuilder((bytes) 96);
-        u32 line = (u32) 1;
-        u32 col = (u32) 1;
+        string sb = String.buffer(96);
+        u32 line = 1;
+        u32 col = 1;
         if (self.pos < self.tokLen) {
             line = self.tokLine[self.pos];
             col = self.tokCol[self.pos];
         }
-        StringBuilder.append(sb, "wgsl:");
-        StringBuilder.appendU64(sb, (u64) line);
-        StringBuilder.append(sb, ":");
-        StringBuilder.appendU64(sb, (u64) col);
-        StringBuilder.append(sb, ": ");
-        StringBuilder.append(sb, msg);
-        self.errMsg = StringBuilder.toString(sb);
+        sb += "wgsl:";
+        String.appendU64(sb, (u64) line);
+        sb += ":";
+        String.appendU64(sb, (u64) col);
+        sb += ": ";
+        sb += msg;
+        self.errMsg = sb;
         deconstruct(sb);
     }
 
     private fn pushTok(self, u32 kind, string text, u32 line, u32 col) {
         if (self.tokLen >= self.tokCap) {
-            u32 nextCap = self.tokCap * (u32) 2;
+            u32 nextCap = self.tokCap * 2;
             array<u32> nk = Array((bytes) nextCap);
             array<string> nt = Array((bytes) nextCap);
             array<u32> nl = Array((bytes) nextCap);
@@ -202,7 +201,7 @@ class WgslFrontend {
             if (copyLen > nt.len) { copyLen = nt.len; }
             if (copyLen > nl.len) { copyLen = nl.len; }
             if (copyLen > nc.len) { copyLen = nc.len; }
-            for (bytes i = (bytes) 0; i < copyLen; i = i + (bytes) 1) {
+            for (bytes i = 0; i < copyLen; i = i + 1) {
                 nk[i] = self.tokKind[i];
                 nt[i] = self.tokText[i];
                 nl[i] = self.tokLine[i];
@@ -219,12 +218,12 @@ class WgslFrontend {
         self.tokText[idx] = text;
         self.tokLine[idx] = line;
         self.tokCol[idx] = col;
-        self.tokLen = idx + (u32) 1;
+        self.tokLen = idx + 1;
     }
 
     private fn addAlias(self, string name, u32 typeIdx) {
         if (self.aliasLen >= self.aliasCap) {
-            u32 nextCap = self.aliasCap * (u32) 2;
+            u32 nextCap = self.aliasCap * 2;
             array<string> nn = Array((bytes) nextCap);
             array<u32> nt = Array((bytes) nextCap);
             bytes copyLen = (bytes) self.aliasLen;
@@ -232,7 +231,7 @@ class WgslFrontend {
             if (copyLen > self.aliasType.len) { copyLen = self.aliasType.len; }
             if (copyLen > nn.len) { copyLen = nn.len; }
             if (copyLen > nt.len) { copyLen = nt.len; }
-            for (bytes i = (bytes) 0; i < copyLen; i = i + (bytes) 1) {
+            for (bytes i = 0; i < copyLen; i = i + 1) {
                 nn[i] = self.aliasName[i];
                 nt[i] = self.aliasType[i];
             }
@@ -243,16 +242,16 @@ class WgslFrontend {
         u32 idx = self.aliasLen;
         self.aliasName[idx] = name;
         self.aliasType[idx] = typeIdx;
-        self.aliasLen = idx + (u32) 1;
+        self.aliasLen = idx + 1;
     }
 
     private u32 findAlias(self, string name) {
-        u32 i = (u32) 0;
+        u32 i = 0;
         while (i < self.aliasLen) {
             if (String.equals(self.aliasName[i], name)) {
                 return self.aliasType[i];
             }
-            i = i + (u32) 1;
+            i = i + 1;
         }
         return ShaderModule.INVALID_ID;
     }
@@ -279,53 +278,53 @@ class WgslFrontend {
 
     private fn lex(self, string src) {
         bytes n = src.len;
-        bytes i = (bytes) 0;
-        u32 line = (u32) 1;
-        u32 col = (u32) 1;
+        bytes i = 0;
+        u32 line = 1;
+        u32 col = 1;
 
         while (i < n && self.ok) {
             u8 ch = (u8) src[i];
             if (ch == (u8) ' ' || ch == (u8) '\t' || ch == (u8) '\r') {
-                i = i + (bytes) 1;
-                col = col + (u32) 1;
+                i = i + 1;
+                col = col + 1;
                 continue;
             }
             if (ch == (u8) '\n') {
-                i = i + (bytes) 1;
-                line = line + (u32) 1;
-                col = (u32) 1;
+                i = i + 1;
+                line = line + 1;
+                col = 1;
                 continue;
             }
-            if (ch == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '/') {
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+            if (ch == (u8) '/' && i + 1 < n && (u8) src[i + 1] == (u8) '/') {
+                i = i + 2;
+                col = col + 2;
                 while (i < n && (u8) src[i] != (u8) '\n') {
-                    i = i + (bytes) 1;
-                    col = col + (u32) 1;
+                    i = i + 1;
+                    col = col + 1;
                 }
                 continue;
             }
-            if (ch == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '*') {
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
-                u32 depth = (u32) 1;
-                while (i < n && depth > (u32) 0) {
+            if (ch == (u8) '/' && i + 1 < n && (u8) src[i + 1] == (u8) '*') {
+                i = i + 2;
+                col = col + 2;
+                u32 depth = 1;
+                while (i < n && depth > 0) {
                     u8 cur = (u8) src[i];
-                    if (cur == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '*') {
-                        depth = depth + (u32) 1;
-                        i = i + (bytes) 2;
-                        col = col + (u32) 2;
-                    } else if (cur == (u8) '*' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '/') {
-                        depth = depth - (u32) 1;
-                        i = i + (bytes) 2;
-                        col = col + (u32) 2;
+                    if (cur == (u8) '/' && i + 1 < n && (u8) src[i + 1] == (u8) '*') {
+                        depth = depth + 1;
+                        i = i + 2;
+                        col = col + 2;
+                    } else if (cur == (u8) '*' && i + 1 < n && (u8) src[i + 1] == (u8) '/') {
+                        depth = depth - 1;
+                        i = i + 2;
+                        col = col + 2;
                     } else if (cur == (u8) '\n') {
-                        i = i + (bytes) 1;
-                        line = line + (u32) 1;
-                        col = (u32) 1;
+                        i = i + 1;
+                        line = line + 1;
+                        col = 1;
                     } else {
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        i = i + 1;
+                        col = col + 1;
                     }
                 }
                 continue;
@@ -333,63 +332,63 @@ class WgslFrontend {
 
             u32 startCol = col;
             if (WgslFrontend.isIdentStart(ch)) {
-                StringBuilder sb = StringBuilder((bytes) 32);
+                string sb = String.buffer(32);
                 while (i < n && WgslFrontend.isIdentPart((u8) src[i])) {
-                    StringBuilder.appendChar(sb, src[i]);
-                    i = i + (bytes) 1;
-                    col = col + (u32) 1;
+                    String.appendChar(sb, src[i]);
+                    i = i + 1;
+                    col = col + 1;
                 }
-                WgslFrontend.pushTok(self, TK_IDENT, StringBuilder.toString(sb), line, startCol);
+                WgslFrontend.pushTok(self, TK_IDENT, sb, line, startCol);
                 deconstruct(sb);
                 continue;
             }
 
             if (WgslFrontend.isDigit(ch)) {
-                StringBuilder sb = StringBuilder((bytes) 32);
+                string sb = String.buffer(32);
                 bool isFloat = false;
                 bool isUint = false;
-                if (ch == (u8) '0' && i + (bytes) 1 < n &&
-                    ((u8) src[i + (bytes) 1] == (u8) 'x' || (u8) src[i + (bytes) 1] == (u8) 'X')) {
-                    StringBuilder.appendChar(sb, src[i]);
-                    StringBuilder.appendChar(sb, src[i + (bytes) 1]);
-                    i = i + (bytes) 2;
-                    col = col + (u32) 2;
+                if (ch == (u8) '0' && i + 1 < n &&
+                    ((u8) src[i + 1] == (u8) 'x' || (u8) src[i + 1] == (u8) 'X')) {
+                    String.appendChar(sb, src[i]);
+                    String.appendChar(sb, src[i + 1]);
+                    i = i + 2;
+                    col = col + 2;
                     while (i < n && WgslFrontend.isHexDigit((u8) src[i])) {
-                        StringBuilder.appendChar(sb, src[i]);
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        String.appendChar(sb, src[i]);
+                        i = i + 1;
+                        col = col + 1;
                     }
                 } else {
                     while (i < n && WgslFrontend.isDigit((u8) src[i])) {
-                        StringBuilder.appendChar(sb, src[i]);
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        String.appendChar(sb, src[i]);
+                        i = i + 1;
+                        col = col + 1;
                     }
                     if (i < n && (u8) src[i] == (u8) '.') {
                         isFloat = true;
-                        StringBuilder.appendChar(sb, src[i]);
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        String.appendChar(sb, src[i]);
+                        i = i + 1;
+                        col = col + 1;
                         while (i < n && WgslFrontend.isDigit((u8) src[i])) {
-                            StringBuilder.appendChar(sb, src[i]);
-                            i = i + (bytes) 1;
-                            col = col + (u32) 1;
+                            String.appendChar(sb, src[i]);
+                            i = i + 1;
+                            col = col + 1;
                         }
                     }
                     if (i < n && ((u8) src[i] == (u8) 'e' || (u8) src[i] == (u8) 'E')) {
                         isFloat = true;
-                        StringBuilder.appendChar(sb, src[i]);
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        String.appendChar(sb, src[i]);
+                        i = i + 1;
+                        col = col + 1;
                         if (i < n && ((u8) src[i] == (u8) '+' || (u8) src[i] == (u8) '-')) {
-                            StringBuilder.appendChar(sb, src[i]);
-                            i = i + (bytes) 1;
-                            col = col + (u32) 1;
+                            String.appendChar(sb, src[i]);
+                            i = i + 1;
+                            col = col + 1;
                         }
                         while (i < n && WgslFrontend.isDigit((u8) src[i])) {
-                            StringBuilder.appendChar(sb, src[i]);
-                            i = i + (bytes) 1;
-                            col = col + (u32) 1;
+                            String.appendChar(sb, src[i]);
+                            i = i + 1;
+                            col = col + 1;
                         }
                     }
                 }
@@ -397,100 +396,100 @@ class WgslFrontend {
                     u8 suf = (u8) src[i];
                     if (suf == (u8) 'u') {
                         isUint = true;
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        i = i + 1;
+                        col = col + 1;
                     } else if (suf == (u8) 'i') {
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        i = i + 1;
+                        col = col + 1;
                     } else if (suf == (u8) 'f' || suf == (u8) 'h') {
                         isFloat = true;
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        i = i + 1;
+                        col = col + 1;
                     }
                 }
                 u32 numKind = isFloat ? TK_FLOAT : (isUint ? TK_UINT : TK_INT);
-                WgslFrontend.pushTok(self, numKind, StringBuilder.toString(sb), line, startCol);
+                WgslFrontend.pushTok(self, numKind, sb, line, startCol);
                 deconstruct(sb);
                 continue;
             }
 
-            u8 nextCh = (i + (bytes) 1 < n) ? (u8) src[i + (bytes) 1] : (u8) 0;
+            u8 nextCh = (i + 1 < n) ? (u8) src[i + 1] : 0;
             if (ch == (u8) '-' && nextCh == (u8) '>') {
                 WgslFrontend.pushTok(self, TK_ARROW, "arrow", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '=' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_EQEQ, "==", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '!' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_BANGEQ, "!=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '<' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_LTEQ, "<=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '>' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_GTEQ, ">=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '&' && nextCh == (u8) '&') {
                 WgslFrontend.pushTok(self, TK_AMPAMP, "&&", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '|' && nextCh == (u8) '|') {
                 WgslFrontend.pushTok(self, TK_PIPEPIPE, "||", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '<' && nextCh == (u8) '<') {
                 WgslFrontend.pushTok(self, TK_LTLT, "<<", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '>' && nextCh == (u8) '>') {
                 WgslFrontend.pushTok(self, TK_GTGT, ">>", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '+' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_PLUSEQ, "+=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '-' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_MINUSEQ, "-=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '*' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_STAREQ, "*=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
             if (ch == (u8) '/' && nextCh == (u8) '=') {
                 WgslFrontend.pushTok(self, TK_SLASHEQ, "/=", line, startCol);
-                i = i + (bytes) 2;
-                col = col + (u32) 2;
+                i = i + 2;
+                col = col + 2;
                 continue;
             }
 
@@ -544,12 +543,12 @@ class WgslFrontend {
                 WgslFrontend.pushTok(self, TK_TILDE, "~", line, startCol);
             } else {
                 WgslFrontend.pushTok(self, TK_EOF, "", line, startCol);
-                self.pos = self.tokLen - (u32) 1;
+                self.pos = self.tokLen - 1;
                 WgslFrontend.fail(self, "unexpected character in WGSL source");
                 return;
             }
-            i = i + (bytes) 1;
-            col = col + (u32) 1;
+            i = i + 1;
+            col = col + 1;
         }
         WgslFrontend.pushTok(self, TK_EOF, "", line, col);
     }
@@ -574,7 +573,7 @@ class WgslFrontend {
 
     private bool matchKind(self, u32 kind) {
         if (WgslFrontend.peekKind(self) == kind) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             return true;
         }
         return false;
@@ -592,42 +591,42 @@ class WgslFrontend {
             return "";
         }
         string t = self.tokText[self.pos];
-        self.pos = self.pos + (u32) 1;
+        self.pos = self.pos + 1;
         return t;
     }
 
     private i64 parseIntText(string text) {
         bytes n = text.len;
-        if (n == (bytes) 0) {
-            return (i64) 0;
+        if (n == 0) {
+            return 0;
         }
-        if (text.len > (bytes) 2 && (u8) text[0] == (u8) '0' &&
+        if (text.len > 2 && (u8) text[0] == (u8) '0' &&
             ((u8) text[1] == (u8) 'x' || (u8) text[1] == (u8) 'X')) {
-            i64 hv = (i64) 0;
-            bytes k = (bytes) 2;
+            i64 hv = 0;
+            bytes k = 2;
             while (k < n) {
                 u8 c = (u8) text[k];
-                i64 d = (i64) 0;
+                i64 d = 0;
                 if (c >= (u8) '0' && c <= (u8) '9') {
                     d = (i64) (c - (u8) '0');
                 } else if (c >= (u8) 'a' && c <= (u8) 'f') {
-                    d = (i64) 10 + (i64) (c - (u8) 'a');
+                    d = 10 + (i64) (c - (u8) 'a');
                 } else if (c >= (u8) 'A' && c <= (u8) 'F') {
-                    d = (i64) 10 + (i64) (c - (u8) 'A');
+                    d = 10 + (i64) (c - (u8) 'A');
                 }
-                hv = hv * (i64) 16 + d;
-                k = k + (bytes) 1;
+                hv = hv * 16 + d;
+                k = k + 1;
             }
             return hv;
         }
-        i64 v = (i64) 0;
-        bytes i = (bytes) 0;
+        i64 v = 0;
+        bytes i = 0;
         while (i < n) {
             u8 c = (u8) text[i];
             if (c >= (u8) '0' && c <= (u8) '9') {
-                v = v * (i64) 10 + (i64) (c - (u8) '0');
+                v = v * 10 + (i64) (c - (u8) '0');
             }
-            i = i + (bytes) 1;
+            i = i + 1;
         }
         return v;
     }
@@ -636,10 +635,10 @@ class WgslFrontend {
         u32 k = WgslFrontend.peekKind(self);
         if (k != TK_INT && k != TK_UINT) {
             WgslFrontend.fail(self, msg);
-            return (u32) 0;
+            return 0;
         }
         string t = self.tokText[self.pos];
-        self.pos = self.pos + (u32) 1;
+        self.pos = self.pos + 1;
         return (u32) WgslFrontend.parseIntText(t);
     }
 
@@ -699,61 +698,61 @@ class WgslFrontend {
         }
         if (String.equals(name, "vec2f")) {
             u32 f = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
-            return ShaderModule.internVec(self.mod, f, (u32) 2, "vec2f");
+            return ShaderModule.internVec(self.mod, f, 2, "vec2f");
         }
         if (String.equals(name, "vec3f")) {
             u32 f = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
-            return ShaderModule.internVec(self.mod, f, (u32) 3, "vec3f");
+            return ShaderModule.internVec(self.mod, f, 3, "vec3f");
         }
         if (String.equals(name, "vec4f")) {
             u32 f = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
-            return ShaderModule.internVec(self.mod, f, (u32) 4, "vec4f");
+            return ShaderModule.internVec(self.mod, f, 4, "vec4f");
         }
         if (String.equals(name, "vec2u")) {
             u32 u = ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32");
-            return ShaderModule.internVec(self.mod, u, (u32) 2, "vec2u");
+            return ShaderModule.internVec(self.mod, u, 2, "vec2u");
         }
         if (String.equals(name, "vec3u")) {
             u32 u = ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32");
-            return ShaderModule.internVec(self.mod, u, (u32) 3, "vec3u");
+            return ShaderModule.internVec(self.mod, u, 3, "vec3u");
         }
         if (String.equals(name, "vec4u")) {
             u32 u = ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32");
-            return ShaderModule.internVec(self.mod, u, (u32) 4, "vec4u");
+            return ShaderModule.internVec(self.mod, u, 4, "vec4u");
         }
         if (String.equals(name, "vec2i")) {
             u32 iv = ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32");
-            return ShaderModule.internVec(self.mod, iv, (u32) 2, "vec2i");
+            return ShaderModule.internVec(self.mod, iv, 2, "vec2i");
         }
         if (String.equals(name, "vec3i")) {
             u32 iv = ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32");
-            return ShaderModule.internVec(self.mod, iv, (u32) 3, "vec3i");
+            return ShaderModule.internVec(self.mod, iv, 3, "vec3i");
         }
         if (String.equals(name, "vec4i")) {
             u32 iv = ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32");
-            return ShaderModule.internVec(self.mod, iv, (u32) 4, "vec4i");
+            return ShaderModule.internVec(self.mod, iv, 4, "vec4i");
         }
         if (String.equals(name, "mat2x2f")) {
             u32 f = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
-            return ShaderModule.internMat(self.mod, f, (u32) 2, (u32) 2, "mat2x2f");
+            return ShaderModule.internMat(self.mod, f, 2, 2, "mat2x2f");
         }
         if (String.equals(name, "mat3x3f")) {
             u32 f = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
-            return ShaderModule.internMat(self.mod, f, (u32) 3, (u32) 3, "mat3x3f");
+            return ShaderModule.internMat(self.mod, f, 3, 3, "mat3x3f");
         }
         if (String.equals(name, "mat4x4f")) {
             u32 f = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
-            return ShaderModule.internMat(self.mod, f, (u32) 4, (u32) 4, "mat4x4f");
+            return ShaderModule.internMat(self.mod, f, 4, 4, "mat4x4f");
         }
         if (String.equals(name, "vec2") || String.equals(name, "vec3") || String.equals(name, "vec4")) {
-            u32 w = String.equals(name, "vec2") ? (u32) 2 : (String.equals(name, "vec3") ? (u32) 3 : (u32) 4);
+            u32 w = String.equals(name, "vec2") ? 2 : (String.equals(name, "vec3") ? 3 : 4);
             WgslFrontend.expectKind(self, TK_LT, "expected '<' after vec type");
             u32 elem = WgslFrontend.parseType(self);
             WgslFrontend.expectKind(self, TK_GT, "expected '>' after vec element type");
             return ShaderModule.internVec(self.mod, elem, w, name);
         }
         if (String.equals(name, "mat2x2") || String.equals(name, "mat3x3") || String.equals(name, "mat4x4")) {
-            u32 d = String.equals(name, "mat2x2") ? (u32) 2 : (String.equals(name, "mat3x3") ? (u32) 3 : (u32) 4);
+            u32 d = String.equals(name, "mat2x2") ? 2 : (String.equals(name, "mat3x3") ? 3 : 4);
             WgslFrontend.expectKind(self, TK_LT, "expected '<' after mat type");
             u32 elem = WgslFrontend.parseType(self);
             WgslFrontend.expectKind(self, TK_GT, "expected '>' after mat element type");
@@ -762,7 +761,7 @@ class WgslFrontend {
         if (String.equals(name, "array")) {
             WgslFrontend.expectKind(self, TK_LT, "expected '<' after array");
             u32 elem = WgslFrontend.parseType(self);
-            u32 arrLen = (u32) 0;
+            u32 arrLen = 0;
             if (WgslFrontend.matchKind(self, TK_COMMA)) {
                 arrLen = WgslFrontend.parseU32Lit(self, "expected array length integer");
             }
@@ -806,33 +805,33 @@ class WgslFrontend {
         u32 k = WgslFrontend.peekKind(self);
         if (k == TK_INT) {
             string txt = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             return ShaderModule.addExpr(
                 self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID,
-                ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0,
+                ShaderModule.OP_NONE, 0, 0, 0, 0,
                 WgslFrontend.parseIntText(txt), txt
             );
         }
         if (k == TK_UINT) {
             string txt = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             return ShaderModule.addExpr(
                 self.mod, ShaderModule.EXPR_UINT_LIT, ShaderModule.INVALID_ID,
-                ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0,
+                ShaderModule.OP_NONE, 0, 0, 0, 0,
                 WgslFrontend.parseIntText(txt), txt
             );
         }
         if (k == TK_FLOAT) {
             string txt = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             return ShaderModule.addExpr(
                 self.mod, ShaderModule.EXPR_FLOAT_LIT, ShaderModule.INVALID_ID,
-                ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0,
-                (i64) 0, txt
+                ShaderModule.OP_NONE, 0, 0, 0, 0,
+                0, txt
             );
         }
         if (k == TK_LPAREN) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 inner = WgslFrontend.parseExpr(self);
             WgslFrontend.expectKind(self, TK_RPAREN, "expected ')' after parenthesized expression");
             return inner;
@@ -840,11 +839,11 @@ class WgslFrontend {
         if (k == TK_IDENT) {
             string name = self.tokText[self.pos];
             if (String.equals(name, "true") || String.equals(name, "false")) {
-                self.pos = self.pos + (u32) 1;
-                i64 bv = String.equals(name, "true") ? (i64) 1 : (i64) 0;
+                self.pos = self.pos + 1;
+                i64 bv = String.equals(name, "true") ? 1 : 0;
                 return ShaderModule.addExpr(
                     self.mod, ShaderModule.EXPR_BOOL_LIT, ShaderModule.INVALID_ID,
-                    ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0,
+                    ShaderModule.OP_NONE, 0, 0, 0, 0,
                     bv, name
                 );
             }
@@ -855,14 +854,14 @@ class WgslFrontend {
                 u32 savedPos = self.pos;
                 u32 tyIdx = WgslFrontend.parseType(self);
                 if (self.ok && WgslFrontend.matchKind(self, TK_LPAREN)) {
-                    array<u32> localArgs = Array((bytes) 16);
-                    u32 localCount = (u32) 0;
+                    array<u32> localArgs = Array(16);
+                    u32 localCount = 0;
                     if (WgslFrontend.peekKind(self) != TK_RPAREN) {
                         while (self.ok) {
                             u32 argE = WgslFrontend.parseExpr(self);
-                            if (localCount < (u32) 16) {
+                            if (localCount < 16) {
                                 localArgs[localCount] = argE;
-                                localCount = localCount + (u32) 1;
+                                localCount = localCount + 1;
                             }
                             if (!WgslFrontend.matchKind(self, TK_COMMA)) {
                                 break;
@@ -878,14 +877,14 @@ class WgslFrontend {
                     if (argLimit > localArgs.len) {
                         argLimit = localArgs.len;
                     }
-                    for (bytes ai = (bytes) 0; ai < argLimit; ai = ai + (bytes) 1) {
+                    for (bytes ai = 0; ai < argLimit; ai = ai + 1) {
                         ShaderModule.addExprArg(self.mod, localArgs[ai]);
                     }
                     deconstruct(localArgs);
                     return ShaderModule.addExpr(
                         self.mod, ShaderModule.EXPR_CONSTRUCT, tyIdx,
-                        ShaderModule.OP_NONE, tyIdx, (u32) 0, argStart, localCount,
-                        (i64) 0, name
+                        ShaderModule.OP_NONE, tyIdx, 0, argStart, localCount,
+                        0, name
                     );
                 }
                 self.pos = savedPos;
@@ -893,16 +892,16 @@ class WgslFrontend {
                 self.errMsg = "";
             }
 
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             if (WgslFrontend.matchKind(self, TK_LPAREN)) {
-                array<u32> localArgs = Array((bytes) 16);
-                u32 localCount = (u32) 0;
+                array<u32> localArgs = Array(16);
+                u32 localCount = 0;
                 if (WgslFrontend.peekKind(self) != TK_RPAREN) {
                     while (self.ok) {
                         u32 argE = WgslFrontend.parseExpr(self);
-                        if (localCount < (u32) 16) {
+                        if (localCount < 16) {
                             localArgs[localCount] = argE;
-                            localCount = localCount + (u32) 1;
+                            localCount = localCount + 1;
                         }
                         if (!WgslFrontend.matchKind(self, TK_COMMA)) {
                             break;
@@ -918,20 +917,20 @@ class WgslFrontend {
                 if (argLimit > localArgs.len) {
                     argLimit = localArgs.len;
                 }
-                for (bytes ai = (bytes) 0; ai < argLimit; ai = ai + (bytes) 1) {
+                for (bytes ai = 0; ai < argLimit; ai = ai + 1) {
                     ShaderModule.addExprArg(self.mod, localArgs[ai]);
                 }
                 deconstruct(localArgs);
                 return ShaderModule.addExpr(
                     self.mod, ShaderModule.EXPR_CALL, ShaderModule.INVALID_ID,
-                    ShaderModule.OP_NONE, (u32) 0, (u32) 0, argStart, localCount,
-                    (i64) 0, name
+                    ShaderModule.OP_NONE, 0, 0, argStart, localCount,
+                    0, name
                 );
             }
             return ShaderModule.addExpr(
                 self.mod, ShaderModule.EXPR_IDENT, ShaderModule.INVALID_ID,
-                ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0,
-                (i64) 0, name
+                ShaderModule.OP_NONE, 0, 0, 0, 0,
+                0, name
             );
         }
         WgslFrontend.fail(self, "expected WGSL expression");
@@ -946,15 +945,15 @@ class WgslFrontend {
                 WgslFrontend.expectKind(self, TK_RBRACK, "expected ']' after index expression");
                 expr = ShaderModule.addExpr(
                     self.mod, ShaderModule.EXPR_INDEX, ShaderModule.INVALID_ID,
-                    ShaderModule.OP_NONE, expr, idxExpr, (u32) 0, (u32) 0,
-                    (i64) 0, ""
+                    ShaderModule.OP_NONE, expr, idxExpr, 0, 0,
+                    0, ""
                 );
             } else if (WgslFrontend.matchKind(self, TK_DOT)) {
                 string member = WgslFrontend.expectIdent(self, "expected member or swizzle name after '.'");
                 expr = ShaderModule.addExpr(
                     self.mod, ShaderModule.EXPR_MEMBER, ShaderModule.INVALID_ID,
-                    ShaderModule.OP_NONE, expr, (u32) 0, (u32) 0, (u32) 0,
-                    (i64) 0, member
+                    ShaderModule.OP_NONE, expr, 0, 0, 0,
+                    0, member
                 );
             } else {
                 break;
@@ -966,34 +965,34 @@ class WgslFrontend {
     private u32 parseUnaryExpr(self) {
         u32 k = WgslFrontend.peekKind(self);
         if (k == TK_MINUS || k == TK_BANG || k == TK_TILDE) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 op = (k == TK_MINUS) ? ShaderModule.OP_NEG :
                      ((k == TK_BANG) ? ShaderModule.OP_NOT : ShaderModule.OP_BNOT);
             u32 sub = WgslFrontend.parseUnaryExpr(self);
             return ShaderModule.addExpr(
                 self.mod, ShaderModule.EXPR_UNARY, ShaderModule.INVALID_ID,
-                op, sub, (u32) 0, (u32) 0, (u32) 0, (i64) 0, ""
+                op, sub, 0, 0, 0, 0, ""
             );
         }
         if (k == TK_AMP) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             return WgslFrontend.parseUnaryExpr(self);
         }
         return WgslFrontend.parsePostfixExpr(self);
     }
 
     private u32 binaryPrecedence(u32 tokKind) {
-        if (tokKind == TK_PIPEPIPE) { return (u32) 1; }
-        if (tokKind == TK_AMPAMP) { return (u32) 2; }
-        if (tokKind == TK_PIPE) { return (u32) 3; }
-        if (tokKind == TK_CARET) { return (u32) 4; }
-        if (tokKind == TK_AMP) { return (u32) 5; }
-        if (tokKind == TK_EQEQ || tokKind == TK_BANGEQ) { return (u32) 6; }
-        if (tokKind == TK_LT || tokKind == TK_LTEQ || tokKind == TK_GT || tokKind == TK_GTEQ) { return (u32) 7; }
-        if (tokKind == TK_LTLT || tokKind == TK_GTGT) { return (u32) 8; }
-        if (tokKind == TK_PLUS || tokKind == TK_MINUS) { return (u32) 9; }
-        if (tokKind == TK_STAR || tokKind == TK_SLASH || tokKind == TK_PERCENT) { return (u32) 10; }
-        return (u32) 0;
+        if (tokKind == TK_PIPEPIPE) { return 1; }
+        if (tokKind == TK_AMPAMP) { return 2; }
+        if (tokKind == TK_PIPE) { return 3; }
+        if (tokKind == TK_CARET) { return 4; }
+        if (tokKind == TK_AMP) { return 5; }
+        if (tokKind == TK_EQEQ || tokKind == TK_BANGEQ) { return 6; }
+        if (tokKind == TK_LT || tokKind == TK_LTEQ || tokKind == TK_GT || tokKind == TK_GTEQ) { return 7; }
+        if (tokKind == TK_LTLT || tokKind == TK_GTGT) { return 8; }
+        if (tokKind == TK_PLUS || tokKind == TK_MINUS) { return 9; }
+        if (tokKind == TK_STAR || tokKind == TK_SLASH || tokKind == TK_PERCENT) { return 10; }
+        return 0;
     }
 
     private u32 mapBinaryOp(u32 tokKind) {
@@ -1023,10 +1022,10 @@ class WgslFrontend {
         while (self.ok) {
             u32 tokK = WgslFrontend.peekKind(self);
             u32 prec = WgslFrontend.binaryPrecedence(tokK);
-            if (prec == (u32) 0 || prec < minPrec) {
+            if (prec == 0 || prec < minPrec) {
                 break;
             }
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 rhs = WgslFrontend.parseUnaryExpr(self);
             while (self.ok) {
                 u32 nextPrec = WgslFrontend.binaryPrecedence(WgslFrontend.peekKind(self));
@@ -1038,8 +1037,8 @@ class WgslFrontend {
             }
             cur = ShaderModule.addExpr(
                 self.mod, ShaderModule.EXPR_BINARY, ShaderModule.INVALID_ID,
-                WgslFrontend.mapBinaryOp(tokK), cur, rhs, (u32) 0, (u32) 0,
-                (i64) 0, ""
+                WgslFrontend.mapBinaryOp(tokK), cur, rhs, 0, 0,
+                0, ""
             );
         }
         return cur;
@@ -1047,19 +1046,19 @@ class WgslFrontend {
 
     private u32 parseExpr(self) {
         u32 lhs = WgslFrontend.parseUnaryExpr(self);
-        return WgslFrontend.parseBinaryRhs(self, lhs, (u32) 1);
+        return WgslFrontend.parseBinaryRhs(self, lhs, 1);
     }
 
     private u32 parseBlock(self) {
         WgslFrontend.expectKind(self, TK_LBRACE, "expected '{' to start block");
-        array<u32> localStmts = Array((bytes) 256);
-        u32 count = (u32) 0;
+        array<u32> localStmts = Array(256);
+        u32 count = 0;
         while (self.ok && WgslFrontend.peekKind(self) != TK_RBRACE && WgslFrontend.peekKind(self) != TK_EOF) {
             u32 st = WgslFrontend.parseStmt(self);
             if (st != ShaderModule.INVALID_ID) {
                 if ((bytes) count < localStmts.len) {
                     localStmts[count] = st;
-                    count = count + (u32) 1;
+                    count = count + 1;
                 }
             }
         }
@@ -1069,7 +1068,7 @@ class WgslFrontend {
         if (lim > localStmts.len) {
             lim = localStmts.len;
         }
-        for (bytes i = (bytes) 0; i < lim; i = i + (bytes) 1) {
+        for (bytes i = 0; i < lim; i = i + 1) {
             ShaderModule.addStmtChild(self.mod, localStmts[i]);
         }
         deconstruct(localStmts);
@@ -1083,7 +1082,7 @@ class WgslFrontend {
     private u32 parseSimpleStmt(self) {
         if (WgslFrontend.checkKw(self, "let") || WgslFrontend.checkKw(self, "const") || WgslFrontend.checkKw(self, "var")) {
             bool isVar = WgslFrontend.checkKw(self, "var");
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             string vname = WgslFrontend.expectIdent(self, "expected local variable name");
             u32 tyIdx = ShaderModule.INVALID_ID;
             if (WgslFrontend.matchKind(self, TK_COLON)) {
@@ -1096,13 +1095,13 @@ class WgslFrontend {
             return ShaderModule.addStmt(
                 self.mod, isVar ? ShaderModule.STMT_VAR : ShaderModule.STMT_LET,
                 vname, tyIdx, ShaderModule.OP_NONE, initExpr, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
+                0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
             );
         }
         u32 lhs = WgslFrontend.parseExpr(self);
         u32 k = WgslFrontend.peekKind(self);
         if (k == TK_EQ || k == TK_PLUSEQ || k == TK_MINUSEQ || k == TK_STAREQ || k == TK_SLASHEQ) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 op = ShaderModule.OP_NONE;
             if (k == TK_PLUSEQ) {
                 op = ShaderModule.OP_ADD;
@@ -1116,13 +1115,13 @@ class WgslFrontend {
             u32 rhs = WgslFrontend.parseExpr(self);
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID,
-                op, lhs, rhs, (u32) 0, (u32) 0,
+                op, lhs, rhs, 0, 0,
                 ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
             );
         }
         return ShaderModule.addStmt(
             self.mod, ShaderModule.STMT_EXPR, "", ShaderModule.INVALID_ID,
-            ShaderModule.OP_NONE, lhs, ShaderModule.INVALID_ID, (u32) 0, (u32) 0,
+            ShaderModule.OP_NONE, lhs, ShaderModule.INVALID_ID, 0, 0,
             ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
         );
     }
@@ -1132,7 +1131,7 @@ class WgslFrontend {
             return WgslFrontend.parseBlock(self);
         }
         if (WgslFrontend.checkKw(self, "return")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 val = ShaderModule.INVALID_ID;
             if (WgslFrontend.peekKind(self) != TK_SEMI) {
                 val = WgslFrontend.parseExpr(self);
@@ -1140,49 +1139,49 @@ class WgslFrontend {
             WgslFrontend.expectKind(self, TK_SEMI, "expected ';' after return");
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_RETURN, "", ShaderModule.INVALID_ID,
-                ShaderModule.OP_NONE, val, ShaderModule.INVALID_ID, (u32) 0, (u32) 0,
+                ShaderModule.OP_NONE, val, ShaderModule.INVALID_ID, 0, 0,
                 ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
             );
         }
         if (WgslFrontend.checkKw(self, "break")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             WgslFrontend.expectKind(self, TK_SEMI, "expected ';' after break");
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_BREAK, "", ShaderModule.INVALID_ID,
                 ShaderModule.OP_NONE, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
+                0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
             );
         }
         if (WgslFrontend.checkKw(self, "continue")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             WgslFrontend.expectKind(self, TK_SEMI, "expected ';' after continue");
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_CONTINUE, "", ShaderModule.INVALID_ID,
                 ShaderModule.OP_NONE, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
+                0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
             );
         }
         if (WgslFrontend.checkKw(self, "workgroupBarrier") || WgslFrontend.checkKw(self, "storageBarrier")) {
             u32 bKind = WgslFrontend.checkKw(self, "workgroupBarrier")
                 ? ShaderModule.BARRIER_WORKGROUP
                 : ShaderModule.BARRIER_STORAGE;
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             WgslFrontend.expectKind(self, TK_LPAREN, "expected '(' after barrier");
             WgslFrontend.expectKind(self, TK_RPAREN, "expected ')' after barrier");
             WgslFrontend.expectKind(self, TK_SEMI, "expected ';' after barrier");
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_BARRIER, "", ShaderModule.INVALID_ID,
                 bKind, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
+                0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID
             );
         }
         if (WgslFrontend.checkKw(self, "if")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 cond = WgslFrontend.parseExpr(self);
             u32 thenBlock = WgslFrontend.parseBlock(self);
             u32 elseBranch = ShaderModule.INVALID_ID;
             if (WgslFrontend.checkKw(self, "else")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 if (WgslFrontend.checkKw(self, "if")) {
                     elseBranch = WgslFrontend.parseStmt(self);
                 } else {
@@ -1192,21 +1191,21 @@ class WgslFrontend {
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_IF, "", ShaderModule.INVALID_ID,
                 ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, thenBlock, elseBranch
+                0, 0, thenBlock, elseBranch
             );
         }
         if (WgslFrontend.checkKw(self, "while")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 cond = WgslFrontend.parseExpr(self);
             u32 body = WgslFrontend.parseBlock(self);
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_WHILE, "", ShaderModule.INVALID_ID,
                 ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, body, ShaderModule.INVALID_ID
+                0, 0, body, ShaderModule.INVALID_ID
             );
         }
         if (WgslFrontend.checkKw(self, "for")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             WgslFrontend.expectKind(self, TK_LPAREN, "expected '(' after for");
             u32 initStmt = ShaderModule.INVALID_ID;
             if (WgslFrontend.peekKind(self) != TK_SEMI) {
@@ -1227,7 +1226,7 @@ class WgslFrontend {
             return ShaderModule.addStmt(
                 self.mod, ShaderModule.STMT_FOR, "", initStmt,
                 ShaderModule.OP_NONE, condExpr, ShaderModule.INVALID_ID,
-                (u32) 0, (u32) 0, body, stepStmt
+                0, 0, body, stepStmt
             );
         }
         u32 st = WgslFrontend.parseSimpleStmt(self);
@@ -1236,11 +1235,11 @@ class WgslFrontend {
     }
 
     private fn parseStructDecl(self) {
-        self.pos = self.pos + (u32) 1;
+        self.pos = self.pos + 1;
         string name = WgslFrontend.expectIdent(self, "expected struct name");
         WgslFrontend.expectKind(self, TK_LBRACE, "expected '{' after struct name");
         u32 fieldStart = self.mod.sfLen;
-        u32 fieldCount = (u32) 0;
+        u32 fieldCount = 0;
         while (self.ok && WgslFrontend.peekKind(self) != TK_RBRACE && WgslFrontend.peekKind(self) != TK_EOF) {
             u32 fBuiltin = ShaderModule.BUILTIN_NONE;
             u32 fLoc = ShaderModule.INVALID_ID;
@@ -1254,7 +1253,7 @@ class WgslFrontend {
                         fLoc = WgslFrontend.parseU32Lit(self, "expected location index");
                     } else {
                         while (self.ok && WgslFrontend.peekKind(self) != TK_RPAREN && WgslFrontend.peekKind(self) != TK_EOF) {
-                            self.pos = self.pos + (u32) 1;
+                            self.pos = self.pos + 1;
                         }
                     }
                     WgslFrontend.expectKind(self, TK_RPAREN, "expected ')' after field attribute");
@@ -1264,7 +1263,7 @@ class WgslFrontend {
             WgslFrontend.expectKind(self, TK_COLON, "expected ':' after struct field name");
             u32 ftype = WgslFrontend.parseType(self);
             ShaderModule.addStructField(self.mod, fname, ftype, fBuiltin, fLoc);
-            fieldCount = fieldCount + (u32) 1;
+            fieldCount = fieldCount + 1;
             WgslFrontend.matchKind(self, TK_COMMA);
         }
         WgslFrontend.expectKind(self, TK_RBRACE, "expected '}' after struct fields");
@@ -1277,9 +1276,9 @@ class WgslFrontend {
             u32 stage = ShaderModule.STAGE_NONE;
             u32 group = ShaderModule.INVALID_ID;
             u32 slot = ShaderModule.INVALID_ID;
-            u32 wgX = (u32) 0;
-            u32 wgY = (u32) 0;
-            u32 wgZ = (u32) 0;
+            u32 wgX = 0;
+            u32 wgY = 0;
+            u32 wgZ = 0;
 
             while (WgslFrontend.matchKind(self, TK_AT)) {
                 string aname = WgslFrontend.expectIdent(self, "expected attribute name after '@'");
@@ -1300,8 +1299,8 @@ class WgslFrontend {
                 } else if (String.equals(aname, "workgroup_size")) {
                     WgslFrontend.expectKind(self, TK_LPAREN, "expected '(' after @workgroup_size");
                     wgX = WgslFrontend.parseU32Lit(self, "expected workgroup_size X");
-                    wgY = (u32) 1;
-                    wgZ = (u32) 1;
+                    wgY = 1;
+                    wgZ = 1;
                     if (WgslFrontend.matchKind(self, TK_COMMA)) {
                         wgY = WgslFrontend.parseU32Lit(self, "expected workgroup_size Y");
                         if (WgslFrontend.matchKind(self, TK_COMMA)) {
@@ -1311,7 +1310,7 @@ class WgslFrontend {
                     WgslFrontend.expectKind(self, TK_RPAREN, "expected ')' after @workgroup_size");
                 } else if (WgslFrontend.matchKind(self, TK_LPAREN)) {
                     while (self.ok && WgslFrontend.peekKind(self) != TK_RPAREN && WgslFrontend.peekKind(self) != TK_EOF) {
-                        self.pos = self.pos + (u32) 1;
+                        self.pos = self.pos + 1;
                     }
                     WgslFrontend.expectKind(self, TK_RPAREN, "expected ')' after attribute");
                 }
@@ -1322,7 +1321,7 @@ class WgslFrontend {
                 continue;
             }
             if (WgslFrontend.checkKw(self, "alias")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 string aname = WgslFrontend.expectIdent(self, "expected alias name");
                 WgslFrontend.expectKind(self, TK_EQ, "expected '=' in alias");
                 u32 ty = WgslFrontend.parseType(self);
@@ -1331,7 +1330,7 @@ class WgslFrontend {
                 continue;
             }
             if (WgslFrontend.checkKw(self, "const")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 string cname = WgslFrontend.expectIdent(self, "expected const name");
                 u32 ctype = ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32");
                 if (WgslFrontend.matchKind(self, TK_COLON)) {
@@ -1342,12 +1341,12 @@ class WgslFrontend {
                 WgslFrontend.expectKind(self, TK_SEMI, "expected ';' after const declaration");
                 ShaderModule.addBinding(
                     self.mod, cname, ctype, ShaderType.SPACE_PRIVATE,
-                    ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, initE, (u32) 1
+                    ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, initE, 1
                 );
                 continue;
             }
             if (WgslFrontend.checkKw(self, "var")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 u32 space = ShaderType.SPACE_HANDLE;
                 if (WgslFrontend.matchKind(self, TK_LT)) {
                     string sp = WgslFrontend.expectIdent(self, "expected address space");
@@ -1376,15 +1375,15 @@ class WgslFrontend {
                     initE = WgslFrontend.parseExpr(self);
                 }
                 WgslFrontend.expectKind(self, TK_SEMI, "expected ';' after global var");
-                ShaderModule.addBinding(self.mod, vname, vtype, space, group, slot, initE, (u32) 0);
+                ShaderModule.addBinding(self.mod, vname, vtype, space, group, slot, initE, 0);
                 continue;
             }
             if (WgslFrontend.checkKw(self, "fn")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 string fname = WgslFrontend.expectIdent(self, "expected function name");
                 WgslFrontend.expectKind(self, TK_LPAREN, "expected '(' after function name");
                 u32 paramStart = self.mod.paramLen;
-                u32 paramCount = (u32) 0;
+                u32 paramCount = 0;
                 while (self.ok && WgslFrontend.peekKind(self) != TK_RPAREN && WgslFrontend.peekKind(self) != TK_EOF) {
                     u32 pBuiltin = ShaderModule.BUILTIN_NONE;
                     u32 pLoc = ShaderModule.INVALID_ID;
@@ -1403,7 +1402,7 @@ class WgslFrontend {
                     WgslFrontend.expectKind(self, TK_COLON, "expected ':' after parameter name");
                     u32 ptype = WgslFrontend.parseType(self);
                     ShaderModule.addParam(self.mod, pname, ptype, pBuiltin, pLoc);
-                    paramCount = paramCount + (u32) 1;
+                    paramCount = paramCount + 1;
                     if (!WgslFrontend.matchKind(self, TK_COMMA)) {
                         break;
                     }
@@ -1446,7 +1445,7 @@ class WgslFrontend {
      */
     WgslFrontend parse(string source, string moduleName) {
         WgslFrontend fe = WgslFrontend(moduleName);
-        if (source.len == (bytes) 0) {
+        if (source.len == 0) {
             WgslFrontend.fail(fe, "empty WGSL source");
             return fe;
         }

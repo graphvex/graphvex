@@ -19,7 +19,6 @@
 #package vex.graphics.shader
 
 #import vex.lang.String
-#import vex.re.StringBuilder
 #import vex.graphics.shader.ShaderType
 #import vex.graphics.shader.ShaderModule
 
@@ -80,46 +79,46 @@
  * @see vex.graphics.shader.ShaderCompiler
  */
 class GlslFrontend {
-    #final u32 TK_EOF = (u32) 0;
-    #final u32 TK_IDENT = (u32) 1;
-    #final u32 TK_INT = (u32) 2;
-    #final u32 TK_UINT = (u32) 3;
-    #final u32 TK_FLOAT = (u32) 4;
-    #final u32 TK_LPAREN = (u32) 5;
-    #final u32 TK_RPAREN = (u32) 6;
-    #final u32 TK_LBRACE = (u32) 7;
-    #final u32 TK_RBRACE = (u32) 8;
-    #final u32 TK_LBRACK = (u32) 9;
-    #final u32 TK_RBRACK = (u32) 10;
-    #final u32 TK_COMMA = (u32) 11;
-    #final u32 TK_SEMI = (u32) 12;
-    #final u32 TK_DOT = (u32) 13;
-    #final u32 TK_EQ = (u32) 14;
-    #final u32 TK_PLUS = (u32) 15;
-    #final u32 TK_MINUS = (u32) 16;
-    #final u32 TK_STAR = (u32) 17;
-    #final u32 TK_SLASH = (u32) 18;
-    #final u32 TK_PERCENT = (u32) 19;
-    #final u32 TK_AMP = (u32) 20;
-    #final u32 TK_PIPE = (u32) 21;
-    #final u32 TK_CARET = (u32) 22;
-    #final u32 TK_BANG = (u32) 23;
-    #final u32 TK_TILDE = (u32) 24;
-    #final u32 TK_LT = (u32) 25;
-    #final u32 TK_GT = (u32) 26;
-    #final u32 TK_EQEQ = (u32) 27;
-    #final u32 TK_BANGEQ = (u32) 28;
-    #final u32 TK_LTEQ = (u32) 29;
-    #final u32 TK_GTEQ = (u32) 30;
-    #final u32 TK_AMPAMP = (u32) 31;
-    #final u32 TK_PIPEPIPE = (u32) 32;
-    #final u32 TK_LTLT = (u32) 33;
-    #final u32 TK_GTGT = (u32) 34;
-    #final u32 TK_PLUSEQ = (u32) 35;
-    #final u32 TK_MINUSEQ = (u32) 36;
-    #final u32 TK_STAREQ = (u32) 37;
-    #final u32 TK_SLASHEQ = (u32) 38;
-    #final u32 TK_PLUSPLUS = (u32) 39;
+    #final u32 TK_EOF = 0;
+    #final u32 TK_IDENT = 1;
+    #final u32 TK_INT = 2;
+    #final u32 TK_UINT = 3;
+    #final u32 TK_FLOAT = 4;
+    #final u32 TK_LPAREN = 5;
+    #final u32 TK_RPAREN = 6;
+    #final u32 TK_LBRACE = 7;
+    #final u32 TK_RBRACE = 8;
+    #final u32 TK_LBRACK = 9;
+    #final u32 TK_RBRACK = 10;
+    #final u32 TK_COMMA = 11;
+    #final u32 TK_SEMI = 12;
+    #final u32 TK_DOT = 13;
+    #final u32 TK_EQ = 14;
+    #final u32 TK_PLUS = 15;
+    #final u32 TK_MINUS = 16;
+    #final u32 TK_STAR = 17;
+    #final u32 TK_SLASH = 18;
+    #final u32 TK_PERCENT = 19;
+    #final u32 TK_AMP = 20;
+    #final u32 TK_PIPE = 21;
+    #final u32 TK_CARET = 22;
+    #final u32 TK_BANG = 23;
+    #final u32 TK_TILDE = 24;
+    #final u32 TK_LT = 25;
+    #final u32 TK_GT = 26;
+    #final u32 TK_EQEQ = 27;
+    #final u32 TK_BANGEQ = 28;
+    #final u32 TK_LTEQ = 29;
+    #final u32 TK_GTEQ = 30;
+    #final u32 TK_AMPAMP = 31;
+    #final u32 TK_PIPEPIPE = 32;
+    #final u32 TK_LTLT = 33;
+    #final u32 TK_GTGT = 34;
+    #final u32 TK_PLUSEQ = 35;
+    #final u32 TK_MINUSEQ = 36;
+    #final u32 TK_STAREQ = 37;
+    #final u32 TK_SLASHEQ = 38;
+    #final u32 TK_PLUSPLUS = 39;
 
     struct {
         bool ok,
@@ -149,16 +148,16 @@ class GlslFrontend {
         self.errMsg = "";
         self.mod = ShaderModule(moduleName);
         self.stageHint = stageHint;
-        self.wgX = (u32) 0;
-        self.wgY = (u32) 0;
-        self.wgZ = (u32) 0;
-        self.tokCap = (u32) 256;
-        self.tokLen = (u32) 0;
-        self.tokKind = Array((bytes) 256);
-        self.tokText = Array((bytes) 256);
-        self.tokLine = Array((bytes) 256);
-        self.tokCol = Array((bytes) 256);
-        self.pos = (u32) 0;
+        self.wgX = 0;
+        self.wgY = 0;
+        self.wgZ = 0;
+        self.tokCap = 256;
+        self.tokLen = 0;
+        self.tokKind = Array(256);
+        self.tokText = Array(256);
+        self.tokLine = Array(256);
+        self.tokCol = Array(256);
+        self.pos = 0;
     }
 
     private fn fail(self, string msg) {
@@ -166,31 +165,31 @@ class GlslFrontend {
             return;
         }
         self.ok = false;
-        StringBuilder sb = StringBuilder((bytes) 96);
-        u32 line = (u32) 1;
-        u32 col = (u32) 1;
+        string sb = String.buffer(96);
+        u32 line = 1;
+        u32 col = 1;
         if (self.pos < self.tokLen) {
             line = self.tokLine[self.pos];
             col = self.tokCol[self.pos];
         }
-        StringBuilder.append(sb, "glsl:");
-        StringBuilder.appendU64(sb, (u64) line);
-        StringBuilder.append(sb, ":");
-        StringBuilder.appendU64(sb, (u64) col);
-        StringBuilder.append(sb, ": ");
-        StringBuilder.append(sb, msg);
-        self.errMsg = StringBuilder.toString(sb);
+        sb += "glsl:";
+        String.appendU64(sb, (u64) line);
+        sb += ":";
+        String.appendU64(sb, (u64) col);
+        sb += ": ";
+        sb += msg;
+        self.errMsg = sb;
         deconstruct(sb);
     }
 
     private fn pushTok(self, u32 kind, string text, u32 line, u32 col) {
         if (self.tokLen >= self.tokCap) {
-            u32 nextCap = self.tokCap * (u32) 2;
+            u32 nextCap = self.tokCap * 2;
             array<u32> nk = Array((bytes) nextCap);
             array<string> nt = Array((bytes) nextCap);
             array<u32> nl = Array((bytes) nextCap);
             array<u32> nc = Array((bytes) nextCap);
-            for (bytes i = (bytes) 0; i < (bytes) self.tokLen; i = i + (bytes) 1) {
+            for (bytes i = 0; i < (bytes) self.tokLen; i = i + 1) {
                 if (i < self.tokKind.len && i < nk.len) { nk[i] = self.tokKind[i]; }
                 if (i < self.tokText.len && i < nt.len) { nt[i] = self.tokText[i]; }
                 if (i < self.tokLine.len && i < nl.len) { nl[i] = self.tokLine[i]; }
@@ -207,7 +206,7 @@ class GlslFrontend {
         self.tokText[idx] = text;
         self.tokLine[idx] = line;
         self.tokCol[idx] = col;
-        self.tokLen = idx + (u32) 1;
+        self.tokLen = idx + 1;
     }
 
     private bool isIdentStart(u8 ch) {
@@ -222,110 +221,110 @@ class GlslFrontend {
 
     private fn lex(self, string src) {
         bytes n = src.len;
-        bytes i = (bytes) 0;
-        u32 line = (u32) 1;
-        u32 col = (u32) 1;
+        bytes i = 0;
+        u32 line = 1;
+        u32 col = 1;
         while (i < n && self.ok) {
             u8 ch = (u8) src[i];
             if (ch == (u8) ' ' || ch == (u8) '\t' || ch == (u8) '\r') {
-                i = i + (bytes) 1;
-                col = col + (u32) 1;
+                i = i + 1;
+                col = col + 1;
                 continue;
             }
             if (ch == (u8) '\n') {
-                i = i + (bytes) 1;
-                line = line + (u32) 1;
-                col = (u32) 1;
+                i = i + 1;
+                line = line + 1;
+                col = 1;
                 continue;
             }
             if (ch == (u8) '#') {
                 while (i < n && (u8) src[i] != (u8) '\n') {
-                    i = i + (bytes) 1;
+                    i = i + 1;
                 }
                 continue;
             }
-            if (ch == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '/') {
+            if (ch == (u8) '/' && i + 1 < n && (u8) src[i + 1] == (u8) '/') {
                 while (i < n && (u8) src[i] != (u8) '\n') {
-                    i = i + (bytes) 1;
+                    i = i + 1;
                 }
                 continue;
             }
-            if (ch == (u8) '/' && i + (bytes) 1 < n && (u8) src[i + (bytes) 1] == (u8) '*') {
-                i = i + (bytes) 2;
-                while (i + (bytes) 1 < n) {
-                    if ((u8) src[i] == (u8) '*' && (u8) src[i + (bytes) 1] == (u8) '/') {
-                        i = i + (bytes) 2;
+            if (ch == (u8) '/' && i + 1 < n && (u8) src[i + 1] == (u8) '*') {
+                i = i + 2;
+                while (i + 1 < n) {
+                    if ((u8) src[i] == (u8) '*' && (u8) src[i + 1] == (u8) '/') {
+                        i = i + 2;
                         break;
                     }
                     if ((u8) src[i] == (u8) '\n') {
-                        line = line + (u32) 1;
+                        line = line + 1;
                     }
-                    i = i + (bytes) 1;
+                    i = i + 1;
                 }
                 continue;
             }
             u32 startCol = col;
             if (GlslFrontend.isIdentStart(ch)) {
-                StringBuilder sb = StringBuilder((bytes) 32);
+                string sb = String.buffer(32);
                 while (i < n && (GlslFrontend.isIdentStart((u8) src[i]) || GlslFrontend.isDigit((u8) src[i]))) {
-                    StringBuilder.appendChar(sb, src[i]);
-                    i = i + (bytes) 1;
-                    col = col + (u32) 1;
+                    String.appendChar(sb, src[i]);
+                    i = i + 1;
+                    col = col + 1;
                 }
-                GlslFrontend.pushTok(self, TK_IDENT, StringBuilder.toString(sb), line, startCol);
+                GlslFrontend.pushTok(self, TK_IDENT, sb, line, startCol);
                 deconstruct(sb);
                 continue;
             }
             if (GlslFrontend.isDigit(ch)) {
-                StringBuilder sb = StringBuilder((bytes) 24);
+                string sb = String.buffer(24);
                 bool isFloat = false;
                 bool isUint = false;
                 while (i < n && GlslFrontend.isDigit((u8) src[i])) {
-                    StringBuilder.appendChar(sb, src[i]);
-                    i = i + (bytes) 1;
-                    col = col + (u32) 1;
+                    String.appendChar(sb, src[i]);
+                    i = i + 1;
+                    col = col + 1;
                 }
                 if (i < n && (u8) src[i] == (u8) '.') {
                     isFloat = true;
-                    StringBuilder.appendChar(sb, src[i]);
-                    i = i + (bytes) 1;
-                    col = col + (u32) 1;
+                    String.appendChar(sb, src[i]);
+                    i = i + 1;
+                    col = col + 1;
                     while (i < n && GlslFrontend.isDigit((u8) src[i])) {
-                        StringBuilder.appendChar(sb, src[i]);
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        String.appendChar(sb, src[i]);
+                        i = i + 1;
+                        col = col + 1;
                     }
                 }
                 if (i < n) {
                     u8 suf = (u8) src[i];
                     if (suf == (u8) 'u' || suf == (u8) 'U') {
                         isUint = true;
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        i = i + 1;
+                        col = col + 1;
                     } else if (suf == (u8) 'f' || suf == (u8) 'F') {
                         isFloat = true;
-                        i = i + (bytes) 1;
-                        col = col + (u32) 1;
+                        i = i + 1;
+                        col = col + 1;
                     }
                 }
-                GlslFrontend.pushTok(self, isFloat ? TK_FLOAT : (isUint ? TK_UINT : TK_INT), StringBuilder.toString(sb), line, startCol);
+                GlslFrontend.pushTok(self, isFloat ? TK_FLOAT : (isUint ? TK_UINT : TK_INT), sb, line, startCol);
                 deconstruct(sb);
                 continue;
             }
-            u8 nxt = (i + (bytes) 1 < n) ? (u8) src[i + (bytes) 1] : (u8) 0;
-            if (ch == (u8) '=' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_EQEQ, "==", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '!' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_BANGEQ, "!=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '<' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_LTEQ, "<=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '>' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_GTEQ, ">=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '&' && nxt == (u8) '&') { GlslFrontend.pushTok(self, TK_AMPAMP, "&&", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '|' && nxt == (u8) '|') { GlslFrontend.pushTok(self, TK_PIPEPIPE, "||", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '<' && nxt == (u8) '<') { GlslFrontend.pushTok(self, TK_LTLT, "<<", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '>' && nxt == (u8) '>') { GlslFrontend.pushTok(self, TK_GTGT, ">>", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '+' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_PLUSEQ, "+=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '-' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_MINUSEQ, "-=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '*' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_STAREQ, "*=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '/' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_SLASHEQ, "/=", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
-            if (ch == (u8) '+' && nxt == (u8) '+') { GlslFrontend.pushTok(self, TK_PLUSPLUS, "++", line, startCol); i = i + (bytes) 2; col = col + (u32) 2; continue; }
+            u8 nxt = (i + 1 < n) ? (u8) src[i + 1] : 0;
+            if (ch == (u8) '=' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_EQEQ, "==", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '!' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_BANGEQ, "!=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '<' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_LTEQ, "<=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '>' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_GTEQ, ">=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '&' && nxt == (u8) '&') { GlslFrontend.pushTok(self, TK_AMPAMP, "&&", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '|' && nxt == (u8) '|') { GlslFrontend.pushTok(self, TK_PIPEPIPE, "||", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '<' && nxt == (u8) '<') { GlslFrontend.pushTok(self, TK_LTLT, "<<", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '>' && nxt == (u8) '>') { GlslFrontend.pushTok(self, TK_GTGT, ">>", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '+' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_PLUSEQ, "+=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '-' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_MINUSEQ, "-=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '*' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_STAREQ, "*=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '/' && nxt == (u8) '=') { GlslFrontend.pushTok(self, TK_SLASHEQ, "/=", line, startCol); i = i + 2; col = col + 2; continue; }
+            if (ch == (u8) '+' && nxt == (u8) '+') { GlslFrontend.pushTok(self, TK_PLUSPLUS, "++", line, startCol); i = i + 2; col = col + 2; continue; }
 
             if (ch == (u8) '(') { GlslFrontend.pushTok(self, TK_LPAREN, "(", line, startCol); }
             else if (ch == (u8) ')') { GlslFrontend.pushTok(self, TK_RPAREN, ")", line, startCol); }
@@ -353,8 +352,8 @@ class GlslFrontend {
                 GlslFrontend.fail(self, "unexpected character in GLSL source");
                 return;
             }
-            i = i + (bytes) 1;
-            col = col + (u32) 1;
+            i = i + 1;
+            col = col + 1;
         }
         GlslFrontend.pushTok(self, TK_EOF, "", line, col);
     }
@@ -375,7 +374,7 @@ class GlslFrontend {
 
     private bool matchKind(self, u32 k) {
         if (GlslFrontend.peekKind(self) == k) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             return true;
         }
         return false;
@@ -393,16 +392,16 @@ class GlslFrontend {
             return "";
         }
         string t = self.tokText[self.pos];
-        self.pos = self.pos + (u32) 1;
+        self.pos = self.pos + 1;
         return t;
     }
 
     private i64 parseInt(string text) {
-        i64 v = (i64) 0;
-        for (bytes i = (bytes) 0; i < text.len; i = i + (bytes) 1) {
+        i64 v = 0;
+        for (bytes i = 0; i < text.len; i = i + 1) {
             u8 c = (u8) text[i];
             if (c >= (u8) '0' && c <= (u8) '9') {
-                v = v * (i64) 10 + (i64) (c - (u8) '0');
+                v = v * 10 + (i64) (c - (u8) '0');
             }
         }
         return v;
@@ -414,18 +413,18 @@ class GlslFrontend {
         if (String.equals(name, "int")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"); }
         if (String.equals(name, "uint")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"); }
         if (String.equals(name, "float")) { return ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"); }
-        if (String.equals(name, "vec2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 2, "vec2f"); }
-        if (String.equals(name, "vec3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 3, "vec3f"); }
-        if (String.equals(name, "vec4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 4, "vec4f"); }
-        if (String.equals(name, "uvec2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), (u32) 2, "vec2u"); }
-        if (String.equals(name, "uvec3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), (u32) 3, "vec3u"); }
-        if (String.equals(name, "uvec4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), (u32) 4, "vec4u"); }
-        if (String.equals(name, "ivec2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), (u32) 2, "vec2i"); }
-        if (String.equals(name, "ivec3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), (u32) 3, "vec3i"); }
-        if (String.equals(name, "ivec4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), (u32) 4, "vec4i"); }
-        if (String.equals(name, "mat2")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 2, (u32) 2, "mat2x2f"); }
-        if (String.equals(name, "mat3")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 3, (u32) 3, "mat3x3f"); }
-        if (String.equals(name, "mat4")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), (u32) 4, (u32) 4, "mat4x4f"); }
+        if (String.equals(name, "vec2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), 2, "vec2f"); }
+        if (String.equals(name, "vec3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), 3, "vec3f"); }
+        if (String.equals(name, "vec4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), 4, "vec4f"); }
+        if (String.equals(name, "uvec2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), 2, "vec2u"); }
+        if (String.equals(name, "uvec3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), 3, "vec3u"); }
+        if (String.equals(name, "uvec4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32"), 4, "vec4u"); }
+        if (String.equals(name, "ivec2")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), 2, "vec2i"); }
+        if (String.equals(name, "ivec3")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), 3, "vec3i"); }
+        if (String.equals(name, "ivec4")) { return ShaderModule.internVec(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_I32, "i32"), 4, "vec4i"); }
+        if (String.equals(name, "mat2")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), 2, 2, "mat2x2f"); }
+        if (String.equals(name, "mat3")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), 3, 3, "mat3x3f"); }
+        if (String.equals(name, "mat4")) { return ShaderModule.internMat(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), 4, 4, "mat4x4f"); }
         if (String.equals(name, "sampler2D") || String.equals(name, "texture2D")) {
             return ShaderModule.internTexture2D(self.mod, ShaderModule.internScalar(self.mod, ShaderType.KIND_F32, "f32"), "texture_2d");
         }
@@ -443,47 +442,47 @@ class GlslFrontend {
         u32 k = GlslFrontend.peekKind(self);
         if (k == TK_INT) {
             string txt = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
-            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, GlslFrontend.parseInt(txt), txt);
+            self.pos = self.pos + 1;
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, 0, 0, GlslFrontend.parseInt(txt), txt);
         }
         if (k == TK_UINT) {
             string txt = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
-            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_UINT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, GlslFrontend.parseInt(txt), txt);
+            self.pos = self.pos + 1;
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_UINT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, 0, 0, GlslFrontend.parseInt(txt), txt);
         }
         if (k == TK_FLOAT) {
             string txt = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
-            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_FLOAT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, (i64) 0, txt);
+            self.pos = self.pos + 1;
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_FLOAT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, 0, 0, 0, txt);
         }
         if (k == TK_LPAREN) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 inner = GlslFrontend.parseExpr(self);
             GlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
             return inner;
         }
         if (k == TK_IDENT) {
             string name = self.tokText[self.pos];
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             if (String.equals(name, "true") || String.equals(name, "false")) {
-                return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_BOOL_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, String.equals(name, "true") ? (i64) 1 : (i64) 0, name);
+                return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_BOOL_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, 0, 0, String.equals(name, "true") ? 1 : 0, name);
             }
             if (GlslFrontend.matchKind(self, TK_LPAREN)) {
-                array<u32> args = Array((bytes) 16);
-                u32 argc = (u32) 0;
+                array<u32> args = Array(16);
+                u32 argc = 0;
                 if (GlslFrontend.peekKind(self) != TK_RPAREN) {
                     while (self.ok) {
                         u32 ae = GlslFrontend.parseExpr(self);
                         if ((bytes) argc < args.len) {
                             args[argc] = ae;
-                            argc = argc + (u32) 1;
+                            argc = argc + 1;
                         }
                         if (!GlslFrontend.matchKind(self, TK_COMMA)) { break; }
                     }
                 }
                 GlslFrontend.expectKind(self, TK_RPAREN, "expected ')' after arguments");
                 u32 argStart = self.mod.argLen;
-                for (bytes ai = (bytes) 0; ai < (bytes) argc; ai = ai + (bytes) 1) {
+                for (bytes ai = 0; ai < (bytes) argc; ai = ai + 1) {
                     if (ai < args.len) {
                         ShaderModule.addExprArg(self.mod, args[ai]);
                     }
@@ -491,11 +490,11 @@ class GlslFrontend {
                 deconstruct(args);
                 u32 ctorTy = GlslFrontend.resolveGlslType(self, name);
                 if (ctorTy != ShaderModule.INVALID_ID) {
-                    return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CONSTRUCT, ctorTy, ShaderModule.OP_NONE, ctorTy, (u32) 0, argStart, argc, (i64) 0, name);
+                    return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CONSTRUCT, ctorTy, ShaderModule.OP_NONE, ctorTy, 0, argStart, argc, 0, name);
                 }
-                return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CALL, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, argStart, argc, (i64) 0, name);
+                return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_CALL, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, argStart, argc, 0, name);
             }
-            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_IDENT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, (i64) 0, name);
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_IDENT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, 0, 0, 0, name);
         }
         GlslFrontend.fail(self, "expected GLSL expression");
         return ShaderModule.INVALID_ID;
@@ -507,10 +506,10 @@ class GlslFrontend {
             if (GlslFrontend.matchKind(self, TK_LBRACK)) {
                 u32 idx = GlslFrontend.parseExpr(self);
                 GlslFrontend.expectKind(self, TK_RBRACK, "expected ']'");
-                e = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INDEX, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, e, idx, (u32) 0, (u32) 0, (i64) 0, "");
+                e = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INDEX, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, e, idx, 0, 0, 0, "");
             } else if (GlslFrontend.matchKind(self, TK_DOT)) {
                 string mem = GlslFrontend.expectIdent(self, "expected member name");
-                e = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_MEMBER, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, e, (u32) 0, (u32) 0, (u32) 0, (i64) 0, mem);
+                e = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_MEMBER, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, e, 0, 0, 0, 0, mem);
             } else {
                 break;
             }
@@ -521,26 +520,26 @@ class GlslFrontend {
     private u32 parseUnary(self) {
         u32 k = GlslFrontend.peekKind(self);
         if (k == TK_MINUS || k == TK_BANG || k == TK_TILDE) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 op = (k == TK_MINUS) ? ShaderModule.OP_NEG : ((k == TK_BANG) ? ShaderModule.OP_NOT : ShaderModule.OP_BNOT);
             u32 sub = GlslFrontend.parseUnary(self);
-            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_UNARY, ShaderModule.INVALID_ID, op, sub, (u32) 0, (u32) 0, (u32) 0, (i64) 0, "");
+            return ShaderModule.addExpr(self.mod, ShaderModule.EXPR_UNARY, ShaderModule.INVALID_ID, op, sub, 0, 0, 0, 0, "");
         }
         return GlslFrontend.parsePostfix(self);
     }
 
     private u32 binPrec(u32 k) {
-        if (k == TK_PIPEPIPE) { return (u32) 1; }
-        if (k == TK_AMPAMP) { return (u32) 2; }
-        if (k == TK_PIPE) { return (u32) 3; }
-        if (k == TK_CARET) { return (u32) 4; }
-        if (k == TK_AMP) { return (u32) 5; }
-        if (k == TK_EQEQ || k == TK_BANGEQ) { return (u32) 6; }
-        if (k == TK_LT || k == TK_LTEQ || k == TK_GT || k == TK_GTEQ) { return (u32) 7; }
-        if (k == TK_LTLT || k == TK_GTGT) { return (u32) 8; }
-        if (k == TK_PLUS || k == TK_MINUS) { return (u32) 9; }
-        if (k == TK_STAR || k == TK_SLASH || k == TK_PERCENT) { return (u32) 10; }
-        return (u32) 0;
+        if (k == TK_PIPEPIPE) { return 1; }
+        if (k == TK_AMPAMP) { return 2; }
+        if (k == TK_PIPE) { return 3; }
+        if (k == TK_CARET) { return 4; }
+        if (k == TK_AMP) { return 5; }
+        if (k == TK_EQEQ || k == TK_BANGEQ) { return 6; }
+        if (k == TK_LT || k == TK_LTEQ || k == TK_GT || k == TK_GTEQ) { return 7; }
+        if (k == TK_LTLT || k == TK_GTGT) { return 8; }
+        if (k == TK_PLUS || k == TK_MINUS) { return 9; }
+        if (k == TK_STAR || k == TK_SLASH || k == TK_PERCENT) { return 10; }
+        return 0;
     }
 
     private u32 mapBinOp(u32 k) {
@@ -570,76 +569,76 @@ class GlslFrontend {
         while (self.ok) {
             u32 k = GlslFrontend.peekKind(self);
             u32 p = GlslFrontend.binPrec(k);
-            if (p == (u32) 0 || p < minPrec) { break; }
-            self.pos = self.pos + (u32) 1;
+            if (p == 0 || p < minPrec) { break; }
+            self.pos = self.pos + 1;
             u32 rhs = GlslFrontend.parseUnary(self);
             while (self.ok) {
                 u32 np = GlslFrontend.binPrec(GlslFrontend.peekKind(self));
                 if (np > p) { rhs = GlslFrontend.parseBinRhs(self, rhs, np); }
                 else { break; }
             }
-            cur = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_BINARY, ShaderModule.INVALID_ID, GlslFrontend.mapBinOp(k), cur, rhs, (u32) 0, (u32) 0, (i64) 0, "");
+            cur = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_BINARY, ShaderModule.INVALID_ID, GlslFrontend.mapBinOp(k), cur, rhs, 0, 0, 0, "");
         }
         return cur;
     }
 
     private u32 parseExpr(self) {
         u32 lhs = GlslFrontend.parseUnary(self);
-        return GlslFrontend.parseBinRhs(self, lhs, (u32) 1);
+        return GlslFrontend.parseBinRhs(self, lhs, 1);
     }
 
     private u32 parseSimpleStmt(self) {
         bool isConst = false;
         if (GlslFrontend.checkKw(self, "const")) {
             isConst = true;
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
         }
         if (GlslFrontend.peekKind(self) == TK_IDENT &&
             GlslFrontend.isGlslTypeName(self, GlslFrontend.peekText(self)) &&
-            self.pos + (u32) 1 < self.tokLen &&
-            self.tokKind[self.pos + (u32) 1] == TK_IDENT) {
+            self.pos + 1 < self.tokLen &&
+            self.tokKind[self.pos + 1] == TK_IDENT) {
             u32 ty = GlslFrontend.resolveGlslType(self, GlslFrontend.expectIdent(self, "expected type"));
             string vname = GlslFrontend.expectIdent(self, "expected variable name");
             u32 initE = ShaderModule.INVALID_ID;
             if (GlslFrontend.matchKind(self, TK_EQ)) {
                 initE = GlslFrontend.parseExpr(self);
             }
-            return ShaderModule.addStmt(self.mod, isConst ? ShaderModule.STMT_LET : ShaderModule.STMT_VAR, vname, ty, ShaderModule.OP_NONE, initE, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+            return ShaderModule.addStmt(self.mod, isConst ? ShaderModule.STMT_LET : ShaderModule.STMT_VAR, vname, ty, ShaderModule.OP_NONE, initE, ShaderModule.INVALID_ID, 0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
         }
         u32 lhs = GlslFrontend.parseExpr(self);
         u32 k = GlslFrontend.peekKind(self);
         if (k == TK_PLUSPLUS) {
-            self.pos = self.pos + (u32) 1;
-            u32 one = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, (u32) 0, (u32) 0, (u32) 0, (u32) 0, (i64) 1, "1");
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID, ShaderModule.OP_ADD, lhs, one, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+            self.pos = self.pos + 1;
+            u32 one = ShaderModule.addExpr(self.mod, ShaderModule.EXPR_INT_LIT, ShaderModule.INVALID_ID, ShaderModule.OP_NONE, 0, 0, 0, 0, 1, "1");
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID, ShaderModule.OP_ADD, lhs, one, 0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
         }
         if (k == TK_EQ || k == TK_PLUSEQ || k == TK_MINUSEQ || k == TK_STAREQ || k == TK_SLASHEQ) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 op = ShaderModule.OP_NONE;
             if (k == TK_PLUSEQ) { op = ShaderModule.OP_ADD; }
             else if (k == TK_MINUSEQ) { op = ShaderModule.OP_SUB; }
             else if (k == TK_STAREQ) { op = ShaderModule.OP_MUL; }
             else if (k == TK_SLASHEQ) { op = ShaderModule.OP_DIV; }
             u32 rhs = GlslFrontend.parseExpr(self);
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID, op, lhs, rhs, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_ASSIGN, "", ShaderModule.INVALID_ID, op, lhs, rhs, 0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
         }
-        return ShaderModule.addStmt(self.mod, ShaderModule.STMT_EXPR, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, lhs, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+        return ShaderModule.addStmt(self.mod, ShaderModule.STMT_EXPR, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, lhs, ShaderModule.INVALID_ID, 0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
     }
 
     private u32 parseBlock(self) {
         GlslFrontend.expectKind(self, TK_LBRACE, "expected '{'");
-        array<u32> stmts = Array((bytes) 256);
-        u32 count = (u32) 0;
+        array<u32> stmts = Array(256);
+        u32 count = 0;
         while (self.ok && GlslFrontend.peekKind(self) != TK_RBRACE && GlslFrontend.peekKind(self) != TK_EOF) {
             u32 st = GlslFrontend.parseStmt(self);
             if (st != ShaderModule.INVALID_ID && (bytes) count < stmts.len) {
                 stmts[count] = st;
-                count = count + (u32) 1;
+                count = count + 1;
             }
         }
         GlslFrontend.expectKind(self, TK_RBRACE, "expected '}'");
         u32 start = self.mod.stmtChildLen;
-        for (bytes i = (bytes) 0; i < (bytes) count; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) count; i = i + 1) {
             if (i < stmts.len) {
                 ShaderModule.addStmtChild(self.mod, stmts[i]);
             }
@@ -653,45 +652,45 @@ class GlslFrontend {
             return GlslFrontend.parseBlock(self);
         }
         if (GlslFrontend.checkKw(self, "return")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             u32 val = ShaderModule.INVALID_ID;
             if (GlslFrontend.peekKind(self) != TK_SEMI) {
                 val = GlslFrontend.parseExpr(self);
             }
             GlslFrontend.expectKind(self, TK_SEMI, "expected ';' after return");
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_RETURN, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, val, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_RETURN, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, val, ShaderModule.INVALID_ID, 0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
         }
         if (GlslFrontend.checkKw(self, "barrier") || GlslFrontend.checkKw(self, "memoryBarrierShared") || GlslFrontend.checkKw(self, "memoryBarrierBuffer")) {
             bool isBuf = GlslFrontend.checkKw(self, "memoryBarrierBuffer");
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             GlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
             GlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
             GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_BARRIER, "", ShaderModule.INVALID_ID, isBuf ? ShaderModule.BARRIER_STORAGE : ShaderModule.BARRIER_WORKGROUP, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_BARRIER, "", ShaderModule.INVALID_ID, isBuf ? ShaderModule.BARRIER_STORAGE : ShaderModule.BARRIER_WORKGROUP, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, 0, 0, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID);
         }
         if (GlslFrontend.checkKw(self, "if")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             GlslFrontend.expectKind(self, TK_LPAREN, "expected '(' after if");
             u32 cond = GlslFrontend.parseExpr(self);
             GlslFrontend.expectKind(self, TK_RPAREN, "expected ')' after if condition");
             u32 thenB = GlslFrontend.parseBlock(self);
             u32 elseB = ShaderModule.INVALID_ID;
             if (GlslFrontend.checkKw(self, "else")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 elseB = GlslFrontend.checkKw(self, "if") ? GlslFrontend.parseStmt(self) : GlslFrontend.parseBlock(self);
             }
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_IF, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, thenB, elseB);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_IF, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID, 0, 0, thenB, elseB);
         }
         if (GlslFrontend.checkKw(self, "while")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             GlslFrontend.expectKind(self, TK_LPAREN, "expected '(' after while");
             u32 cond = GlslFrontend.parseExpr(self);
             GlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
             u32 body = GlslFrontend.parseBlock(self);
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_WHILE, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, body, ShaderModule.INVALID_ID);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_WHILE, "", ShaderModule.INVALID_ID, ShaderModule.OP_NONE, cond, ShaderModule.INVALID_ID, 0, 0, body, ShaderModule.INVALID_ID);
         }
         if (GlslFrontend.checkKw(self, "for")) {
-            self.pos = self.pos + (u32) 1;
+            self.pos = self.pos + 1;
             GlslFrontend.expectKind(self, TK_LPAREN, "expected '(' after for");
             u32 initS = (GlslFrontend.peekKind(self) != TK_SEMI) ? GlslFrontend.parseSimpleStmt(self) : ShaderModule.INVALID_ID;
             GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
@@ -700,7 +699,7 @@ class GlslFrontend {
             u32 stepS = (GlslFrontend.peekKind(self) != TK_RPAREN) ? GlslFrontend.parseSimpleStmt(self) : ShaderModule.INVALID_ID;
             GlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
             u32 body = GlslFrontend.parseBlock(self);
-            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_FOR, "", initS, ShaderModule.OP_NONE, condE, ShaderModule.INVALID_ID, (u32) 0, (u32) 0, body, stepS);
+            return ShaderModule.addStmt(self.mod, ShaderModule.STMT_FOR, "", initS, ShaderModule.OP_NONE, condE, ShaderModule.INVALID_ID, 0, 0, body, stepS);
         }
         u32 st = GlslFrontend.parseSimpleStmt(self);
         GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
@@ -709,18 +708,18 @@ class GlslFrontend {
 
     private fn parseTopLevel(self) {
         while (self.ok && GlslFrontend.peekKind(self) != TK_EOF) {
-            u32 setIdx = (u32) 0;
+            u32 setIdx = 0;
             u32 bindIdx = ShaderModule.INVALID_ID;
             bool isReadOnly = false;
 
             if (GlslFrontend.checkKw(self, "layout")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 GlslFrontend.expectKind(self, TK_LPAREN, "expected '(' after layout");
                 while (self.ok && GlslFrontend.peekKind(self) != TK_RPAREN && GlslFrontend.peekKind(self) != TK_EOF) {
                     string key = GlslFrontend.expectIdent(self, "expected layout key");
                     if (GlslFrontend.matchKind(self, TK_EQ)) {
                         string valTok = self.tokText[self.pos];
-                        self.pos = self.pos + (u32) 1;
+                        self.pos = self.pos + 1;
                         u32 iv = (u32) GlslFrontend.parseInt(valTok);
                         if (String.equals(key, "set")) { setIdx = iv; }
                         else if (String.equals(key, "binding")) { bindIdx = iv; }
@@ -733,37 +732,37 @@ class GlslFrontend {
                 GlslFrontend.expectKind(self, TK_RPAREN, "expected ')' after layout");
             }
 
-            if (GlslFrontend.checkKw(self, "in") && self.pos + (u32) 1 < self.tokLen && self.tokKind[self.pos + (u32) 1] == TK_SEMI) {
-                self.pos = self.pos + (u32) 2;
-                if (self.wgX > (u32) 0 && self.wgY == (u32) 0) { self.wgY = (u32) 1; }
-                if (self.wgX > (u32) 0 && self.wgZ == (u32) 0) { self.wgZ = (u32) 1; }
+            if (GlslFrontend.checkKw(self, "in") && self.pos + 1 < self.tokLen && self.tokKind[self.pos + 1] == TK_SEMI) {
+                self.pos = self.pos + 2;
+                if (self.wgX > 0 && self.wgY == 0) { self.wgY = 1; }
+                if (self.wgX > 0 && self.wgZ == 0) { self.wgZ = 1; }
                 continue;
             }
 
             if (GlslFrontend.checkKw(self, "readonly")) {
                 isReadOnly = true;
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
             } else if (GlslFrontend.checkKw(self, "writeonly")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
             }
 
             if (GlslFrontend.checkKw(self, "buffer") || GlslFrontend.checkKw(self, "uniform")) {
                 bool isUniform = GlslFrontend.checkKw(self, "uniform");
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 string firstName = GlslFrontend.expectIdent(self, "expected block or type name");
                 if (GlslFrontend.matchKind(self, TK_LBRACE)) {
                     u32 fStart = self.mod.sfLen;
-                    u32 fCount = (u32) 0;
+                    u32 fCount = 0;
                     u32 singleArrElem = ShaderModule.INVALID_ID;
                     string singleFieldName = "";
                     while (self.ok && GlslFrontend.peekKind(self) != TK_RBRACE && GlslFrontend.peekKind(self) != TK_EOF) {
                         u32 fTy = GlslFrontend.resolveGlslType(self, GlslFrontend.expectIdent(self, "expected field type"));
                         string fName = GlslFrontend.expectIdent(self, "expected field name");
                         if (GlslFrontend.matchKind(self, TK_LBRACK)) {
-                            u32 aLen = (u32) 0;
+                            u32 aLen = 0;
                             if (GlslFrontend.peekKind(self) == TK_INT || GlslFrontend.peekKind(self) == TK_UINT) {
                                 aLen = (u32) GlslFrontend.parseInt(self.tokText[self.pos]);
-                                self.pos = self.pos + (u32) 1;
+                                self.pos = self.pos + 1;
                             }
                             GlslFrontend.expectKind(self, TK_RBRACK, "expected ']'");
                             fTy = ShaderModule.internArray(self.mod, fTy, aLen, "array");
@@ -772,7 +771,7 @@ class GlslFrontend {
                         }
                         GlslFrontend.expectKind(self, TK_SEMI, "expected ';' after block field");
                         ShaderModule.addStructField(self.mod, fName, fTy, ShaderModule.BUILTIN_NONE, ShaderModule.INVALID_ID);
-                        fCount = fCount + (u32) 1;
+                        fCount = fCount + 1;
                     }
                     GlslFrontend.expectKind(self, TK_RBRACE, "expected '}'");
                     string instName = firstName;
@@ -781,49 +780,49 @@ class GlslFrontend {
                     }
                     GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
                     u32 space = isUniform ? ShaderType.SPACE_UNIFORM : (isReadOnly ? ShaderType.SPACE_STORAGE_READ : ShaderType.SPACE_STORAGE_RW);
-                    if (!isUniform && fCount == (u32) 1 && singleArrElem != ShaderModule.INVALID_ID) {
-                        ShaderModule.addBinding(self.mod, singleFieldName, singleArrElem, space, setIdx, bindIdx, ShaderModule.INVALID_ID, (u32) 0);
+                    if (!isUniform && fCount == 1 && singleArrElem != ShaderModule.INVALID_ID) {
+                        ShaderModule.addBinding(self.mod, singleFieldName, singleArrElem, space, setIdx, bindIdx, ShaderModule.INVALID_ID, 0);
                     } else {
                         u32 sTy = ShaderModule.addType(self.mod, ShaderType.structType(firstName, fStart, fCount));
-                        ShaderModule.addBinding(self.mod, instName, sTy, space, setIdx, bindIdx, ShaderModule.INVALID_ID, (u32) 0);
+                        ShaderModule.addBinding(self.mod, instName, sTy, space, setIdx, bindIdx, ShaderModule.INVALID_ID, 0);
                     }
                     continue;
                 }
                 u32 uTy = GlslFrontend.resolveGlslType(self, firstName);
                 string uName = GlslFrontend.expectIdent(self, "expected uniform name");
                 GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
-                ShaderModule.addBinding(self.mod, uName, uTy, ShaderType.SPACE_HANDLE, setIdx, bindIdx, ShaderModule.INVALID_ID, (u32) 0);
+                ShaderModule.addBinding(self.mod, uName, uTy, ShaderType.SPACE_HANDLE, setIdx, bindIdx, ShaderModule.INVALID_ID, 0);
                 continue;
             }
 
             if (GlslFrontend.checkKw(self, "shared")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 u32 elemTy = GlslFrontend.resolveGlslType(self, GlslFrontend.expectIdent(self, "expected shared element type"));
                 string sName = GlslFrontend.expectIdent(self, "expected shared variable name");
                 u32 finalTy = elemTy;
                 if (GlslFrontend.matchKind(self, TK_LBRACK)) {
                     u32 aLen = (u32) GlslFrontend.parseInt(self.tokText[self.pos]);
-                    self.pos = self.pos + (u32) 1;
+                    self.pos = self.pos + 1;
                     GlslFrontend.expectKind(self, TK_RBRACK, "expected ']'");
                     finalTy = ShaderModule.internArray(self.mod, elemTy, aLen, "array");
                 }
                 GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
-                ShaderModule.addBinding(self.mod, sName, finalTy, ShaderType.SPACE_WORKGROUP, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, (u32) 0);
+                ShaderModule.addBinding(self.mod, sName, finalTy, ShaderType.SPACE_WORKGROUP, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, ShaderModule.INVALID_ID, 0);
                 continue;
             }
 
             if (GlslFrontend.checkKw(self, "struct")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 string sName = GlslFrontend.expectIdent(self, "expected struct name");
                 GlslFrontend.expectKind(self, TK_LBRACE, "expected '{'");
                 u32 fStart = self.mod.sfLen;
-                u32 fCount = (u32) 0;
+                u32 fCount = 0;
                 while (self.ok && GlslFrontend.peekKind(self) != TK_RBRACE && GlslFrontend.peekKind(self) != TK_EOF) {
                     u32 fTy = GlslFrontend.resolveGlslType(self, GlslFrontend.expectIdent(self, "expected field type"));
                     string fName = GlslFrontend.expectIdent(self, "expected field name");
                     GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
                     ShaderModule.addStructField(self.mod, fName, fTy, ShaderModule.BUILTIN_NONE, ShaderModule.INVALID_ID);
-                    fCount = fCount + (u32) 1;
+                    fCount = fCount + 1;
                 }
                 GlslFrontend.expectKind(self, TK_RBRACE, "expected '}'");
                 GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
@@ -832,7 +831,7 @@ class GlslFrontend {
             }
 
             if (GlslFrontend.checkKw(self, "in") || GlslFrontend.checkKw(self, "out")) {
-                self.pos = self.pos + (u32) 1;
+                self.pos = self.pos + 1;
                 GlslFrontend.expectIdent(self, "expected stage io type");
                 GlslFrontend.expectIdent(self, "expected stage io name");
                 GlslFrontend.expectKind(self, TK_SEMI, "expected ';'");
@@ -843,32 +842,32 @@ class GlslFrontend {
             string fnName = GlslFrontend.expectIdent(self, "expected function name");
             GlslFrontend.expectKind(self, TK_LPAREN, "expected '('");
             u32 pStart = self.mod.paramLen;
-            u32 pCount = (u32) 0;
+            u32 pCount = 0;
             while (self.ok && GlslFrontend.peekKind(self) != TK_RPAREN && GlslFrontend.peekKind(self) != TK_EOF) {
                 u32 pTy = GlslFrontend.resolveGlslType(self, GlslFrontend.expectIdent(self, "expected param type"));
                 string pName = GlslFrontend.expectIdent(self, "expected param name");
                 ShaderModule.addParam(self.mod, pName, pTy, ShaderModule.BUILTIN_NONE, ShaderModule.INVALID_ID);
-                pCount = pCount + (u32) 1;
+                pCount = pCount + 1;
                 if (!GlslFrontend.matchKind(self, TK_COMMA)) { break; }
             }
             GlslFrontend.expectKind(self, TK_RPAREN, "expected ')'");
             u32 body = GlslFrontend.parseBlock(self);
             u32 st = ShaderModule.STAGE_NONE;
-            u32 localWgX = (u32) 0;
-            u32 localWgY = (u32) 0;
-            u32 localWgZ = (u32) 0;
+            u32 localWgX = 0;
+            u32 localWgY = 0;
+            u32 localWgZ = 0;
             if (String.equals(fnName, "main")) {
                 st = (self.stageHint != ShaderModule.STAGE_NONE) ? self.stageHint : ShaderModule.STAGE_COMPUTE;
                 if (st == ShaderModule.STAGE_COMPUTE) {
-                    localWgX = (self.wgX > (u32) 0) ? self.wgX : (u32) 64;
-                    localWgY = (self.wgY > (u32) 0) ? self.wgY : (u32) 1;
-                    localWgZ = (self.wgZ > (u32) 0) ? self.wgZ : (u32) 1;
+                    localWgX = (self.wgX > 0) ? self.wgX : 64;
+                    localWgY = (self.wgY > 0) ? self.wgY : 1;
+                    localWgZ = (self.wgZ > 0) ? self.wgZ : 1;
                     u32 u32Ty = ShaderModule.internScalar(self.mod, ShaderType.KIND_U32, "u32");
-                    u32 vec3uTy = ShaderModule.internVec(self.mod, u32Ty, (u32) 3, "vec3u");
+                    u32 vec3uTy = ShaderModule.internVec(self.mod, u32Ty, 3, "vec3u");
                     pStart = self.mod.paramLen;
                     ShaderModule.addParam(self.mod, "gl_GlobalInvocationID", vec3uTy, ShaderModule.BUILTIN_GLOBAL_INVOCATION_ID, ShaderModule.INVALID_ID);
                     ShaderModule.addParam(self.mod, "gl_LocalInvocationIndex", u32Ty, ShaderModule.BUILTIN_LOCAL_INVOCATION_INDEX, ShaderModule.INVALID_ID);
-                    pCount = (u32) 2;
+                    pCount = 2;
                 }
             }
             ShaderModule.addFunction(self.mod, fnName, st, retTy, ShaderModule.BUILTIN_NONE, ShaderModule.INVALID_ID, pStart, pCount, body, localWgX, localWgY, localWgZ);
@@ -885,7 +884,7 @@ class GlslFrontend {
      */
     GlslFrontend parse(string source, string moduleName, u32 stage) {
         GlslFrontend fe = GlslFrontend(moduleName, stage);
-        if (source.len == (bytes) 0) {
+        if (source.len == 0) {
             GlslFrontend.fail(fe, "empty GLSL source");
             return fe;
         }

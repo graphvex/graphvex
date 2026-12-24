@@ -19,7 +19,6 @@
 #package vex.graphics.shader
 
 #import vex.lang.String
-#import vex.re.StringBuilder
 #import vex.graphics.shader.ShaderType
 #import vex.graphics.shader.ShaderModule
 
@@ -41,7 +40,7 @@
  * #intrinsic` overloads). Emits an Apache-2.0 SPDX header and compliant class
  * Javadoc so generated `.vex` files pass `vexlang lint` and `vexc` cleanly.
  *
- * Memory, Ownership & `#hotcode`: allocates a `StringBuilder` in the active arena
+ * Memory, Ownership & `#hotcode`: allocates a buffered `string` in the active arena
  * (not `#hotcode`-safe). `isOk` is O(1) (`#hotcode`-safe). Caller owns the
  * returned `DiscreteBackend` and must call `deconstruct(res)` when done.
  *
@@ -93,144 +92,130 @@ class DiscreteBackend {
         self.uniformVar = "";
     }
 
-    private fn emitIndent(StringBuilder sb, u32 depth) {
-        for (u32 i = (u32) 0; i < depth; i = i + (u32) 1) {
-            StringBuilder.append(sb, "    ");
+    private fn emitIndent(self, u32 depth) {
+        for (u32 i : [0, depth]) {
+            self.vexSource += "    ";
         }
     }
 
     private string vexScalarName(u32 kind) {
-        if (kind == ShaderType.KIND_VOID) { return "fn"; }
-        if (kind == ShaderType.KIND_BOOL) { return "bool"; }
-        if (kind == ShaderType.KIND_I32) { return "i32"; }
-        if (kind == ShaderType.KIND_U32) { return "u32"; }
-        if (kind == ShaderType.KIND_F32) { return "f32"; }
-        if (kind == ShaderType.KIND_F16) { return "f32"; }
+        if (kind == ShaderType.KIND_VOID) return "fn";
+        if (kind == ShaderType.KIND_BOOL) return "bool";
+        if (kind == ShaderType.KIND_I32) return "i32";
+        if (kind == ShaderType.KIND_U32) return "u32";
+        if (kind == ShaderType.KIND_F32) return "f32";
+        if (kind == ShaderType.KIND_F16) return "f32";
         return "u32";
     }
 
     private string vexTypeName(ShaderModule mod, u32 typeIdx) {
-        if (typeIdx >= mod.typeLen) { return "u32"; }
+        if (typeIdx >= mod.typeLen) return "u32";
         ShaderType t = mod.typeItems[typeIdx];
-        if (ShaderType.isScalar(t)) {
-            return DiscreteBackend.vexScalarName(t.kind);
-        }
+        if (ShaderType.isScalar(t)) return DiscreteBackend.vexScalarName(t.kind);
         if (t.kind == ShaderType.KIND_ARRAY) {
-            StringBuilder sb = StringBuilder((bytes) 16);
-            StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, t.elemType));
-            StringBuilder.append(sb, "[]");
-            string out = StringBuilder.toString(sb);
-            deconstruct(sb);
+            string out = String.buffer(16);
+            out += DiscreteBackend.vexTypeName(mod, t.elemType);
+            out += "[]";
             return out;
         }
-        if (t.kind == ShaderType.KIND_STRUCT) {
-            return t.name;
-        }
+        if (t.kind == ShaderType.KIND_STRUCT) return t.name;
         return "u32";
     }
 
     private string mapOp(u32 op) {
-        if (op == ShaderModule.OP_ADD) { return "+"; }
-        if (op == ShaderModule.OP_SUB) { return "-"; }
-        if (op == ShaderModule.OP_MUL) { return "*"; }
-        if (op == ShaderModule.OP_DIV) { return "/"; }
-        if (op == ShaderModule.OP_MOD) { return "%"; }
-        if (op == ShaderModule.OP_BAND) { return "&"; }
-        if (op == ShaderModule.OP_BOR) { return "|"; }
-        if (op == ShaderModule.OP_BXOR) { return "^"; }
-        if (op == ShaderModule.OP_SHL) { return "<<"; }
-        if (op == ShaderModule.OP_SHR) { return ">>"; }
-        if (op == ShaderModule.OP_EQ) { return "=="; }
-        if (op == ShaderModule.OP_NEQ) { return "!="; }
-        if (op == ShaderModule.OP_LT) { return "<"; }
-        if (op == ShaderModule.OP_LTE) { return "<="; }
-        if (op == ShaderModule.OP_GT) { return ">"; }
-        if (op == ShaderModule.OP_GTE) { return ">="; }
-        if (op == ShaderModule.OP_AND) { return "&&"; }
-        if (op == ShaderModule.OP_OR) { return "||"; }
+        if (op == ShaderModule.OP_ADD) return "+";
+        if (op == ShaderModule.OP_SUB) return "-";
+        if (op == ShaderModule.OP_MUL) return "*";
+        if (op == ShaderModule.OP_DIV) return "/";
+        if (op == ShaderModule.OP_MOD) return "%";
+        if (op == ShaderModule.OP_BAND) return "&";
+        if (op == ShaderModule.OP_BOR) return "|";
+        if (op == ShaderModule.OP_BXOR) return "^";
+        if (op == ShaderModule.OP_SHL) return "<<";
+        if (op == ShaderModule.OP_SHR) return ">>";
+        if (op == ShaderModule.OP_EQ) return "==";
+        if (op == ShaderModule.OP_NEQ) return "!=";
+        if (op == ShaderModule.OP_LT) return "<";
+        if (op == ShaderModule.OP_LTE) return "<=";
+        if (op == ShaderModule.OP_GT) return ">";
+        if (op == ShaderModule.OP_GTE) return ">=";
+        if (op == ShaderModule.OP_AND) return "&&";
+        if (op == ShaderModule.OP_OR) return "||";
         return "+";
     }
 
     private string mapMathCall(string name) {
-        if (String.equals(name, "sqrt")) { return "Math.sqrt"; }
-        if (String.equals(name, "cos")) { return "Math.cos"; }
-        if (String.equals(name, "sin")) { return "Math.sin"; }
-        if (String.equals(name, "tan")) { return "Math.tan"; }
-        if (String.equals(name, "tanh")) { return "Math.tanh"; }
-        if (String.equals(name, "abs") || String.equals(name, "fabs")) { return "Math.abs"; }
-        if (String.equals(name, "max") || String.equals(name, "fmax")) { return "Math.max"; }
-        if (String.equals(name, "min") || String.equals(name, "fmin")) { return "Math.min"; }
-        if (String.equals(name, "clamp")) { return "Math.clamp"; }
-        if (String.equals(name, "floor")) { return "Math.floor"; }
-        if (String.equals(name, "ceil")) { return "Math.ceil"; }
-        if (String.equals(name, "exp")) { return "Math.exp"; }
-        if (String.equals(name, "log")) { return "Math.log"; }
-        if (String.equals(name, "pow")) { return "Math.pow"; }
+        if (String.equals(name, "sqrt")) return "Math.sqrt";
+        if (String.equals(name, "cos")) return "Math.cos";
+        if (String.equals(name, "sin")) return "Math.sin";
+        if (String.equals(name, "tan")) return "Math.tan";
+        if (String.equals(name, "tanh")) return "Math.tanh";
+        if (String.equals(name, "abs") || String.equals(name, "fabs")) return "Math.abs";
+        if (String.equals(name, "max") || String.equals(name, "fmax")) return "Math.max";
+        if (String.equals(name, "min") || String.equals(name, "fmin")) return "Math.min";
+        if (String.equals(name, "clamp")) return "Math.clamp";
+        if (String.equals(name, "floor")) return "Math.floor";
+        if (String.equals(name, "ceil")) return "Math.ceil";
+        if (String.equals(name, "exp")) return "Math.exp";
+        if (String.equals(name, "log")) return "Math.log";
+        if (String.equals(name, "pow")) return "Math.pow";
         return name;
     }
 
-    private fn emitExpr(self, ShaderModule mod, u32 exprIdx, StringBuilder sb) {
-        if (exprIdx >= mod.exprLen) { return; }
+    private fn emitExpr(self, ShaderModule mod, u32 exprIdx) {
+        if (exprIdx >= mod.exprLen) return;
         u32 k = mod.exprKind[exprIdx];
-        if (k == ShaderModule.EXPR_INT_LIT) {
-            StringBuilder.append(sb, "((u32) ");
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
-            StringBuilder.append(sb, ")");
-            return;
-        }
-        if (k == ShaderModule.EXPR_UINT_LIT) {
-            StringBuilder.append(sb, "((u32) ");
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
-            StringBuilder.append(sb, ")");
+        if (k == ShaderModule.EXPR_INT_LIT || k == ShaderModule.EXPR_UINT_LIT) {
+            self.vexSource += "((u32) ";
+            self.vexSource += mod.exprText[exprIdx];
+            self.vexSource += ")";
             return;
         }
         if (k == ShaderModule.EXPR_FLOAT_LIT) {
             string ft = mod.exprText[exprIdx];
-            StringBuilder.append(sb, ft);
-            if (!String.contains(ft, ".")) {
-                StringBuilder.append(sb, ".0");
-            }
-            StringBuilder.append(sb, "f");
+            self.vexSource += ft;
+            if (!String.contains(ft, ".")) self.vexSource += ".0";
+            self.vexSource += "f";
             return;
         }
         if (k == ShaderModule.EXPR_BOOL_LIT) {
-            StringBuilder.append(sb, mod.exprText[exprIdx]);
+            self.vexSource += mod.exprText[exprIdx];
             return;
         }
         if (k == ShaderModule.EXPR_IDENT) {
             string id = mod.exprText[exprIdx];
             if (String.equals(id, self.gidName)) {
-                StringBuilder.append(sb, "gid");
+                self.vexSource += "gid";
                 return;
             }
-            StringBuilder.append(sb, id);
+            self.vexSource += id;
             return;
         }
         if (k == ShaderModule.EXPR_UNARY) {
             u32 op = mod.exprOp[exprIdx];
-            StringBuilder.append(sb, "(");
-            if (op == ShaderModule.OP_NEG) { StringBuilder.append(sb, "-"); }
-            else if (op == ShaderModule.OP_NOT) { StringBuilder.append(sb, "!"); }
-            else if (op == ShaderModule.OP_BNOT) { StringBuilder.append(sb, "~"); }
-            DiscreteBackend.emitExpr(self, mod, mod.exprA[exprIdx], sb);
-            StringBuilder.append(sb, ")");
+            self.vexSource += "(";
+            if (op == ShaderModule.OP_NEG) self.vexSource += "-";
+            else if (op == ShaderModule.OP_NOT) self.vexSource += "!";
+            else if (op == ShaderModule.OP_BNOT) self.vexSource += "~";
+            DiscreteBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.vexSource += ")";
             return;
         }
         if (k == ShaderModule.EXPR_BINARY) {
-            StringBuilder.append(sb, "(");
-            DiscreteBackend.emitExpr(self, mod, mod.exprA[exprIdx], sb);
-            StringBuilder.append(sb, " ");
-            StringBuilder.append(sb, DiscreteBackend.mapOp(mod.exprOp[exprIdx]));
-            StringBuilder.append(sb, " ");
-            DiscreteBackend.emitExpr(self, mod, mod.exprB[exprIdx], sb);
-            StringBuilder.append(sb, ")");
+            self.vexSource += "(";
+            DiscreteBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.vexSource += " ";
+            self.vexSource += DiscreteBackend.mapOp(mod.exprOp[exprIdx]);
+            self.vexSource += " ";
+            DiscreteBackend.emitExpr(self, mod, mod.exprB[exprIdx]);
+            self.vexSource += ")";
             return;
         }
         if (k == ShaderModule.EXPR_INDEX) {
-            DiscreteBackend.emitExpr(self, mod, mod.exprA[exprIdx], sb);
-            StringBuilder.append(sb, "[");
-            DiscreteBackend.emitExpr(self, mod, mod.exprB[exprIdx], sb);
-            StringBuilder.append(sb, "]");
+            DiscreteBackend.emitExpr(self, mod, mod.exprA[exprIdx]);
+            self.vexSource += "[";
+            DiscreteBackend.emitExpr(self, mod, mod.exprB[exprIdx]);
+            self.vexSource += "]";
             return;
         }
         if (k == ShaderModule.EXPR_MEMBER) {
@@ -239,175 +224,173 @@ class DiscreteBackend {
             if (base < mod.exprLen && mod.exprKind[base] == ShaderModule.EXPR_IDENT) {
                 string baseName = mod.exprText[base];
                 if (String.equals(baseName, self.gidName) && String.equals(mem, "x")) {
-                    StringBuilder.append(sb, "gid");
+                    self.vexSource += "gid";
                     return;
                 }
-                if (self.uniformVar.len > (bytes) 0 && String.equals(baseName, self.uniformVar)) {
-                    StringBuilder.append(sb, mem);
+                if (self.uniformVar.len > 0 && String.equals(baseName, self.uniformVar)) {
+                    self.vexSource += mem;
                     return;
                 }
             }
-            DiscreteBackend.emitExpr(self, mod, base, sb);
-            StringBuilder.append(sb, ".");
-            StringBuilder.append(sb, mem);
+            DiscreteBackend.emitExpr(self, mod, base);
+            self.vexSource += ".";
+            self.vexSource += mem;
             return;
         }
         if (k == ShaderModule.EXPR_CONSTRUCT) {
             u32 ty = mod.exprA[exprIdx];
             u32 aStart = mod.exprArgStart[exprIdx];
             u32 aCount = mod.exprArgCount[exprIdx];
-            if (aCount == (u32) 1 && ty < mod.typeLen && ShaderType.isScalar(mod.typeItems[ty])) {
-                StringBuilder.append(sb, "((");
-                StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, ty));
-                StringBuilder.append(sb, ") (");
-                DiscreteBackend.emitExpr(self, mod, mod.argExprs[aStart], sb);
-                StringBuilder.append(sb, "))");
+            if (aCount == 1 && ty < mod.typeLen && ShaderType.isScalar(mod.typeItems[ty])) {
+                self.vexSource += "((";
+                self.vexSource += DiscreteBackend.vexTypeName(mod, ty);
+                self.vexSource += ") (";
+                DiscreteBackend.emitExpr(self, mod, mod.argExprs[aStart]);
+                self.vexSource += "))";
                 return;
             }
-            StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, ty));
-            StringBuilder.append(sb, "(");
-            for (u32 i = (u32) 0; i < aCount; i = i + (u32) 1) {
-                if (i > (u32) 0) { StringBuilder.append(sb, ", "); }
-                DiscreteBackend.emitExpr(self, mod, mod.argExprs[aStart + i], sb);
+            self.vexSource += DiscreteBackend.vexTypeName(mod, ty);
+            self.vexSource += "(";
+            for (u32 i : [0, aCount]) {
+                if (i > 0) self.vexSource += ", ";
+                DiscreteBackend.emitExpr(self, mod, mod.argExprs[aStart + i]);
             }
-            StringBuilder.append(sb, ")");
+            self.vexSource += ")";
             return;
         }
         if (k == ShaderModule.EXPR_CALL) {
             string fnName = DiscreteBackend.mapMathCall(mod.exprText[exprIdx]);
             u32 aStart = mod.exprArgStart[exprIdx];
             u32 aCount = mod.exprArgCount[exprIdx];
-            StringBuilder.append(sb, fnName);
-            StringBuilder.append(sb, "(");
-            for (u32 i = (u32) 0; i < aCount; i = i + (u32) 1) {
-                if (i > (u32) 0) { StringBuilder.append(sb, ", "); }
-                DiscreteBackend.emitExpr(self, mod, mod.argExprs[aStart + i], sb);
+            self.vexSource += fnName;
+            self.vexSource += "(";
+            for (u32 i : [0, aCount]) {
+                if (i > 0) self.vexSource += ", ";
+                DiscreteBackend.emitExpr(self, mod, mod.argExprs[aStart + i]);
             }
-            StringBuilder.append(sb, ")");
+            self.vexSource += ")";
         }
     }
 
-    private fn emitStmt(self, ShaderModule mod, u32 stmtIdx, u32 depth, StringBuilder sb) {
-        if (stmtIdx >= mod.stmtLen) { return; }
+    private fn emitStmt(self, ShaderModule mod, u32 stmtIdx, u32 depth) {
+        if (stmtIdx >= mod.stmtLen) return;
         u32 k = mod.stmtKind[stmtIdx];
         if (k == ShaderModule.STMT_BLOCK) {
             u32 start = mod.stmtChildStart[stmtIdx];
             u32 count = mod.stmtChildCount[stmtIdx];
-            for (u32 i = (u32) 0; i < count; i = i + (u32) 1) {
-                DiscreteBackend.emitStmt(self, mod, mod.stmtChildren[start + i], depth, sb);
+            for (u32 i : [0, count]) {
+                DiscreteBackend.emitStmt(self, mod, mod.stmtChildren[start + i], depth);
             }
             return;
         }
         if (k == ShaderModule.STMT_LET || k == ShaderModule.STMT_VAR) {
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, mod.stmtType[stmtIdx]));
-            StringBuilder.append(sb, " ");
-            StringBuilder.append(sb, mod.stmtName[stmtIdx]);
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += DiscreteBackend.vexTypeName(mod, mod.stmtType[stmtIdx]);
+            self.vexSource += " ";
+            self.vexSource += mod.stmtName[stmtIdx];
             if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) {
-                StringBuilder.append(sb, " = ");
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
+                self.vexSource += " = ";
+                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
             }
-            StringBuilder.append(sb, ";\n");
+            self.vexSource += ";\n";
             return;
         }
         if (k == ShaderModule.STMT_ASSIGN) {
-            DiscreteBackend.emitIndent(sb, depth);
-            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
+            DiscreteBackend.emitIndent(self, depth);
+            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
             if (mod.stmtOp[stmtIdx] != ShaderModule.OP_NONE) {
-                StringBuilder.append(sb, " = ");
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
-                StringBuilder.append(sb, " ");
-                StringBuilder.append(sb, DiscreteBackend.mapOp(mod.stmtOp[stmtIdx]));
-                StringBuilder.append(sb, " ");
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stmtIdx], sb);
+                self.vexSource += " = ";
+                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+                self.vexSource += " ";
+                self.vexSource += DiscreteBackend.mapOp(mod.stmtOp[stmtIdx]);
+                self.vexSource += " ";
+                DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stmtIdx]);
             } else {
-                StringBuilder.append(sb, " = ");
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stmtIdx], sb);
+                self.vexSource += " = ";
+                DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stmtIdx]);
             }
-            StringBuilder.append(sb, ";\n");
+            self.vexSource += ";\n";
             return;
         }
         if (k == ShaderModule.STMT_RETURN) {
-            DiscreteBackend.emitIndent(sb, depth);
+            DiscreteBackend.emitIndent(self, depth);
             if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) {
-                StringBuilder.append(sb, "return ");
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
-                StringBuilder.append(sb, ";\n");
+                self.vexSource += "return ";
+                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+                self.vexSource += ";\n";
             } else {
-                StringBuilder.append(sb, "return;\n");
+                self.vexSource += "return;\n";
             }
             return;
         }
         if (k == ShaderModule.STMT_IF) {
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, "if (");
-            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
-            StringBuilder.append(sb, ") {\n");
-            DiscreteBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + (u32) 1, sb);
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, "}");
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += "if (";
+            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.vexSource += ") {\n";
+            DiscreteBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + 1);
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += "}";
             if (mod.stmtSubB[stmtIdx] != ShaderModule.INVALID_ID) {
-                StringBuilder.append(sb, " else {\n");
-                DiscreteBackend.emitStmt(self, mod, mod.stmtSubB[stmtIdx], depth + (u32) 1, sb);
-                DiscreteBackend.emitIndent(sb, depth);
-                StringBuilder.append(sb, "}");
+                self.vexSource += " else {\n";
+                DiscreteBackend.emitStmt(self, mod, mod.stmtSubB[stmtIdx], depth + 1);
+                DiscreteBackend.emitIndent(self, depth);
+                self.vexSource += "}";
             }
-            StringBuilder.append(sb, "\n");
+            self.vexSource += "\n";
             return;
         }
         if (k == ShaderModule.STMT_WHILE) {
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, "while (");
-            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
-            StringBuilder.append(sb, ") {\n");
-            DiscreteBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + (u32) 1, sb);
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, "}\n");
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += "while (";
+            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.vexSource += ") {\n";
+            DiscreteBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + 1);
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += "}\n";
             return;
         }
         if (k == ShaderModule.STMT_FOR) {
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, "for (");
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += "for (";
             u32 initS = mod.stmtType[stmtIdx];
             if (initS != ShaderModule.INVALID_ID && initS < mod.stmtLen) {
-                StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, mod.stmtType[initS]));
-                StringBuilder.append(sb, " ");
-                StringBuilder.append(sb, mod.stmtName[initS]);
+                self.vexSource += DiscreteBackend.vexTypeName(mod, mod.stmtType[initS]);
+                self.vexSource += " ";
+                self.vexSource += mod.stmtName[initS];
                 if (mod.stmtExprA[initS] != ShaderModule.INVALID_ID) {
-                    StringBuilder.append(sb, " = ");
-                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[initS], sb);
+                    self.vexSource += " = ";
+                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[initS]);
                 }
             }
-            StringBuilder.append(sb, "; ");
-            if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) {
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
-            }
-            StringBuilder.append(sb, "; ");
+            self.vexSource += "; ";
+            if (mod.stmtExprA[stmtIdx] != ShaderModule.INVALID_ID) DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.vexSource += "; ";
             u32 stepS = mod.stmtSubB[stmtIdx];
             if (stepS != ShaderModule.INVALID_ID && stepS < mod.stmtLen) {
-                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stepS], sb);
+                DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stepS]);
                 if (mod.stmtOp[stepS] != ShaderModule.OP_NONE) {
-                    StringBuilder.append(sb, " = ");
-                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stepS], sb);
-                    StringBuilder.append(sb, " ");
-                    StringBuilder.append(sb, DiscreteBackend.mapOp(mod.stmtOp[stepS]));
-                    StringBuilder.append(sb, " ");
-                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stepS], sb);
+                    self.vexSource += " = ";
+                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stepS]);
+                    self.vexSource += " ";
+                    self.vexSource += DiscreteBackend.mapOp(mod.stmtOp[stepS]);
+                    self.vexSource += " ";
+                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stepS]);
                 } else {
-                    StringBuilder.append(sb, " = ");
-                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stepS], sb);
+                    self.vexSource += " = ";
+                    DiscreteBackend.emitExpr(self, mod, mod.stmtExprB[stepS]);
                 }
             }
-            StringBuilder.append(sb, ") {\n");
-            DiscreteBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + (u32) 1, sb);
-            DiscreteBackend.emitIndent(sb, depth);
-            StringBuilder.append(sb, "}\n");
+            self.vexSource += ") {\n";
+            DiscreteBackend.emitStmt(self, mod, mod.stmtSubA[stmtIdx], depth + 1);
+            DiscreteBackend.emitIndent(self, depth);
+            self.vexSource += "}\n";
             return;
         }
         if (k == ShaderModule.STMT_EXPR) {
-            DiscreteBackend.emitIndent(sb, depth);
-            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx], sb);
-            StringBuilder.append(sb, ";\n");
+            DiscreteBackend.emitIndent(self, depth);
+            DiscreteBackend.emitExpr(self, mod, mod.stmtExprA[stmtIdx]);
+            self.vexSource += ";\n";
         }
     }
 
@@ -425,121 +408,113 @@ class DiscreteBackend {
             res.errMsg = "discrete backend received null ShaderModule";
             return res;
         }
-        StringBuilder sb = StringBuilder((bytes) 2048);
-        StringBuilder.append(sb, "/*\n");
-        StringBuilder.append(sb, " * Copyright (c) 2026 vexgraph\n");
-        StringBuilder.append(sb, " *\n");
-        StringBuilder.append(sb, " * Licensed under the Apache License, Version 2.0 (the \"License\");\n");
-        StringBuilder.append(sb, " * you may not use this file except in compliance with the License.\n");
-        StringBuilder.append(sb, " * You may obtain a copy of the License at\n");
-        StringBuilder.append(sb, " *\n");
-        StringBuilder.append(sb, " *     http://www.apache.org/licenses/LICENSE-2.0\n");
-        StringBuilder.append(sb, " *\n");
-        StringBuilder.append(sb, " * Unless required by applicable law or agreed to in writing, software\n");
-        StringBuilder.append(sb, " * distributed under the License is distributed on an \"AS IS\" BASIS,\n");
-        StringBuilder.append(sb, " * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n");
-        StringBuilder.append(sb, " * See the License for the specific language governing permissions and\n");
-        StringBuilder.append(sb, " * limitations under the License.\n");
-        StringBuilder.append(sb, " *\n");
-        StringBuilder.append(sb, " * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n");
-        StringBuilder.append(sb, " */\n\n");
-        StringBuilder.append(sb, "#import vex.lang.Math\n\n");
-        StringBuilder.append(sb, "/**\n");
-        StringBuilder.append(sb, " * Auto-generated `#discrete` Vex shader class lowered from `ShaderModule` IR.\n");
-        StringBuilder.append(sb, " *\n");
-        StringBuilder.append(sb, " * Example:\n");
-        StringBuilder.append(sb, " * ```vex\n");
-        StringBuilder.append(sb, " * ");
-        StringBuilder.append(sb, className);
-        StringBuilder.append(sb, ".firePixel(buf, (u32) 0, (u32) 64, (u32) 64, 1.0f);\n");
-        StringBuilder.append(sb, " * ```\n");
-        StringBuilder.append(sb, " */\n");
-        StringBuilder.append(sb, "class ");
-        StringBuilder.append(sb, className);
-        StringBuilder.append(sb, " {\n");
+        res.vexSource = String.buffer(2048);
+        res.vexSource += "/*\n";
+        res.vexSource += " * Copyright (c) 2026 vexgraph\n";
+        res.vexSource += " *\n";
+        res.vexSource += " * Licensed under the Apache License, Version 2.0 (the \"License\");\n";
+        res.vexSource += " * you may not use this file except in compliance with the License.\n";
+        res.vexSource += " * You may obtain a copy of the License at\n";
+        res.vexSource += " *\n";
+        res.vexSource += " *     http://www.apache.org/licenses/LICENSE-2.0\n";
+        res.vexSource += " *\n";
+        res.vexSource += " * Unless required by applicable law or agreed to in writing, software\n";
+        res.vexSource += " * distributed under the License is distributed on an \"AS IS\" BASIS,\n";
+        res.vexSource += " * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n";
+        res.vexSource += " * See the License for the specific language governing permissions and\n";
+        res.vexSource += " * limitations under the License.\n";
+        res.vexSource += " *\n";
+        res.vexSource += " * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n";
+        res.vexSource += " */\n\n";
+        res.vexSource += "#import vex.lang.Math\n\n";
+        res.vexSource += "/**\n";
+        res.vexSource += " * Auto-generated `#discrete` Vex shader class lowered from `ShaderModule` IR.\n";
+        res.vexSource += " *\n";
+        res.vexSource += " * Example:\n";
+        res.vexSource += " * ```vex\n";
+        res.vexSource += " * ";
+        res.vexSource += className;
+        res.vexSource += ".firePixel(buf, (u32) 0, (u32) 64, (u32) 64, 1.0f);\n";
+        res.vexSource += " * ```\n";
+        res.vexSource += " */\n";
+        res.vexSource += "class ";
+        res.vexSource += className;
+        res.vexSource += " {\n";
 
-        for (u32 fi = (u32) 0; fi < mod.fnLen; fi = fi + (u32) 1) {
+        for (u32 fi : [0, mod.fnLen]) {
             u32 st = mod.fnStage[fi];
-            if (st != ShaderModule.STAGE_COMPUTE) { continue; }
+            if (st != ShaderModule.STAGE_COMPUTE) continue;
             res.gidName = "gid";
             res.uniformVar = "";
 
             u32 pStart = mod.fnParamStart[fi];
             u32 pCount = mod.fnParamCount[fi];
-            for (u32 pi = (u32) 0; pi < pCount; pi = pi + (u32) 1) {
+            for (u32 pi : [0, pCount]) {
                 u32 pIdx = pStart + pi;
-                if (mod.paramBuiltin[pIdx] == ShaderModule.BUILTIN_GLOBAL_INVOCATION_ID) {
-                    res.gidName = mod.paramName[pIdx];
-                }
+                if (mod.paramBuiltin[pIdx] == ShaderModule.BUILTIN_GLOBAL_INVOCATION_ID) res.gidName = mod.paramName[pIdx];
             }
 
-            StringBuilder.append(sb, "    /**\n");
-            StringBuilder.append(sb, "     * Lowered `#discrete` compute kernel from shared Shader IR.\n");
-            StringBuilder.append(sb, "     */\n");
-            StringBuilder.append(sb, "    #discrete\n");
-            StringBuilder.append(sb, "    fn ");
-            StringBuilder.append(sb, mod.fnName[fi]);
-            StringBuilder.append(sb, "(");
+            res.vexSource += "    /**\n";
+            res.vexSource += "     * Lowered `#discrete` compute kernel from shared Shader IR.\n";
+            res.vexSource += "     */\n";
+            res.vexSource += "    #discrete\n";
+            res.vexSource += "    fn ";
+            res.vexSource += mod.fnName[fi];
+            res.vexSource += "(";
 
             bool firstParam = true;
             string primaryBuf = "";
-            for (u32 bi = (u32) 0; bi < mod.bindLen; bi = bi + (u32) 1) {
-                if (mod.bindIsConst[bi] != (u32) 0) { continue; }
+            for (u32 bi : [0, mod.bindLen]) {
+                if (mod.bindIsConst[bi] != 0) continue;
                 u32 sp = mod.bindSpace[bi];
                 if (sp == ShaderType.SPACE_STORAGE_READ || sp == ShaderType.SPACE_STORAGE_RW) {
-                    if (!firstParam) { StringBuilder.append(sb, ", "); }
+                    if (!firstParam) res.vexSource += ", ";
                     firstParam = false;
-                    StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, mod.bindType[bi]));
-                    StringBuilder.append(sb, " ");
-                    StringBuilder.append(sb, mod.bindName[bi]);
-                    if (primaryBuf.len == (bytes) 0) {
-                        primaryBuf = mod.bindName[bi];
-                    }
+                    res.vexSource += DiscreteBackend.vexTypeName(mod, mod.bindType[bi]);
+                    res.vexSource += " ";
+                    res.vexSource += mod.bindName[bi];
+                    if (primaryBuf.len == 0) primaryBuf = mod.bindName[bi];
                 }
             }
-            if (!firstParam) { StringBuilder.append(sb, ", "); }
+            if (!firstParam) res.vexSource += ", ";
             firstParam = false;
-            StringBuilder.append(sb, "u32 gid");
+            res.vexSource += "u32 gid";
 
-            for (u32 bi = (u32) 0; bi < mod.bindLen; bi = bi + (u32) 1) {
-                if (mod.bindIsConst[bi] != (u32) 0) { continue; }
+            for (u32 bi : [0, mod.bindLen]) {
+                if (mod.bindIsConst[bi] != 0) continue;
                 if (mod.bindSpace[bi] == ShaderType.SPACE_UNIFORM) {
                     res.uniformVar = mod.bindName[bi];
                     u32 uTyIdx = mod.bindType[bi];
                     if (uTyIdx < mod.typeLen && mod.typeItems[uTyIdx].kind == ShaderType.KIND_STRUCT) {
                         ShaderType ut = mod.typeItems[uTyIdx];
-                        for (u32 ufi = (u32) 0; ufi < ut.fieldCount; ufi = ufi + (u32) 1) {
+                        for (u32 ufi : [0, ut.fieldCount]) {
                             u32 fIdx = ut.fieldStart + ufi;
-                            StringBuilder.append(sb, ", ");
-                            StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, mod.sfType[fIdx]));
-                            StringBuilder.append(sb, " ");
-                            StringBuilder.append(sb, mod.sfName[fIdx]);
+                            res.vexSource += ", ";
+                            res.vexSource += DiscreteBackend.vexTypeName(mod, mod.sfType[fIdx]);
+                            res.vexSource += " ";
+                            res.vexSource += mod.sfName[fIdx];
                         }
                     } else {
-                        StringBuilder.append(sb, ", ");
-                        StringBuilder.append(sb, DiscreteBackend.vexTypeName(mod, uTyIdx));
-                        StringBuilder.append(sb, " ");
-                        StringBuilder.append(sb, mod.bindName[bi]);
+                        res.vexSource += ", ";
+                        res.vexSource += DiscreteBackend.vexTypeName(mod, uTyIdx);
+                        res.vexSource += " ";
+                        res.vexSource += mod.bindName[bi];
                     }
                 }
             }
-            StringBuilder.append(sb, ") {\n");
-            if (primaryBuf.len > (bytes) 0) {
-                StringBuilder.append(sb, "        if ((bytes) gid >= ");
-                StringBuilder.append(sb, primaryBuf);
-                StringBuilder.append(sb, ".len) {\n");
-                StringBuilder.append(sb, "            return;\n");
-                StringBuilder.append(sb, "        }\n");
+            res.vexSource += ") {\n";
+            if (primaryBuf.len > 0) {
+                res.vexSource += "        if ((bytes) gid >= ";
+                res.vexSource += primaryBuf;
+                res.vexSource += ".len) {\n";
+                res.vexSource += "            return;\n";
+                res.vexSource += "        }\n";
             }
-            if (mod.fnBodyStmt[fi] != ShaderModule.INVALID_ID) {
-                DiscreteBackend.emitStmt(res, mod, mod.fnBodyStmt[fi], (u32) 2, sb);
-            }
-            StringBuilder.append(sb, "    }\n");
+            if (mod.fnBodyStmt[fi] != ShaderModule.INVALID_ID) DiscreteBackend.emitStmt(res, mod, mod.fnBodyStmt[fi], 2);
+            res.vexSource += "    }\n";
         }
 
-        StringBuilder.append(sb, "}\n");
-        res.vexSource = StringBuilder.toString(sb);
-        deconstruct(sb);
+        res.vexSource += "}\n";
         return res;
     }
 

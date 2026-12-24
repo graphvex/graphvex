@@ -91,76 +91,76 @@
  * @see vex.graphics.shader.ShaderCompiler
  */
 class SpirvBackend {
-    #final u32 SPIRV_MAGIC = (u32) 119734787;
-    #final u32 SPIRV_VERSION_1_5 = (u32) 66816;
-    #final u32 SPIRV_GENERATOR_VEX = (u32) 5653848;
+    #final u32 SPIRV_MAGIC = 119734787;
+    #final u32 SPIRV_VERSION_1_5 = 66816;
+    #final u32 SPIRV_GENERATOR_VEX = 5653848;
 
-    #final u32 OP_NAME = (u32) 5;
-    #final u32 OP_EXT_INST_IMPORT = (u32) 11;
-    #final u32 OP_MEMORY_MODEL = (u32) 14;
-    #final u32 OP_ENTRY_POINT = (u32) 15;
-    #final u32 OP_EXECUTION_MODE = (u32) 16;
-    #final u32 OP_CAPABILITY = (u32) 17;
-    #final u32 OP_TYPE_VOID = (u32) 19;
-    #final u32 OP_TYPE_BOOL = (u32) 20;
-    #final u32 OP_TYPE_INT = (u32) 21;
-    #final u32 OP_TYPE_FLOAT = (u32) 22;
-    #final u32 OP_TYPE_VECTOR = (u32) 23;
-    #final u32 OP_TYPE_MATRIX = (u32) 24;
-    #final u32 OP_TYPE_IMAGE = (u32) 25;
-    #final u32 OP_TYPE_SAMPLER = (u32) 26;
-    #final u32 OP_TYPE_ARRAY = (u32) 28;
-    #final u32 OP_TYPE_RUNTIME_ARRAY = (u32) 29;
-    #final u32 OP_TYPE_STRUCT = (u32) 30;
-    #final u32 OP_TYPE_POINTER = (u32) 32;
-    #final u32 OP_TYPE_FUNCTION = (u32) 33;
-    #final u32 OP_CONSTANT = (u32) 43;
-    #final u32 OP_FUNCTION = (u32) 54;
-    #final u32 OP_FUNCTION_END = (u32) 56;
-    #final u32 OP_VARIABLE = (u32) 59;
-    #final u32 OP_DECORATE = (u32) 71;
-    #final u32 OP_MEMBER_DECORATE = (u32) 72;
-    #final u32 OP_CONTROL_BARRIER = (u32) 224;
-    #final u32 OP_LABEL = (u32) 248;
-    #final u32 OP_RETURN = (u32) 253;
+    #final u32 OP_NAME = 5;
+    #final u32 OP_EXT_INST_IMPORT = 11;
+    #final u32 OP_MEMORY_MODEL = 14;
+    #final u32 OP_ENTRY_POINT = 15;
+    #final u32 OP_EXECUTION_MODE = 16;
+    #final u32 OP_CAPABILITY = 17;
+    #final u32 OP_TYPE_VOID = 19;
+    #final u32 OP_TYPE_BOOL = 20;
+    #final u32 OP_TYPE_INT = 21;
+    #final u32 OP_TYPE_FLOAT = 22;
+    #final u32 OP_TYPE_VECTOR = 23;
+    #final u32 OP_TYPE_MATRIX = 24;
+    #final u32 OP_TYPE_IMAGE = 25;
+    #final u32 OP_TYPE_SAMPLER = 26;
+    #final u32 OP_TYPE_ARRAY = 28;
+    #final u32 OP_TYPE_RUNTIME_ARRAY = 29;
+    #final u32 OP_TYPE_STRUCT = 30;
+    #final u32 OP_TYPE_POINTER = 32;
+    #final u32 OP_TYPE_FUNCTION = 33;
+    #final u32 OP_CONSTANT = 43;
+    #final u32 OP_FUNCTION = 54;
+    #final u32 OP_FUNCTION_END = 56;
+    #final u32 OP_VARIABLE = 59;
+    #final u32 OP_DECORATE = 71;
+    #final u32 OP_MEMBER_DECORATE = 72;
+    #final u32 OP_CONTROL_BARRIER = 224;
+    #final u32 OP_LABEL = 248;
+    #final u32 OP_RETURN = 253;
 
-    #final u32 CAP_SHADER = (u32) 1;
-    #final u32 ADDR_LOGICAL = (u32) 0;
-    #final u32 MEM_GLSL450 = (u32) 1;
+    #final u32 CAP_SHADER = 1;
+    #final u32 ADDR_LOGICAL = 0;
+    #final u32 MEM_GLSL450 = 1;
 
-    #final u32 EXEC_VERTEX = (u32) 0;
-    #final u32 EXEC_FRAGMENT = (u32) 4;
-    #final u32 EXEC_GLCOMPUTE = (u32) 5;
+    #final u32 EXEC_VERTEX = 0;
+    #final u32 EXEC_FRAGMENT = 4;
+    #final u32 EXEC_GLCOMPUTE = 5;
 
-    #final u32 MODE_ORIGIN_UPPER_LEFT = (u32) 7;
-    #final u32 MODE_LOCAL_SIZE = (u32) 17;
+    #final u32 MODE_ORIGIN_UPPER_LEFT = 7;
+    #final u32 MODE_LOCAL_SIZE = 17;
 
-    #final u32 DEC_BLOCK = (u32) 2;
-    #final u32 DEC_ARRAY_STRIDE = (u32) 6;
-    #final u32 DEC_BUILTIN = (u32) 11;
-    #final u32 DEC_NON_WRITABLE = (u32) 24;
-    #final u32 DEC_LOCATION = (u32) 30;
-    #final u32 DEC_BINDING = (u32) 33;
-    #final u32 DEC_DESCRIPTOR_SET = (u32) 34;
-    #final u32 DEC_OFFSET = (u32) 35;
+    #final u32 DEC_BLOCK = 2;
+    #final u32 DEC_ARRAY_STRIDE = 6;
+    #final u32 DEC_BUILTIN = 11;
+    #final u32 DEC_NON_WRITABLE = 24;
+    #final u32 DEC_LOCATION = 30;
+    #final u32 DEC_BINDING = 33;
+    #final u32 DEC_DESCRIPTOR_SET = 34;
+    #final u32 DEC_OFFSET = 35;
 
-    #final u32 SC_UNIFORM_CONSTANT = (u32) 0;
-    #final u32 SC_INPUT = (u32) 1;
-    #final u32 SC_UNIFORM = (u32) 2;
-    #final u32 SC_OUTPUT = (u32) 3;
-    #final u32 SC_WORKGROUP = (u32) 4;
-    #final u32 SC_PRIVATE = (u32) 6;
-    #final u32 SC_STORAGE_BUFFER = (u32) 12;
+    #final u32 SC_UNIFORM_CONSTANT = 0;
+    #final u32 SC_INPUT = 1;
+    #final u32 SC_UNIFORM = 2;
+    #final u32 SC_OUTPUT = 3;
+    #final u32 SC_WORKGROUP = 4;
+    #final u32 SC_PRIVATE = 6;
+    #final u32 SC_STORAGE_BUFFER = 12;
 
-    #final u32 BI_POSITION = (u32) 0;
-    #final u32 BI_FRAG_COORD = (u32) 15;
-    #final u32 BI_NUM_WORKGROUPS = (u32) 24;
-    #final u32 BI_WORKGROUP_ID = (u32) 26;
-    #final u32 BI_LOCAL_INVOCATION_ID = (u32) 27;
-    #final u32 BI_GLOBAL_INVOCATION_ID = (u32) 28;
-    #final u32 BI_LOCAL_INVOCATION_INDEX = (u32) 29;
-    #final u32 BI_VERTEX_INDEX = (u32) 42;
-    #final u32 BI_INSTANCE_INDEX = (u32) 43;
+    #final u32 BI_POSITION = 0;
+    #final u32 BI_FRAG_COORD = 15;
+    #final u32 BI_NUM_WORKGROUPS = 24;
+    #final u32 BI_WORKGROUP_ID = 26;
+    #final u32 BI_LOCAL_INVOCATION_ID = 27;
+    #final u32 BI_GLOBAL_INVOCATION_ID = 28;
+    #final u32 BI_LOCAL_INVOCATION_INDEX = 29;
+    #final u32 BI_VERTEX_INDEX = 42;
+    #final u32 BI_INSTANCE_INDEX = 43;
 
     struct {
         bool ok,
@@ -191,43 +191,43 @@ class SpirvBackend {
     construct() {
         self.ok = true;
         self.errMsg = "";
-        self.words = Array((bytes) 16);
-        self.wordLen = (u32) 0;
-        self.nextId = (u32) 1;
-        self.secEntry = Array((bytes) 256);
-        self.secEntryN = (u32) 0;
-        self.secDebug = Array((bytes) 512);
-        self.secDebugN = (u32) 0;
-        self.secAnnot = Array((bytes) 512);
-        self.secAnnotN = (u32) 0;
-        self.secTypes = Array((bytes) 1024);
-        self.secTypesN = (u32) 0;
-        self.secFuncs = Array((bytes) 1024);
-        self.secFuncsN = (u32) 0;
-        self.typeIds = Array((bytes) 256);
-        self.fnIds = Array((bytes) 64);
-        self.voidId = (u32) 0;
-        self.u32Id = (u32) 0;
-        self.voidFnId = (u32) 0;
+        self.words = Array(16);
+        self.wordLen = 0;
+        self.nextId = 1;
+        self.secEntry = Array(256);
+        self.secEntryN = 0;
+        self.secDebug = Array(512);
+        self.secDebugN = 0;
+        self.secAnnot = Array(512);
+        self.secAnnotN = 0;
+        self.secTypes = Array(1024);
+        self.secTypesN = 0;
+        self.secFuncs = Array(1024);
+        self.secFuncsN = 0;
+        self.typeIds = Array(256);
+        self.fnIds = Array(64);
+        self.voidId = 0;
+        self.u32Id = 0;
+        self.voidFnId = 0;
     }
 
     private u32 allocId(self) {
         u32 id = self.nextId;
-        self.nextId = id + (u32) 1;
+        self.nextId = id + 1;
         return id;
     }
 
     private u32 opWord(u32 wordCount, u32 opcode) {
-        return (wordCount << (u32) 16) | (opcode & (u32) 65535);
+        return (wordCount << 16) | (opcode & 65535);
     }
 
     private u32 stringWordCount(string s) {
-        return ((u32) s.len / (u32) 4) + (u32) 1;
+        return ((u32) s.len / 4) + 1;
     }
 
     private array<u32> growBuf(self, array<u32> src, u32 len, u32 newCap) {
         array<u32> dst = Array((bytes) newCap);
-        for (bytes i = (bytes) 0; i < (bytes) len; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) len; i = i + 1) {
             if (i < src.len && i < dst.len) {
                 dst[i] = src[i];
             }
@@ -237,115 +237,115 @@ class SpirvBackend {
 
     private fn pushEntry(self, u32 w) {
         if ((bytes) self.secEntryN >= self.secEntry.len) {
-            self.secEntry = SpirvBackend.growBuf(self, self.secEntry, self.secEntryN, (u32) self.secEntry.len * (u32) 2);
+            self.secEntry = SpirvBackend.growBuf(self, self.secEntry, self.secEntryN, (u32) self.secEntry.len * 2);
         }
         if ((bytes) self.secEntryN < self.secEntry.len) {
             self.secEntry[self.secEntryN] = w;
-            self.secEntryN = self.secEntryN + (u32) 1;
+            self.secEntryN = self.secEntryN + 1;
         }
     }
 
     private fn pushDebug(self, u32 w) {
         if ((bytes) self.secDebugN >= self.secDebug.len) {
-            self.secDebug = SpirvBackend.growBuf(self, self.secDebug, self.secDebugN, (u32) self.secDebug.len * (u32) 2);
+            self.secDebug = SpirvBackend.growBuf(self, self.secDebug, self.secDebugN, (u32) self.secDebug.len * 2);
         }
         if ((bytes) self.secDebugN < self.secDebug.len) {
             self.secDebug[self.secDebugN] = w;
-            self.secDebugN = self.secDebugN + (u32) 1;
+            self.secDebugN = self.secDebugN + 1;
         }
     }
 
     private fn pushAnnot(self, u32 w) {
         if ((bytes) self.secAnnotN >= self.secAnnot.len) {
-            self.secAnnot = SpirvBackend.growBuf(self, self.secAnnot, self.secAnnotN, (u32) self.secAnnot.len * (u32) 2);
+            self.secAnnot = SpirvBackend.growBuf(self, self.secAnnot, self.secAnnotN, (u32) self.secAnnot.len * 2);
         }
         if ((bytes) self.secAnnotN < self.secAnnot.len) {
             self.secAnnot[self.secAnnotN] = w;
-            self.secAnnotN = self.secAnnotN + (u32) 1;
+            self.secAnnotN = self.secAnnotN + 1;
         }
     }
 
     private fn pushTypes(self, u32 w) {
         if ((bytes) self.secTypesN >= self.secTypes.len) {
-            self.secTypes = SpirvBackend.growBuf(self, self.secTypes, self.secTypesN, (u32) self.secTypes.len * (u32) 2);
+            self.secTypes = SpirvBackend.growBuf(self, self.secTypes, self.secTypesN, (u32) self.secTypes.len * 2);
         }
         if ((bytes) self.secTypesN < self.secTypes.len) {
             self.secTypes[self.secTypesN] = w;
-            self.secTypesN = self.secTypesN + (u32) 1;
+            self.secTypesN = self.secTypesN + 1;
         }
     }
 
     private fn pushFuncs(self, u32 w) {
         if ((bytes) self.secFuncsN >= self.secFuncs.len) {
-            self.secFuncs = SpirvBackend.growBuf(self, self.secFuncs, self.secFuncsN, (u32) self.secFuncs.len * (u32) 2);
+            self.secFuncs = SpirvBackend.growBuf(self, self.secFuncs, self.secFuncsN, (u32) self.secFuncs.len * 2);
         }
         if ((bytes) self.secFuncsN < self.secFuncs.len) {
             self.secFuncs[self.secFuncsN] = w;
-            self.secFuncsN = self.secFuncsN + (u32) 1;
+            self.secFuncsN = self.secFuncsN + 1;
         }
     }
 
     private fn pushStringToEntry(self, string s) {
         u32 wc = SpirvBackend.stringWordCount(s);
-        u32 wi = (u32) 0;
+        u32 wi = 0;
         while (wi < wc) {
-            u32 word = (u32) 0;
-            u32 bi = (u32) 0;
-            while (bi < (u32) 4) {
-                bytes idx = (bytes) (wi * (u32) 4 + bi);
+            u32 word = 0;
+            u32 bi = 0;
+            while (bi < 4) {
+                bytes idx = (bytes) (wi * 4 + bi);
                 if (idx < s.len) {
-                    word = word | (((u32) (u8) s[idx]) << (bi * (u32) 8));
+                    word = word | (((u32) (u8) s[idx]) << (bi * 8));
                 }
-                bi = bi + (u32) 1;
+                bi = bi + 1;
             }
             SpirvBackend.pushEntry(self, word);
-            wi = wi + (u32) 1;
+            wi = wi + 1;
         }
     }
 
     private fn pushStringToDebug(self, string s) {
         u32 wc = SpirvBackend.stringWordCount(s);
-        u32 wi = (u32) 0;
+        u32 wi = 0;
         while (wi < wc) {
-            u32 word = (u32) 0;
-            u32 bi = (u32) 0;
-            while (bi < (u32) 4) {
-                bytes idx = (bytes) (wi * (u32) 4 + bi);
+            u32 word = 0;
+            u32 bi = 0;
+            while (bi < 4) {
+                bytes idx = (bytes) (wi * 4 + bi);
                 if (idx < s.len) {
-                    word = word | (((u32) (u8) s[idx]) << (bi * (u32) 8));
+                    word = word | (((u32) (u8) s[idx]) << (bi * 8));
                 }
-                bi = bi + (u32) 1;
+                bi = bi + 1;
             }
             SpirvBackend.pushDebug(self, word);
-            wi = wi + (u32) 1;
+            wi = wi + 1;
         }
     }
 
     private fn emitName(self, u32 targetId, string name) {
-        if (name.len == (bytes) 0) {
+        if (name.len == 0) {
             return;
         }
-        u32 wc = (u32) 2 + SpirvBackend.stringWordCount(name);
+        u32 wc = 2 + SpirvBackend.stringWordCount(name);
         SpirvBackend.pushDebug(self, SpirvBackend.opWord(wc, OP_NAME));
         SpirvBackend.pushDebug(self, targetId);
         SpirvBackend.pushStringToDebug(self, name);
     }
 
     private fn emitDecorate0(self, u32 targetId, u32 dec) {
-        SpirvBackend.pushAnnot(self, SpirvBackend.opWord((u32) 3, OP_DECORATE));
+        SpirvBackend.pushAnnot(self, SpirvBackend.opWord(3, OP_DECORATE));
         SpirvBackend.pushAnnot(self, targetId);
         SpirvBackend.pushAnnot(self, dec);
     }
 
     private fn emitDecorate1(self, u32 targetId, u32 dec, u32 val) {
-        SpirvBackend.pushAnnot(self, SpirvBackend.opWord((u32) 4, OP_DECORATE));
+        SpirvBackend.pushAnnot(self, SpirvBackend.opWord(4, OP_DECORATE));
         SpirvBackend.pushAnnot(self, targetId);
         SpirvBackend.pushAnnot(self, dec);
         SpirvBackend.pushAnnot(self, val);
     }
 
     private fn emitMemberDecorate1(self, u32 structId, u32 memberIdx, u32 dec, u32 val) {
-        SpirvBackend.pushAnnot(self, SpirvBackend.opWord((u32) 5, OP_MEMBER_DECORATE));
+        SpirvBackend.pushAnnot(self, SpirvBackend.opWord(5, OP_MEMBER_DECORATE));
         SpirvBackend.pushAnnot(self, structId);
         SpirvBackend.pushAnnot(self, memberIdx);
         SpirvBackend.pushAnnot(self, dec);
@@ -354,7 +354,7 @@ class SpirvBackend {
 
     private u32 emitConstU32(self, u32 val) {
         u32 id = SpirvBackend.allocId(self);
-        SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_CONSTANT));
+        SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_CONSTANT));
         SpirvBackend.pushTypes(self, self.u32Id);
         SpirvBackend.pushTypes(self, id);
         SpirvBackend.pushTypes(self, val);
@@ -363,7 +363,7 @@ class SpirvBackend {
 
     private u32 emitPtrType(self, u32 storageClass, u32 pointeeId) {
         u32 id = SpirvBackend.allocId(self);
-        SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_TYPE_POINTER));
+        SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_TYPE_POINTER));
         SpirvBackend.pushTypes(self, id);
         SpirvBackend.pushTypes(self, storageClass);
         SpirvBackend.pushTypes(self, pointeeId);
@@ -372,7 +372,7 @@ class SpirvBackend {
 
     private u32 typeByteSize(ShaderModule mod, u32 typeIdx) {
         if (typeIdx >= mod.typeLen) {
-            return (u32) 4;
+            return 4;
         }
         ShaderType t = mod.typeItems[typeIdx];
         if (ShaderType.isScalar(t)) {
@@ -386,10 +386,10 @@ class SpirvBackend {
             u32 elemBytes = SpirvBackend.typeByteSize(mod, t.elemType);
             return elemBytes * t.matCols * t.vecWidth;
         }
-        if (t.kind == ShaderType.KIND_ARRAY && t.arrayLen > (u32) 0) {
+        if (t.kind == ShaderType.KIND_ARRAY && t.arrayLen > 0) {
             return SpirvBackend.typeByteSize(mod, t.elemType) * t.arrayLen;
         }
-        return (u32) 16;
+        return 16;
     }
 
     private u32 mapSpirvBuiltIn(u32 b) {
@@ -409,52 +409,52 @@ class SpirvBackend {
         if (typeIdx >= mod.typeLen) {
             return self.voidId;
         }
-        if ((bytes) typeIdx < self.typeIds.len && self.typeIds[typeIdx] != (u32) 0) {
+        if ((bytes) typeIdx < self.typeIds.len && self.typeIds[typeIdx] != 0) {
             return self.typeIds[typeIdx];
         }
         ShaderType t = mod.typeItems[typeIdx];
-        u32 id = (u32) 0;
+        u32 id = 0;
 
         if (t.kind == ShaderType.KIND_VOID) {
             id = self.voidId;
         } else if (t.kind == ShaderType.KIND_BOOL) {
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 2, OP_TYPE_BOOL));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(2, OP_TYPE_BOOL));
             SpirvBackend.pushTypes(self, id);
         } else if (t.kind == ShaderType.KIND_I32) {
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_TYPE_INT));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_TYPE_INT));
             SpirvBackend.pushTypes(self, id);
-            SpirvBackend.pushTypes(self, (u32) 32);
-            SpirvBackend.pushTypes(self, (u32) 1);
+            SpirvBackend.pushTypes(self, 32);
+            SpirvBackend.pushTypes(self, 1);
         } else if (t.kind == ShaderType.KIND_U32) {
             id = self.u32Id;
         } else if (t.kind == ShaderType.KIND_F32) {
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 3, OP_TYPE_FLOAT));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(3, OP_TYPE_FLOAT));
             SpirvBackend.pushTypes(self, id);
-            SpirvBackend.pushTypes(self, (u32) 32);
+            SpirvBackend.pushTypes(self, 32);
         } else if (t.kind == ShaderType.KIND_F16) {
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 3, OP_TYPE_FLOAT));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(3, OP_TYPE_FLOAT));
             SpirvBackend.pushTypes(self, id);
-            SpirvBackend.pushTypes(self, (u32) 16);
+            SpirvBackend.pushTypes(self, 16);
         } else if (t.kind == ShaderType.KIND_VEC) {
             u32 elemId = SpirvBackend.lowerType(self, mod, t.elemType);
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_TYPE_VECTOR));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_TYPE_VECTOR));
             SpirvBackend.pushTypes(self, id);
             SpirvBackend.pushTypes(self, elemId);
             SpirvBackend.pushTypes(self, t.vecWidth);
         } else if (t.kind == ShaderType.KIND_MAT) {
             u32 elemId = SpirvBackend.lowerType(self, mod, t.elemType);
             u32 colVecId = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_TYPE_VECTOR));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_TYPE_VECTOR));
             SpirvBackend.pushTypes(self, colVecId);
             SpirvBackend.pushTypes(self, elemId);
             SpirvBackend.pushTypes(self, t.vecWidth);
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_TYPE_MATRIX));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_TYPE_MATRIX));
             SpirvBackend.pushTypes(self, id);
             SpirvBackend.pushTypes(self, colVecId);
             SpirvBackend.pushTypes(self, t.matCols);
@@ -462,14 +462,14 @@ class SpirvBackend {
             u32 elemId = SpirvBackend.lowerType(self, mod, t.elemType);
             u32 stride = SpirvBackend.typeByteSize(mod, t.elemType);
             id = SpirvBackend.allocId(self);
-            if (t.arrayLen > (u32) 0) {
+            if (t.arrayLen > 0) {
                 u32 lenConstId = SpirvBackend.emitConstU32(self, t.arrayLen);
-                SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 4, OP_TYPE_ARRAY));
+                SpirvBackend.pushTypes(self, SpirvBackend.opWord(4, OP_TYPE_ARRAY));
                 SpirvBackend.pushTypes(self, id);
                 SpirvBackend.pushTypes(self, elemId);
                 SpirvBackend.pushTypes(self, lenConstId);
             } else {
-                SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 3, OP_TYPE_RUNTIME_ARRAY));
+                SpirvBackend.pushTypes(self, SpirvBackend.opWord(3, OP_TYPE_RUNTIME_ARRAY));
                 SpirvBackend.pushTypes(self, id);
                 SpirvBackend.pushTypes(self, elemId);
             }
@@ -477,35 +477,35 @@ class SpirvBackend {
         } else if (t.kind == ShaderType.KIND_TEXTURE_2D) {
             u32 sampId = SpirvBackend.lowerType(self, mod, t.elemType);
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 9, OP_TYPE_IMAGE));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(9, OP_TYPE_IMAGE));
             SpirvBackend.pushTypes(self, id);
             SpirvBackend.pushTypes(self, sampId);
-            SpirvBackend.pushTypes(self, (u32) 1);
-            SpirvBackend.pushTypes(self, (u32) 0);
-            SpirvBackend.pushTypes(self, (u32) 0);
-            SpirvBackend.pushTypes(self, (u32) 0);
-            SpirvBackend.pushTypes(self, (u32) 1);
-            SpirvBackend.pushTypes(self, (u32) 0);
+            SpirvBackend.pushTypes(self, 1);
+            SpirvBackend.pushTypes(self, 0);
+            SpirvBackend.pushTypes(self, 0);
+            SpirvBackend.pushTypes(self, 0);
+            SpirvBackend.pushTypes(self, 1);
+            SpirvBackend.pushTypes(self, 0);
         } else if (t.kind == ShaderType.KIND_SAMPLER) {
             id = SpirvBackend.allocId(self);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 2, OP_TYPE_SAMPLER));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(2, OP_TYPE_SAMPLER));
             SpirvBackend.pushTypes(self, id);
         } else if (t.kind == ShaderType.KIND_STRUCT) {
-            array<u32> memberIds = Array((bytes) 64);
-            u32 fi = (u32) 0;
+            array<u32> memberIds = Array(64);
+            u32 fi = 0;
             while (fi < t.fieldCount) {
                 u32 mid = SpirvBackend.lowerType(self, mod, mod.sfType[t.fieldStart + fi]);
                 if ((bytes) fi < memberIds.len) {
                     memberIds[fi] = mid;
                 }
-                fi = fi + (u32) 1;
+                fi = fi + 1;
             }
             id = SpirvBackend.allocId(self);
             SpirvBackend.emitName(self, id, t.name);
-            SpirvBackend.pushTypes(self, SpirvBackend.opWord((u32) 2 + t.fieldCount, OP_TYPE_STRUCT));
+            SpirvBackend.pushTypes(self, SpirvBackend.opWord(2 + t.fieldCount, OP_TYPE_STRUCT));
             SpirvBackend.pushTypes(self, id);
-            u32 offset = (u32) 0;
-            u32 mi = (u32) 0;
+            u32 offset = 0;
+            u32 mi = 0;
             while (mi < t.fieldCount) {
                 if ((bytes) mi < memberIds.len) {
                     SpirvBackend.pushTypes(self, memberIds[mi]);
@@ -521,7 +521,7 @@ class SpirvBackend {
                     SpirvBackend.emitMemberDecorate1(self, id, mi, DEC_OFFSET, offset);
                     offset = offset + SpirvBackend.typeByteSize(mod, mod.sfType[fIdx]);
                 }
-                mi = mi + (u32) 1;
+                mi = mi + 1;
             }
             deconstruct(memberIds);
         } else {
@@ -545,12 +545,12 @@ class SpirvBackend {
         if (k == ShaderModule.STMT_BLOCK) {
             u32 start = mod.stmtChildStart[stmtIdx];
             u32 count = mod.stmtChildCount[stmtIdx];
-            u32 i = (u32) 0;
+            u32 i = 0;
             while (i < count) {
                 if (SpirvBackend.stmtHasBarrier(mod, mod.stmtChildren[start + i])) {
                     return true;
                 }
-                i = i + (u32) 1;
+                i = i + 1;
             }
             return false;
         }
@@ -583,29 +583,29 @@ class SpirvBackend {
 
         u32 extId = SpirvBackend.allocId(res);
         res.voidId = SpirvBackend.allocId(res);
-        SpirvBackend.pushTypes(res, SpirvBackend.opWord((u32) 2, OP_TYPE_VOID));
+        SpirvBackend.pushTypes(res, SpirvBackend.opWord(2, OP_TYPE_VOID));
         SpirvBackend.pushTypes(res, res.voidId);
 
         res.u32Id = SpirvBackend.allocId(res);
-        SpirvBackend.pushTypes(res, SpirvBackend.opWord((u32) 4, OP_TYPE_INT));
+        SpirvBackend.pushTypes(res, SpirvBackend.opWord(4, OP_TYPE_INT));
         SpirvBackend.pushTypes(res, res.u32Id);
-        SpirvBackend.pushTypes(res, (u32) 32);
-        SpirvBackend.pushTypes(res, (u32) 0);
+        SpirvBackend.pushTypes(res, 32);
+        SpirvBackend.pushTypes(res, 0);
 
         res.voidFnId = SpirvBackend.allocId(res);
-        SpirvBackend.pushTypes(res, SpirvBackend.opWord((u32) 3, OP_TYPE_FUNCTION));
+        SpirvBackend.pushTypes(res, SpirvBackend.opWord(3, OP_TYPE_FUNCTION));
         SpirvBackend.pushTypes(res, res.voidFnId);
         SpirvBackend.pushTypes(res, res.voidId);
 
-        u32 ti = (u32) 0;
+        u32 ti = 0;
         while (ti < mod.typeLen) {
             SpirvBackend.lowerType(res, mod, ti);
-            ti = ti + (u32) 1;
+            ti = ti + 1;
         }
 
-        u32 bi = (u32) 0;
+        u32 bi = 0;
         while (bi < mod.bindLen) {
-            if (mod.bindIsConst[bi] == (u32) 0) {
+            if (mod.bindIsConst[bi] == 0) {
                 u32 sp = mod.bindSpace[bi];
                 u32 tyIdx = mod.bindType[bi];
                 u32 elemSpvId = SpirvBackend.lowerType(res, mod, tyIdx);
@@ -617,11 +617,11 @@ class SpirvBackend {
                     sc = SC_STORAGE_BUFFER;
                     if (bt.kind != ShaderType.KIND_STRUCT) {
                         u32 wrapStructId = SpirvBackend.allocId(res);
-                        SpirvBackend.pushTypes(res, SpirvBackend.opWord((u32) 3, OP_TYPE_STRUCT));
+                        SpirvBackend.pushTypes(res, SpirvBackend.opWord(3, OP_TYPE_STRUCT));
                         SpirvBackend.pushTypes(res, wrapStructId);
                         SpirvBackend.pushTypes(res, elemSpvId);
                         SpirvBackend.emitDecorate0(res, wrapStructId, DEC_BLOCK);
-                        SpirvBackend.emitMemberDecorate1(res, wrapStructId, (u32) 0, DEC_OFFSET, (u32) 0);
+                        SpirvBackend.emitMemberDecorate1(res, wrapStructId, 0, DEC_OFFSET, 0);
                         varPointeeId = wrapStructId;
                     } else {
                         SpirvBackend.emitDecorate0(res, elemSpvId, DEC_BLOCK);
@@ -639,7 +639,7 @@ class SpirvBackend {
 
                 u32 ptrId = SpirvBackend.emitPtrType(res, sc, varPointeeId);
                 u32 varId = SpirvBackend.allocId(res);
-                SpirvBackend.pushTypes(res, SpirvBackend.opWord((u32) 4, OP_VARIABLE));
+                SpirvBackend.pushTypes(res, SpirvBackend.opWord(4, OP_VARIABLE));
                 SpirvBackend.pushTypes(res, ptrId);
                 SpirvBackend.pushTypes(res, varId);
                 SpirvBackend.pushTypes(res, sc);
@@ -655,12 +655,12 @@ class SpirvBackend {
                     SpirvBackend.emitDecorate0(res, varId, DEC_NON_WRITABLE);
                 }
             }
-            bi = bi + (u32) 1;
+            bi = bi + 1;
         }
 
-        u32 constWorkgroupScope = (u32) 0;
-        u32 constBarrierSem = (u32) 0;
-        u32 fi = (u32) 0;
+        u32 constWorkgroupScope = 0;
+        u32 constBarrierSem = 0;
+        u32 fi = 0;
         while (fi < mod.fnLen) {
             u32 fnId = SpirvBackend.allocId(res);
             if ((bytes) fi < res.fnIds.len) {
@@ -670,17 +670,17 @@ class SpirvBackend {
 
             u32 st = mod.fnStage[fi];
             if (st != ShaderModule.STAGE_NONE) {
-                array<u32> ifaceIds = Array((bytes) 32);
-                u32 ifaceCount = (u32) 0;
+                array<u32> ifaceIds = Array(32);
+                u32 ifaceCount = 0;
                 u32 pStart = mod.fnParamStart[fi];
                 u32 pCount = mod.fnParamCount[fi];
-                u32 pi = (u32) 0;
+                u32 pi = 0;
                 while (pi < pCount) {
                     u32 pIdx = pStart + pi;
                     u32 pSpvTy = SpirvBackend.lowerType(res, mod, mod.paramType[pIdx]);
                     u32 pPtrTy = SpirvBackend.emitPtrType(res, SC_INPUT, pSpvTy);
                     u32 pVarId = SpirvBackend.allocId(res);
-                    SpirvBackend.pushTypes(res, SpirvBackend.opWord((u32) 4, OP_VARIABLE));
+                    SpirvBackend.pushTypes(res, SpirvBackend.opWord(4, OP_VARIABLE));
                     SpirvBackend.pushTypes(res, pPtrTy);
                     SpirvBackend.pushTypes(res, pVarId);
                     SpirvBackend.pushTypes(res, SC_INPUT);
@@ -692,9 +692,9 @@ class SpirvBackend {
                     }
                     if ((bytes) ifaceCount < ifaceIds.len) {
                         ifaceIds[ifaceCount] = pVarId;
-                        ifaceCount = ifaceCount + (u32) 1;
+                        ifaceCount = ifaceCount + 1;
                     }
-                    pi = pi + (u32) 1;
+                    pi = pi + 1;
                 }
 
                 u32 execModel = EXEC_GLCOMPUTE;
@@ -705,11 +705,11 @@ class SpirvBackend {
                 }
 
                 u32 nameWords = SpirvBackend.stringWordCount(mod.fnName[fi]);
-                SpirvBackend.pushEntry(res, SpirvBackend.opWord((u32) 3 + nameWords + ifaceCount, OP_ENTRY_POINT));
+                SpirvBackend.pushEntry(res, SpirvBackend.opWord(3 + nameWords + ifaceCount, OP_ENTRY_POINT));
                 SpirvBackend.pushEntry(res, execModel);
                 SpirvBackend.pushEntry(res, fnId);
                 SpirvBackend.pushStringToEntry(res, mod.fnName[fi]);
-                for (bytes ii = (bytes) 0; ii < (bytes) ifaceCount; ii = ii + (bytes) 1) {
+                for (bytes ii = 0; ii < (bytes) ifaceCount; ii = ii + 1) {
                     if (ii < ifaceIds.len) {
                         SpirvBackend.pushEntry(res, ifaceIds[ii]);
                     }
@@ -717,119 +717,119 @@ class SpirvBackend {
                 deconstruct(ifaceIds);
 
                 if (st == ShaderModule.STAGE_COMPUTE) {
-                    SpirvBackend.pushEntry(res, SpirvBackend.opWord((u32) 6, OP_EXECUTION_MODE));
+                    SpirvBackend.pushEntry(res, SpirvBackend.opWord(6, OP_EXECUTION_MODE));
                     SpirvBackend.pushEntry(res, fnId);
                     SpirvBackend.pushEntry(res, MODE_LOCAL_SIZE);
                     SpirvBackend.pushEntry(res, mod.fnWgX[fi]);
                     SpirvBackend.pushEntry(res, mod.fnWgY[fi]);
                     SpirvBackend.pushEntry(res, mod.fnWgZ[fi]);
                 } else if (st == ShaderModule.STAGE_FRAGMENT) {
-                    SpirvBackend.pushEntry(res, SpirvBackend.opWord((u32) 3, OP_EXECUTION_MODE));
+                    SpirvBackend.pushEntry(res, SpirvBackend.opWord(3, OP_EXECUTION_MODE));
                     SpirvBackend.pushEntry(res, fnId);
                     SpirvBackend.pushEntry(res, MODE_ORIGIN_UPPER_LEFT);
                 }
             }
 
-            SpirvBackend.pushFuncs(res, SpirvBackend.opWord((u32) 5, OP_FUNCTION));
+            SpirvBackend.pushFuncs(res, SpirvBackend.opWord(5, OP_FUNCTION));
             SpirvBackend.pushFuncs(res, res.voidId);
             SpirvBackend.pushFuncs(res, fnId);
-            SpirvBackend.pushFuncs(res, (u32) 0);
+            SpirvBackend.pushFuncs(res, 0);
             SpirvBackend.pushFuncs(res, res.voidFnId);
 
             u32 entryLabel = SpirvBackend.allocId(res);
-            SpirvBackend.pushFuncs(res, SpirvBackend.opWord((u32) 2, OP_LABEL));
+            SpirvBackend.pushFuncs(res, SpirvBackend.opWord(2, OP_LABEL));
             SpirvBackend.pushFuncs(res, entryLabel);
 
             if (mod.fnBodyStmt[fi] != ShaderModule.INVALID_ID &&
                 SpirvBackend.stmtHasBarrier(mod, mod.fnBodyStmt[fi])) {
-                if (constWorkgroupScope == (u32) 0) {
-                    constWorkgroupScope = SpirvBackend.emitConstU32(res, (u32) 2);
-                    constBarrierSem = SpirvBackend.emitConstU32(res, (u32) 264);
+                if (constWorkgroupScope == 0) {
+                    constWorkgroupScope = SpirvBackend.emitConstU32(res, 2);
+                    constBarrierSem = SpirvBackend.emitConstU32(res, 264);
                 }
-                SpirvBackend.pushFuncs(res, SpirvBackend.opWord((u32) 4, OP_CONTROL_BARRIER));
+                SpirvBackend.pushFuncs(res, SpirvBackend.opWord(4, OP_CONTROL_BARRIER));
                 SpirvBackend.pushFuncs(res, constWorkgroupScope);
                 SpirvBackend.pushFuncs(res, constWorkgroupScope);
                 SpirvBackend.pushFuncs(res, constBarrierSem);
             }
 
-            SpirvBackend.pushFuncs(res, SpirvBackend.opWord((u32) 1, OP_RETURN));
-            SpirvBackend.pushFuncs(res, SpirvBackend.opWord((u32) 1, OP_FUNCTION_END));
-            fi = fi + (u32) 1;
+            SpirvBackend.pushFuncs(res, SpirvBackend.opWord(1, OP_RETURN));
+            SpirvBackend.pushFuncs(res, SpirvBackend.opWord(1, OP_FUNCTION_END));
+            fi = fi + 1;
         }
 
         string extName = "GLSL.std.450";
-        u32 extWords = (u32) 2 + SpirvBackend.stringWordCount(extName);
-        u32 preambleWords = (u32) 5 + (u32) 2 + extWords + (u32) 3;
+        u32 extWords = 2 + SpirvBackend.stringWordCount(extName);
+        u32 preambleWords = 5 + 2 + extWords + 3;
         u32 totalWords = preambleWords + res.secEntryN + res.secDebugN +
                          res.secAnnotN + res.secTypesN + res.secFuncsN;
 
         array<u32> out = Array((bytes) totalWords);
-        u32 cursor = (u32) 0;
-        if (out.len >= (bytes) 9 && out.len >= (bytes) preambleWords) {
+        u32 cursor = 0;
+        if (out.len >= 9 && out.len >= (bytes) preambleWords) {
             out[0] = SPIRV_MAGIC;
             out[1] = SPIRV_VERSION_1_5;
             out[2] = SPIRV_GENERATOR_VEX;
             out[3] = res.nextId;
-            out[4] = (u32) 0;
-            out[5] = SpirvBackend.opWord((u32) 2, OP_CAPABILITY);
+            out[4] = 0;
+            out[5] = SpirvBackend.opWord(2, OP_CAPABILITY);
             out[6] = CAP_SHADER;
             out[7] = SpirvBackend.opWord(extWords, OP_EXT_INST_IMPORT);
             out[8] = extId;
-            cursor = (u32) 9;
+            cursor = 9;
             u32 ewc = SpirvBackend.stringWordCount(extName);
-            u32 ewi = (u32) 0;
+            u32 ewi = 0;
             while (ewi < ewc) {
-                u32 w = (u32) 0;
-                u32 ebi = (u32) 0;
-                while (ebi < (u32) 4) {
-                    bytes sIdx = (bytes) (ewi * (u32) 4 + ebi);
+                u32 w = 0;
+                u32 ebi = 0;
+                while (ebi < 4) {
+                    bytes sIdx = (bytes) (ewi * 4 + ebi);
                     if (sIdx < extName.len) {
-                        w = w | (((u32) (u8) extName[sIdx]) << (ebi * (u32) 8));
+                        w = w | (((u32) (u8) extName[sIdx]) << (ebi * 8));
                     }
-                    ebi = ebi + (u32) 1;
+                    ebi = ebi + 1;
                 }
                 if ((bytes) cursor < out.len) {
                     out[cursor] = w;
                 }
-                cursor = cursor + (u32) 1;
-                ewi = ewi + (u32) 1;
+                cursor = cursor + 1;
+                ewi = ewi + 1;
             }
-            if ((bytes) (cursor + (u32) 2) < out.len) {
-                out[cursor] = SpirvBackend.opWord((u32) 3, OP_MEMORY_MODEL);
-                out[cursor + (u32) 1] = ADDR_LOGICAL;
-                out[cursor + (u32) 2] = MEM_GLSL450;
+            if ((bytes) (cursor + 2) < out.len) {
+                out[cursor] = SpirvBackend.opWord(3, OP_MEMORY_MODEL);
+                out[cursor + 1] = ADDR_LOGICAL;
+                out[cursor + 2] = MEM_GLSL450;
             }
-            cursor = cursor + (u32) 3;
+            cursor = cursor + 3;
         }
 
-        for (bytes i = (bytes) 0; i < (bytes) res.secEntryN; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) res.secEntryN; i = i + 1) {
             if (i < res.secEntry.len && (bytes) cursor < out.len) {
                 out[cursor] = res.secEntry[i];
-                cursor = cursor + (u32) 1;
+                cursor = cursor + 1;
             }
         }
-        for (bytes i = (bytes) 0; i < (bytes) res.secDebugN; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) res.secDebugN; i = i + 1) {
             if (i < res.secDebug.len && (bytes) cursor < out.len) {
                 out[cursor] = res.secDebug[i];
-                cursor = cursor + (u32) 1;
+                cursor = cursor + 1;
             }
         }
-        for (bytes i = (bytes) 0; i < (bytes) res.secAnnotN; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) res.secAnnotN; i = i + 1) {
             if (i < res.secAnnot.len && (bytes) cursor < out.len) {
                 out[cursor] = res.secAnnot[i];
-                cursor = cursor + (u32) 1;
+                cursor = cursor + 1;
             }
         }
-        for (bytes i = (bytes) 0; i < (bytes) res.secTypesN; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) res.secTypesN; i = i + 1) {
             if (i < res.secTypes.len && (bytes) cursor < out.len) {
                 out[cursor] = res.secTypes[i];
-                cursor = cursor + (u32) 1;
+                cursor = cursor + 1;
             }
         }
-        for (bytes i = (bytes) 0; i < (bytes) res.secFuncsN; i = i + (bytes) 1) {
+        for (bytes i = 0; i < (bytes) res.secFuncsN; i = i + 1) {
             if (i < res.secFuncs.len && (bytes) cursor < out.len) {
                 out[cursor] = res.secFuncs[i];
-                cursor = cursor + (u32) 1;
+                cursor = cursor + 1;
             }
         }
 
@@ -885,20 +885,20 @@ class SpirvBackend {
      * @return little-endian SPIR-V byte array (`wordCount * 4` bytes)
      */
     array<u8> wordsToBytes(array<u32> wordBuf, u32 wordCount) {
-        bytes byteLen = (bytes) (wordCount * (u32) 4);
+        bytes byteLen = (bytes) (wordCount * 4);
         array<u8> out = Array(byteLen);
-        bytes outPos = (bytes) 0;
-        for (bytes i = (bytes) 0; i < (bytes) wordCount; i = i + (bytes) 1) {
+        bytes outPos = 0;
+        for (bytes i = 0; i < (bytes) wordCount; i = i + 1) {
             if (i < wordBuf.len) {
                 u32 w = wordBuf[i];
-                if (outPos < out.len) { out[outPos] = (u8) (w & (u32) 255); }
-                outPos = outPos + (bytes) 1;
-                if (outPos < out.len) { out[outPos] = (u8) ((w >> (u32) 8) & (u32) 255); }
-                outPos = outPos + (bytes) 1;
-                if (outPos < out.len) { out[outPos] = (u8) ((w >> (u32) 16) & (u32) 255); }
-                outPos = outPos + (bytes) 1;
-                if (outPos < out.len) { out[outPos] = (u8) ((w >> (u32) 24) & (u32) 255); }
-                outPos = outPos + (bytes) 1;
+                if (outPos < out.len) { out[outPos] = (u8) (w & 255); }
+                outPos = outPos + 1;
+                if (outPos < out.len) { out[outPos] = (u8) ((w >> 8) & 255); }
+                outPos = outPos + 1;
+                if (outPos < out.len) { out[outPos] = (u8) ((w >> 16) & 255); }
+                outPos = outPos + 1;
+                if (outPos < out.len) { out[outPos] = (u8) ((w >> 24) & 255); }
+                outPos = outPos + 1;
             }
         }
         return out;
