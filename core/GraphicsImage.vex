@@ -54,15 +54,15 @@ class GraphicsImage : Image {
      * Constructs an empty, zero-dimension `GraphicsImage`.
      */
     construct() {
-        self.width = (u32) 0;
-        self.height = (u32) 0;
-        self.strideBytes = (u32) 0;
-        self.bindlessSlot = (u32) 0;
+        self.width = 0;
+        self.height = 0;
+        self.strideBytes = 0;
+        self.bindlessSlot = 0;
         self.format = PixelFormat.RGBA8_UNORM;
         self.kind = Image.KIND_NONE;
         self.flags = Image.FLAG_NONE;
-        self.pixels = Array<u8>((bytes) 4);
-        self.allocationBytes = (bytes) 4;
+        self.pixels = Array<u8>(4);
+        self.allocationBytes = 4;
     }
 
     /**
@@ -77,8 +77,8 @@ class GraphicsImage : Image {
         self.width = width;
         self.height = height;
         self.format = PixelFormat.RGBA8_UNORM;
-        self.strideBytes = width * (u32) 4;
-        self.bindlessSlot = (u32) 0;
+        self.strideBytes = width * 4;
+        self.bindlessSlot = 0;
         self.kind = Image.KIND_GRAPHICS;
         self.flags = Image.FLAG_OWNED;
         bytes total = ((bytes) self.strideBytes) * ((bytes) height);
@@ -99,7 +99,7 @@ class GraphicsImage : Image {
         self.height = height;
         self.format = format;
         self.strideBytes = width * bpp;
-        self.bindlessSlot = (u32) 0;
+        self.bindlessSlot = 0;
         self.kind = Image.KIND_GRAPHICS;
         self.flags = Image.FLAG_OWNED;
         bytes total = ((bytes) self.strideBytes) * ((bytes) height);
@@ -116,7 +116,7 @@ class GraphicsImage : Image {
      */
     #override
     fn close(self) {
-        self.allocationBytes = (bytes) 0;
+        self.allocationBytes = 0;
         Image.close(self);
     }
 }

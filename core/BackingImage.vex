@@ -62,17 +62,17 @@ class BackingImage : Image {
      * Constructs an empty, zero-dimension `BackingImage`.
      */
     construct() {
-        self.width = (u32) 0;
-        self.height = (u32) 0;
-        self.strideBytes = (u32) 0;
-        self.bindlessSlot = (u32) 0;
+        self.width = 0;
+        self.height = 0;
+        self.strideBytes = 0;
+        self.bindlessSlot = 0;
         self.format = PixelFormat.RGBA8_UNORM;
         self.kind = Image.KIND_NONE;
         self.flags = Image.FLAG_NONE;
-        self.pixels = Array<u8>((bytes) 4);
-        self.backingHandle = (u64) 0;
-        self.backingStride = (u32) 0;
-        self.allocationBytes = (bytes) 4;
+        self.pixels = Array<u8>(4);
+        self.backingHandle = 0;
+        self.backingStride = 0;
+        self.allocationBytes = 4;
     }
 
     /**
@@ -87,11 +87,11 @@ class BackingImage : Image {
         self.width = width;
         self.height = height;
         self.format = PixelFormat.RGBA8_UNORM;
-        self.strideBytes = width * (u32) 4;
-        self.bindlessSlot = (u32) 0;
+        self.strideBytes = width * 4;
+        self.bindlessSlot = 0;
         self.kind = Image.KIND_BACKING;
         self.flags = Image.FLAG_OWNED;
-        self.backingHandle = GraphicsDevice.createRawBacking(width, height, (u32) 4);
+        self.backingHandle = GraphicsDevice.createRawBacking(width, height, 4);
         self.backingStride = GraphicsDevice.rawBackingStride(self.backingHandle);
         bytes total = ((bytes) self.strideBytes) * ((bytes) height);
         self.pixels = Array<u8>(total);
@@ -108,7 +108,7 @@ class BackingImage : Image {
      */
     #hotcode
     bool hasBacking(self) {
-        return self.backingHandle != (u64) 0;
+        return self.backingHandle != 0;
     }
 
     /**
@@ -118,7 +118,7 @@ class BackingImage : Image {
      * @return true on success
      */
     bool syncToBacking(self) {
-        if (self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+        if (self.backingHandle == 0 || self.width == 0 || self.height == 0) {
             return false;
         }
         u8[] view = Array.view(self.pixels);
@@ -132,7 +132,7 @@ class BackingImage : Image {
      * @return true on success
      */
     bool syncFromBacking(self) {
-        if (self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+        if (self.backingHandle == 0 || self.width == 0 || self.height == 0) {
             return false;
         }
         u8[] view = Array.view(self.pixels);
@@ -149,15 +149,15 @@ class BackingImage : Image {
      * @return non-zero bindless slot index, or 0 on failure
      */
     u32 registerGpu(self) {
-        if (self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
-            return (u32) 0;
+        if (self.backingHandle == 0 || self.width == 0 || self.height == 0) {
+            return 0;
         }
         if (!BackingImage.syncToBacking(self)) {
-            return (u32) 0;
+            return 0;
         }
-        if (self.bindlessSlot != (u32) 0) {
+        if (self.bindlessSlot != 0) {
             if (!GraphicsDevice.replaceBacking(self.bindlessSlot, self.backingHandle, self.width, self.height, self.format)) {
-                return (u32) 0;
+                return 0;
             }
             return self.bindlessSlot;
         }
@@ -175,7 +175,7 @@ class BackingImage : Image {
      * @return true on success
      */
     bool swapIntoSlot(self, u32 slot) {
-        if (slot == (u32) 0 || self.backingHandle == (u64) 0 || self.width == (u32) 0 || self.height == (u32) 0) {
+        if (slot == 0 || self.backingHandle == 0 || self.width == 0 || self.height == 0) {
             return false;
         }
         if (!BackingImage.syncToBacking(self)) {
@@ -197,16 +197,16 @@ class BackingImage : Image {
      */
     #override
     fn close(self) {
-        if (self.bindlessSlot != (u32) 0) {
+        if (self.bindlessSlot != 0) {
             GraphicsDevice.unregister(self.bindlessSlot);
-            self.bindlessSlot = (u32) 0;
+            self.bindlessSlot = 0;
         }
-        if (self.backingHandle != (u64) 0) {
+        if (self.backingHandle != 0) {
             GraphicsDevice.freeRawBacking(self.backingHandle);
-            self.backingHandle = (u64) 0;
+            self.backingHandle = 0;
         }
-        self.backingStride = (u32) 0;
-        self.allocationBytes = (bytes) 0;
+        self.backingStride = 0;
+        self.allocationBytes = 0;
         Image.close(self);
     }
 }

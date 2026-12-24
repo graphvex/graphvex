@@ -99,7 +99,7 @@ class Rectangle {
     #hotcode
     u32 width(self) {
         if (self.x1 <= self.x0) {
-            return (u32) 0;
+            return 0;
         }
         return (u32) (self.x1 - self.x0);
     }
@@ -115,7 +115,7 @@ class Rectangle {
     #hotcode
     u32 height(self) {
         if (self.y1 <= self.y0) {
-            return (u32) 0;
+            return 0;
         }
         return (u32) (self.y1 - self.y0);
     }

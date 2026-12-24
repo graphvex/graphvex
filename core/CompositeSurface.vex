@@ -67,8 +67,8 @@ class CompositeSurface : Surface {
         self.width = width;
         self.height = height;
         self.format = PixelFormat.RGBA8_UNORM;
-        self.strideBytes = width * (u32) 4;
-        self.bindlessSlot = (u32) 0;
+        self.strideBytes = width * 4;
+        self.bindlessSlot = 0;
         self.kind = Image.KIND_BACKING;
         self.flags = Image.FLAG_OWNED;
         bytes total = ((bytes) self.strideBytes) * ((bytes) height);
@@ -76,11 +76,11 @@ class CompositeSurface : Surface {
         self.backingWidth = width;
         self.backingHeight = height;
         self.surfaceFlags = Surface.SURFACE_FLAG_OPAQUE;
-        self.activeSlot = (u32) 0;
-        self.presentCount = (u64) 0;
+        self.activeSlot = 0;
+        self.presentCount = 0;
         self.scale = 1.0f;
-        self.nativeSurface = (u64) 0;
-        self.compositeOps = (u32) 0;
+        self.nativeSurface = 0;
+        self.compositeOps = 0;
     }
 
     /**
@@ -115,7 +115,7 @@ class CompositeSurface : Surface {
                 Image.setPixel(self, (u32) x, (u32) y, r, g, b, a);
             }
         }
-        self.compositeOps = self.compositeOps + (u32) 1;
+        self.compositeOps = self.compositeOps + 1;
     }
 
     /**
@@ -135,27 +135,27 @@ class CompositeSurface : Surface {
         }
         u8[] dstBuf = Array.view(self.pixels);
         u8[] srcBuf = Array.view(src.pixels);
-        for (u32 sy = (u32) 0; sy < src.height; sy = sy + (u32) 1) {
+        for (u32 sy = 0; sy < src.height; sy = sy + 1) {
             i32 dy = dstY + (i32) sy;
             if (dy < 0 || dy >= (i32) self.height) {
                 continue;
             }
-            for (u32 sx = (u32) 0; sx < src.width; sx = sx + (u32) 1) {
+            for (u32 sx = 0; sx < src.width; sx = sx + 1) {
                 i32 dx = dstX + (i32) sx;
                 if (dx < 0 || dx >= (i32) self.width) {
                     continue;
                 }
-                bytes sOff = (((bytes) sy) * ((bytes) src.strideBytes)) + (((bytes) sx) * (bytes) 4);
-                bytes dOff = (((bytes) dy) * ((bytes) self.strideBytes)) + (((bytes) dx) * (bytes) 4);
-                if (sOff + (bytes) 3 < srcBuf.len && dOff + (bytes) 3 < dstBuf.len) {
+                bytes sOff = (((bytes) sy) * ((bytes) src.strideBytes)) + (((bytes) sx) * 4);
+                bytes dOff = (((bytes) dy) * ((bytes) self.strideBytes)) + (((bytes) dx) * 4);
+                if (sOff + 3 < srcBuf.len && dOff + 3 < dstBuf.len) {
                     dstBuf[dOff] = srcBuf[sOff];
-                    dstBuf[dOff + (bytes) 1] = srcBuf[sOff + (bytes) 1];
-                    dstBuf[dOff + (bytes) 2] = srcBuf[sOff + (bytes) 2];
-                    dstBuf[dOff + (bytes) 3] = srcBuf[sOff + (bytes) 3];
+                    dstBuf[dOff + 1] = srcBuf[sOff + 1];
+                    dstBuf[dOff + 2] = srcBuf[sOff + 2];
+                    dstBuf[dOff + 3] = srcBuf[sOff + 3];
                 }
             }
         }
-        self.compositeOps = self.compositeOps + (u32) 1;
+        self.compositeOps = self.compositeOps + 1;
     }
 
     /**
@@ -176,33 +176,33 @@ class CompositeSurface : Surface {
         }
         u8[] dstBuf = Array.view(self.pixels);
         u8[] srcBuf = Array.view(src.pixels);
-        for (u32 sy = (u32) 0; sy < src.height; sy = sy + (u32) 1) {
+        for (u32 sy = 0; sy < src.height; sy = sy + 1) {
             i32 dy = dstY + (i32) sy;
             if (dy < 0 || dy >= (i32) self.height) {
                 continue;
             }
-            for (u32 sx = (u32) 0; sx < src.width; sx = sx + (u32) 1) {
+            for (u32 sx = 0; sx < src.width; sx = sx + 1) {
                 i32 dx = dstX + (i32) sx;
                 if (dx < 0 || dx >= (i32) self.width) {
                     continue;
                 }
-                bytes sOff = (((bytes) sy) * ((bytes) src.strideBytes)) + (((bytes) sx) * (bytes) 4);
-                bytes dOff = (((bytes) dy) * ((bytes) self.strideBytes)) + (((bytes) dx) * (bytes) 4);
-                if (sOff + (bytes) 3 < srcBuf.len && dOff + (bytes) 3 < dstBuf.len) {
-                    u32 sa = (u32) srcBuf[sOff + (bytes) 3];
-                    u32 inv = (u32) 255 - sa;
-                    u32 r = (((u32) srcBuf[sOff] * sa) + ((u32) dstBuf[dOff] * inv)) / (u32) 255;
-                    u32 g = (((u32) srcBuf[sOff + (bytes) 1] * sa) + ((u32) dstBuf[dOff + (bytes) 1] * inv)) / (u32) 255;
-                    u32 b = (((u32) srcBuf[sOff + (bytes) 2] * sa) + ((u32) dstBuf[dOff + (bytes) 2] * inv)) / (u32) 255;
-                    u32 a = sa + (((u32) dstBuf[dOff + (bytes) 3] * inv) / (u32) 255);
+                bytes sOff = (((bytes) sy) * ((bytes) src.strideBytes)) + (((bytes) sx) * 4);
+                bytes dOff = (((bytes) dy) * ((bytes) self.strideBytes)) + (((bytes) dx) * 4);
+                if (sOff + 3 < srcBuf.len && dOff + 3 < dstBuf.len) {
+                    u32 sa = (u32) srcBuf[sOff + 3];
+                    u32 inv = 255 - sa;
+                    u32 r = (((u32) srcBuf[sOff] * sa) + ((u32) dstBuf[dOff] * inv)) / 255;
+                    u32 g = (((u32) srcBuf[sOff + 1] * sa) + ((u32) dstBuf[dOff + 1] * inv)) / 255;
+                    u32 b = (((u32) srcBuf[sOff + 2] * sa) + ((u32) dstBuf[dOff + 2] * inv)) / 255;
+                    u32 a = sa + (((u32) dstBuf[dOff + 3] * inv) / 255);
                     dstBuf[dOff] = (u8) r;
-                    dstBuf[dOff + (bytes) 1] = (u8) g;
-                    dstBuf[dOff + (bytes) 2] = (u8) b;
-                    dstBuf[dOff + (bytes) 3] = (u8) (a > (u32) 255 ? (u32) 255 : a);
+                    dstBuf[dOff + 1] = (u8) g;
+                    dstBuf[dOff + 2] = (u8) b;
+                    dstBuf[dOff + 3] = (u8) (a > 255 ? 255 : a);
                 }
             }
         }
-        self.compositeOps = self.compositeOps + (u32) 1;
+        self.compositeOps = self.compositeOps + 1;
     }
 
     /**
@@ -217,7 +217,7 @@ class CompositeSurface : Surface {
      */
     #hotcode
     bool commit(self, bool sync) {
-        self.compositeOps = (u32) 0;
+        self.compositeOps = 0;
         return Surface.present(self, sync);
     }
 
@@ -230,7 +230,7 @@ class CompositeSurface : Surface {
      */
     #override
     fn close(self) {
-        self.compositeOps = (u32) 0;
+        self.compositeOps = 0;
         Surface.close(self);
     }
 }

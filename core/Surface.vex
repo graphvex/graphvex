@@ -55,7 +55,7 @@
  * @see vex.graphics.CompositeSurface
  */
 abstract class Surface : Image {
-    #final u32 MAX_BACKING_SLOTS = (u32) 3;
+    #final u32 MAX_BACKING_SLOTS = 3;
 
     #final u32 SURFACE_FLAG_NONE = 0;
     #final u32 SURFACE_FLAG_ATTACHED = 1;
@@ -85,8 +85,8 @@ abstract class Surface : Image {
         self.width = width;
         self.height = height;
         self.format = PixelFormat.RGBA8_UNORM;
-        self.strideBytes = width * (u32) 4;
-        self.bindlessSlot = (u32) 0;
+        self.strideBytes = width * 4;
+        self.bindlessSlot = 0;
         self.kind = Image.KIND_BACKING;
         self.flags = Image.FLAG_OWNED;
         bytes total = ((bytes) self.strideBytes) * ((bytes) height);
@@ -94,10 +94,10 @@ abstract class Surface : Image {
         self.backingWidth = width;
         self.backingHeight = height;
         self.surfaceFlags = SURFACE_FLAG_OPAQUE;
-        self.activeSlot = (u32) 0;
-        self.presentCount = (u64) 0;
+        self.activeSlot = 0;
+        self.presentCount = 0;
         self.scale = 1.0f;
-        self.nativeSurface = (u64) 0;
+        self.nativeSurface = 0;
     }
 
     /**
@@ -111,7 +111,7 @@ abstract class Surface : Image {
     #hotcode
     fn attach(self, u64 nativeSurface) {
         self.nativeSurface = nativeSurface;
-        if (nativeSurface != (u64) 0) {
+        if (nativeSurface != 0) {
             self.surfaceFlags = self.surfaceFlags | SURFACE_FLAG_ATTACHED;
         }
     }
@@ -125,7 +125,7 @@ abstract class Surface : Image {
      */
     #hotcode
     fn detach(self) {
-        self.nativeSurface = (u64) 0;
+        self.nativeSurface = 0;
         self.surfaceFlags = self.surfaceFlags & (~SURFACE_FLAG_ATTACHED);
     }
 
@@ -140,7 +140,7 @@ abstract class Surface : Image {
     #hotcode
     bool isAttached(self) {
         u32 masked = self.surfaceFlags & SURFACE_FLAG_ATTACHED;
-        return masked != (u32) 0;
+        return masked != 0;
     }
 
     /**
@@ -168,13 +168,13 @@ abstract class Surface : Image {
      * @return true on success
      */
     bool resize(self, u32 viewportW, u32 viewportH, u32 backingW, u32 backingH) {
-        if (viewportW == (u32) 0 || viewportH == (u32) 0 ||
-            backingW == (u32) 0 || backingH == (u32) 0) {
+        if (viewportW == 0 || viewportH == 0 ||
+            backingW == 0 || backingH == 0) {
             return false;
         }
         if (backingW > self.backingWidth || backingH > self.backingHeight) {
             u8[] oldView = Array.view(self.pixels);
-            if (oldView.len > (bytes) 0) {
+            if (oldView.len > 0) {
                 deconstruct(oldView);
             }
             u32 bpp = PixelFormat.bytesPerPixel(self.format);
@@ -227,11 +227,11 @@ abstract class Surface : Image {
         u32 copyH = self.height < src.height ? self.height : src.height;
         u8[] dstBuf = Array.view(self.pixels);
         u8[] srcBuf = Array.view(src.pixels);
-        for (u32 y = (u32) 0; y < copyH; y = y + (u32) 1) {
+        for (u32 y = 0; y < copyH; y = y + 1) {
             bytes dRow = ((bytes) y) * ((bytes) self.strideBytes);
             bytes sRow = ((bytes) y) * ((bytes) src.strideBytes);
-            bytes rowBytes = ((bytes) copyW) * (bytes) 4;
-            for (bytes i = (bytes) 0; i < rowBytes; i = i + (bytes) 1) {
+            bytes rowBytes = ((bytes) copyW) * 4;
+            for (bytes i = 0; i < rowBytes; i = i + 1) {
                 if (dRow + i < dstBuf.len && sRow + i < srcBuf.len) {
                     dstBuf[dRow + i] = srcBuf[sRow + i];
                 }
@@ -256,11 +256,11 @@ abstract class Surface : Image {
         }
         bool unusedSync = sync;
         if (unusedSync) {
-            self.activeSlot = (self.activeSlot + (u32) 1) % MAX_BACKING_SLOTS;
+            self.activeSlot = (self.activeSlot + 1) % MAX_BACKING_SLOTS;
         } else {
-            self.activeSlot = (self.activeSlot + (u32) 1) % MAX_BACKING_SLOTS;
+            self.activeSlot = (self.activeSlot + 1) % MAX_BACKING_SLOTS;
         }
-        self.presentCount = self.presentCount + (u64) 1;
+        self.presentCount = self.presentCount + 1;
         return true;
     }
 
@@ -289,10 +289,10 @@ abstract class Surface : Image {
     #override
     fn close(self) {
         Image.close(self);
-        self.backingWidth = (u32) 0;
-        self.backingHeight = (u32) 0;
+        self.backingWidth = 0;
+        self.backingHeight = 0;
         self.surfaceFlags = SURFACE_FLAG_NONE;
-        self.activeSlot = (u32) 0;
-        self.nativeSurface = (u64) 0;
+        self.activeSlot = 0;
+        self.nativeSurface = 0;
     }
 }
