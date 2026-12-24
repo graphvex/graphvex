@@ -70,7 +70,7 @@ class StormTest {
      */
     #discrete
     fn stormPixel(u32[] outPixels, f32[] bolts, u32 gid, u32 width, u32 height, f32 uTime, f32 uScroll, f32 uSeed) {
-        if (gid >= (width * height) || (bytes) gid >= outPixels.len || bolts.len < (bytes) 48) {
+        if (gid >= (width * height) || (bytes) gid >= outPixels.len || bolts.len < 48) {
             return;
         }
         u32 x = gid % width;
@@ -78,7 +78,7 @@ class StormTest {
         f32 wf = (f32) width;
         f32 hf = (f32) height;
         f32 fx = ((f32) x) + 0.5f;
-        f32 fy = ((f32) ((height - (u32) 1) - y)) + 0.5f;
+        f32 fy = ((f32) ((height - 1) - y)) + 0.5f;
 
         f32 uvx = ((2.0f * fx) - wf) / hf;
         f32 uvy = ((2.0f * fy) - hf) / hf;
@@ -121,7 +121,7 @@ class StormTest {
         f32 posLen = Math.sqrt((posx * posx) + (posy * posy));
         f32 logTerm = 4.0f * Math.log(Math.max(posLen, 0.001f));
 
-        for (u32 i = (u32) 0; i < (u32) 10; i = i + (u32) 1) {
+        for (u32 i = 0; i < 10; i = i + 1) {
             f32 cx = freq * (posx + turbX);
             f32 cy = freq * (posy + turbY);
             f32 fcx = Math.floor(cx);
@@ -166,18 +166,18 @@ class StormTest {
         f32 px = uvx + (turbX * uvLen);
         f32 py = uvy + (turbY * uvLen);
 
-        for (u32 i = (u32) 0; i < (u32) 8; i = i + (u32) 1) {
-            u32 base = i * (u32) 6;
-            f32 tStart = bolts[base + (u32) 4];
-            f32 power = bolts[base + (u32) 5];
+        for (u32 i = 0; i < 8; i = i + 1) {
+            u32 base = i * 6;
+            f32 tStart = bolts[base + 4];
+            f32 power = bolts[base + 5];
             f32 age = (uTime - tStart) / (0.15f + (0.35f * power));
             if (age < 0.0f || age > 1.0f) {
                 continue;
             }
             f32 ax = bolts[base];
-            f32 ay = bolts[base + (u32) 1];
-            f32 dx = bolts[base + (u32) 2] - ax;
-            f32 dy = bolts[base + (u32) 3] - ay;
+            f32 ay = bolts[base + 1];
+            f32 dx = bolts[base + 2] - ax;
+            f32 dy = bolts[base + 3] - ay;
             f32 qx = px - ax;
             f32 qy = py - ay;
             f32 dd = Math.max((dx * dx) + (dy * dy), 0.000001f);
@@ -211,59 +211,59 @@ class StormTest {
         u32 r = (u32) ((tr * 255.0f) + 0.5f);
         u32 g = (u32) ((tg * 255.0f) + 0.5f);
         u32 bv = (u32) ((tb * 255.0f) + 0.5f);
-        outPixels[gid] = r | (g << (u32) 8) | (bv << (u32) 16) | ((u32) 255 << (u32) 24);
+        outPixels[gid] = r | (g << 8) | (bv << 16) | ((u32) 255 << 24);
     }
 
     private fn setBolt(f32[] bolts, u32 idx, f32 ax, f32 ay, f32 bx, f32 by, f32 t0, f32 power) {
-        bytes base = (bytes) idx * (bytes) 6;
-        if (base + (bytes) 5 >= bolts.len) {
+        bytes base = (bytes) idx * 6;
+        if (base + 5 >= bolts.len) {
             return;
         }
         bolts[base] = ax;
-        bolts[base + (bytes) 1] = ay;
-        bolts[base + (bytes) 2] = bx;
-        bolts[base + (bytes) 3] = by;
-        bolts[base + (bytes) 4] = t0;
-        bolts[base + (bytes) 5] = power;
+        bolts[base + 1] = ay;
+        bolts[base + 2] = bx;
+        bolts[base + 3] = by;
+        bolts[base + 4] = t0;
+        bolts[base + 5] = power;
     }
 
     private fn unpackPixels(u32[] src, u8[] dst) {
-        if (dst.len < src.len * (bytes) 4) {
+        if (dst.len < src.len * 4) {
             return;
         }
-        for (bytes i = (bytes) 0; i < src.len; i = i + (bytes) 1) {
+        for (bytes i = 0; i < src.len; i = i + 1) {
             u32 p = src[i];
-            bytes off = i * (bytes) 4;
-            dst[off] = (u8) (p & (u32) 255);
-            dst[off + (bytes) 1] = (u8) ((p >> (u32) 8) & (u32) 255);
-            dst[off + (bytes) 2] = (u8) ((p >> (u32) 16) & (u32) 255);
-            dst[off + (bytes) 3] = (u8) ((p >> (u32) 24) & (u32) 255);
+            bytes off = i * 4;
+            dst[off] = (u8) (p & 255);
+            dst[off + 1] = (u8) ((p >> 8) & 255);
+            dst[off + 2] = (u8) ((p >> 16) & 255);
+            dst[off + 3] = (u8) ((p >> 24) & 255);
         }
     }
 
     private fn putLe32(u8[] buf, bytes off, u32 v) {
-        if (off + (bytes) 3 >= buf.len) {
+        if (off + 3 >= buf.len) {
             return;
         }
-        buf[off] = (u8) (v & (u32) 255);
-        buf[off + (bytes) 1] = (u8) ((v >> 8) & (u32) 255);
-        buf[off + (bytes) 2] = (u8) ((v >> 16) & (u32) 255);
-        buf[off + (bytes) 3] = (u8) ((v >> 24) & (u32) 255);
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+        buf[off + 2] = (u8) ((v >> 16) & 255);
+        buf[off + 3] = (u8) ((v >> 24) & 255);
     }
 
     private fn compareImages(string labelA, Image a, string labelB, Image b) {
         u8[] pa = Image.pixelView(a);
         u8[] pb = Image.pixelView(b);
         bytes n = pa.len < pb.len ? pa.len : pb.len;
-        u32 maxDiff = (u32) 0;
-        u64 sumDiff = (u64) 0;
-        u64 diffBytes = (u64) 0;
-        for (bytes i = (bytes) 0; i < n; i = i + (bytes) 1) {
+        u32 maxDiff = 0;
+        u64 sumDiff = 0;
+        u64 diffBytes = 0;
+        for (bytes i = 0; i < n; i = i + 1) {
             u32 va = (u32) pa[i];
             u32 vb = (u32) pb[i];
             u32 d = va > vb ? (va - vb) : (vb - va);
-            if (d > (u32) 0) {
-                diffBytes = diffBytes + (u64) 1;
+            if (d > 0) {
+                diffBytes = diffBytes + 1;
             }
             if (d > maxDiff) {
                 maxDiff = d;
@@ -282,15 +282,15 @@ class StormTest {
         u8[] srcPx = Image.pixelView(srcImg);
         u8[] dstPx = Image.pixelView(backing);
         bytes n = srcPx.len < dstPx.len ? srcPx.len : dstPx.len;
-        for (bytes i = (bytes) 0; i < n; i = i + (bytes) 1) {
+        for (bytes i = 0; i < n; i = i + 1) {
             dstPx[i] = srcPx[i];
         }
         bool syncedTo = BackingImage.syncToBacking(backing);
-        Image.clear(backing, (u32) 0);
+        Image.clear(backing, 0);
         bool syncedFrom = BackingImage.syncFromBacking(backing);
         compareImages(tag, srcImg, "backing", backing);
         bool swapped = BackingImage.swapIntoSlot(backing, slot);
-        srcImg.bindlessSlot = (u32) 0;
+        srcImg.bindlessSlot = 0;
         u64 rid2 = GraphicsDevice.resourceId(slot);
         u32 activeBeforeClose = GraphicsDevice.slotCount();
         BackingImage.close(backing);
@@ -300,27 +300,27 @@ class StormTest {
         GraphicsDevice.advanceFrame();
         GraphicsDevice.advanceFrame();
         GraphicsDevice.advanceFrame();
-        bool ok = (slot != (u32) 0) && (rid1 != (u64) 0) && (rid1 != dummyId) &&
-                  syncedTo && syncedFrom && swapped && (rid2 != (u64) 0) && (rid2 != rid1) &&
-                  (activeBeforeClose == (u32) 1) && (activeAfterClose == (u32) 0) && resetDummy;
+        bool ok = (slot != 0) && (rid1 != 0) && (rid1 != dummyId) &&
+                  syncedTo && syncedFrom && swapped && (rid2 != 0) && (rid2 != rid1) &&
+                  (activeBeforeClose == 1) && (activeAfterClose == 0) && resetDummy;
         Console.print("   bindless+backing [", tag, "] backend=", GraphicsBackend.name(GraphicsDevice.activeBackend()),
                       " slot=", slot, " ok=", ok, "\n");
     }
 
     private i64 msWhole(i64 ns) {
-        return ns / (i64) 1000000;
+        return ns / 1000000;
     }
 
     private i64 msFrac(i64 ns) {
-        return (ns % (i64) 1000000) / (i64) 1000;
+        return (ns % 1000000) / 1000;
     }
 
     private string msPad(i64 ns) {
-        i64 remUs = (ns % (i64) 1000000) / (i64) 1000;
-        if (remUs < (i64) 10) {
+        i64 remUs = (ns % 1000000) / 1000;
+        if (remUs < 10) {
             return "00";
         }
-        if (remUs < (i64) 100) {
+        if (remUs < 100) {
             return "0";
         }
         return "";
@@ -337,7 +337,7 @@ class StormTest {
     }
 
     private fn printGpuSummary(string label, i64 coldNs, i64 avgNs, i64 minNs, i64 maxNs) {
-        i64 fps = avgNs > (i64) 0 ? ((i64) 1000000000 / avgNs) : (i64) 0;
+        i64 fps = avgNs > 0 ? (1000000000 / avgNs) : 0;
         Console.print("  ", label, ": cold=", msWhole(coldNs), ".", msPad(coldNs), msFrac(coldNs),
                       " ms | warm_avg=", msWhole(avgNs), ".", msPad(avgNs), msFrac(avgNs),
                       " ms (min=", msWhole(minNs), ".", msPad(minNs), msFrac(minNs),
@@ -351,37 +351,37 @@ class StormTest {
      * monotonic `System.nanoTime()` precision.
      */
     fn main(string... args) {
-        u32 w = (u32) 2408;
-        u32 h = (u32) 1506;
+        u32 w = 2408;
+        u32 h = 1506;
         u32 total = w * h;
         f32 uTime = 2.5f;
         f32 uScroll = 0.35f;
         f32 uSeed = 1.25f;
-        u32 warmRuns = (u32) 10;
+        u32 warmRuns = 10;
 
         Console.print("=== graphvex Storm (Xor BG) ", w, "x", h, " 3-way #discrete benchmark (nanotime) ===\n");
 
-        array<f32> boltArr = Array((bytes) 48);
+        array<f32> boltArr = Array(48);
         f32[] bolts = Array.view(boltArr);
-        setBolt(bolts, (u32) 0, -0.95f,  0.65f,  0.15f, -0.10f, 2.38f, 1.00f);
-        setBolt(bolts, (u32) 1,  0.15f, -0.10f,  1.05f,  0.55f, 2.32f, 0.90f);
-        setBolt(bolts, (u32) 2, -0.45f, -0.75f,  0.55f,  0.40f, 2.25f, 0.85f);
-        setBolt(bolts, (u32) 3, -1.20f, -0.20f, -0.35f,  0.35f, 2.42f, 0.70f);
-        setBolt(bolts, (u32) 4,  0.40f, -0.80f,  1.25f, -0.15f, 2.15f, 0.95f);
-        setBolt(bolts, (u32) 5, -0.15f,  0.85f,  0.25f,  0.05f, 1.00f, 0.50f);
-        setBolt(bolts, (u32) 6, -0.80f,  0.10f,  0.80f, -0.45f, 1.00f, 0.50f);
-        setBolt(bolts, (u32) 7,  0.00f,  0.00f,  0.60f,  0.60f, 1.00f, 0.50f);
+        setBolt(bolts, 0, -0.95f,  0.65f,  0.15f, -0.10f, 2.38f, 1.00f);
+        setBolt(bolts, 1,  0.15f, -0.10f,  1.05f,  0.55f, 2.32f, 0.90f);
+        setBolt(bolts, 2, -0.45f, -0.75f,  0.55f,  0.40f, 2.25f, 0.85f);
+        setBolt(bolts, 3, -1.20f, -0.20f, -0.35f,  0.35f, 2.42f, 0.70f);
+        setBolt(bolts, 4,  0.40f, -0.80f,  1.25f, -0.15f, 2.15f, 0.95f);
+        setBolt(bolts, 5, -0.15f,  0.85f,  0.25f,  0.05f, 1.00f, 0.50f);
+        setBolt(bolts, 6, -0.80f,  0.10f,  0.80f, -0.45f, 1.00f, 0.50f);
+        setBolt(bolts, 7,  0.00f,  0.00f,  0.60f,  0.60f, 1.00f, 0.50f);
 
-        array<u8> boltByteArr = Array((bytes) 192);
+        array<u8> boltByteArr = Array(192);
         u8[] boltBytes = Array.view(boltByteArr);
-        for (u32 i = (u32) 0; i < (u32) 48; i = i + (u32) 1) {
-            putLe32(boltBytes, ((bytes) i) * (bytes) 4, F32.toBits(bolts[i]));
+        for (u32 i = 0; i < 48; i = i + 1) {
+            putLe32(boltBytes, ((bytes) i) * 4, F32.toBits(bolts[i]));
         }
 
         array<u32> cpuPixArr = Array((bytes) total);
         u32[] cpuPix = Array.view(cpuPixArr);
         i64 t0 = System.nanoTime();
-        for (u32 gid = (u32) 0; gid < total; gid = gid + (u32) 1) {
+        for (u32 gid = 0; gid < total; gid = gid + 1) {
             StormTest.stormPixel(cpuPix, bolts, gid, w, h, uTime, uScroll, uSeed);
         }
         i64 cpuNs = System.nanoTime() - t0;
@@ -391,7 +391,7 @@ class StormTest {
         unpackPixels(cpuPix, Image.pixelView(cpuImg));
 
         CompositeSurface comp = CompositeSurface(w, h);
-        Surface.begin(comp, PixelFormat.packRgba((u8) 0, (u8) 0, (u8) 0, (u8) 255));
+        Surface.begin(comp, PixelFormat.packRgba(0, 0, 0, 255));
         CompositeSurface.blit(comp, cpuImg, 0, 0);
         CompositeSurface.commit(comp, true);
 
@@ -403,37 +403,37 @@ class StormTest {
         }
         verifyBindlessAndBacking("storm_cpu", cpuImg, w, h);
 
-        i64 metalColdNs = (i64) -1;
-        i64 metalAvgNs = (i64) -1;
-        i64 metalMinNs = (i64) -1;
-        i64 metalMaxNs = (i64) -1;
+        i64 metalColdNs = -1;
+        i64 metalAvgNs = -1;
+        i64 metalMinNs = -1;
+        i64 metalMaxNs = -1;
 
         if (GraphicsDevice.isMetalAvailable()) {
             GraphicsDevice dev = GraphicsDevice(GraphicsBackend.METAL);
             Console.print("Metal GPU: ", GraphicsDevice.name(dev), "\n");
-            bytes outBytes = ((bytes) total) * (bytes) 4;
+            bytes outBytes = ((bytes) total) * 4;
             GraphicsBuffer outBuf = GraphicsBuffer(dev, outBytes);
-            GraphicsBuffer boltBuf = GraphicsBuffer(dev, (bytes) 192);
-            GraphicsBuffer paramBuf = GraphicsBuffer(dev, (bytes) 20);
+            GraphicsBuffer boltBuf = GraphicsBuffer(dev, 192);
+            GraphicsBuffer paramBuf = GraphicsBuffer(dev, 20);
 
-            GraphicsBuffer.write(boltBuf, (bytes) 0, boltBytes, (bytes) 0, (bytes) 192);
-            array<u8> paramArr = Array((bytes) 20);
+            GraphicsBuffer.write(boltBuf, 0, boltBytes, 0, 192);
+            array<u8> paramArr = Array(20);
             u8[] pv = Array.view(paramArr);
-            putLe32(pv, (bytes) 0, w);
-            putLe32(pv, (bytes) 4, h);
-            putLe32(pv, (bytes) 8, F32.toBits(uTime));
-            putLe32(pv, (bytes) 12, F32.toBits(uScroll));
-            putLe32(pv, (bytes) 16, F32.toBits(uSeed));
-            GraphicsBuffer.write(paramBuf, (bytes) 0, pv, (bytes) 0, (bytes) 20);
+            putLe32(pv, 0, w);
+            putLe32(pv, 4, h);
+            putLe32(pv, 8, F32.toBits(uTime));
+            putLe32(pv, 12, F32.toBits(uScroll));
+            putLe32(pv, 16, F32.toBits(uSeed));
+            GraphicsBuffer.write(paramBuf, 0, pv, 0, 20);
 
             GraphicsCompute pipe = GraphicsCompute.fromDiscrete(dev, StormTest::stormPixel);
             i64 m0 = System.nanoTime();
             bool okMetal = GraphicsCompute.dispatch1D(pipe, outBuf, boltBuf, paramBuf, total);
             metalColdNs = System.nanoTime() - m0;
-            i64 msSum = (i64) 0;
-            i64 msMin = (i64) 9000000000000;
-            i64 msMax = (i64) 0;
-            for (u32 r = (u32) 0; r < warmRuns; r = r + (u32) 1) {
+            i64 msSum = 0;
+            i64 msMin = 9000000000000;
+            i64 msMax = 0;
+            for (u32 r = 0; r < warmRuns; r = r + 1) {
                 i64 r0 = System.nanoTime();
                 GraphicsCompute.dispatch1D(pipe, outBuf, boltBuf, paramBuf, total);
                 i64 dt = System.nanoTime() - r0;
@@ -451,7 +451,7 @@ class StormTest {
             printGpuStep("2. Metal (#discrete stormPixel): ", okMetal, metalColdNs, metalAvgNs, warmRuns);
 
             GraphicsImage metalImg = GraphicsImage(w, h);
-            GraphicsBuffer.read(outBuf, (bytes) 0, Image.pixelView(metalImg), (bytes) 0, outBytes);
+            GraphicsBuffer.read(outBuf, 0, Image.pixelView(metalImg), 0, outBytes);
             bool wroteMetal = ImageIO.write("storm_metal.png", metalImg);
             Console.print("   ImageIO.write(storm_metal.png): ", wroteMetal, "\n");
             GraphicsImage metalRead = ImageIO.read("storm_metal.png");
@@ -481,37 +481,37 @@ class StormTest {
             Console.print("Metal disabled (--software-only or unavailable); CPU lane only.\n");
         }
 
-        i64 vkColdNs = (i64) -1;
-        i64 vkAvgNs = (i64) -1;
-        i64 vkMinNs = (i64) -1;
-        i64 vkMaxNs = (i64) -1;
+        i64 vkColdNs = -1;
+        i64 vkAvgNs = -1;
+        i64 vkMinNs = -1;
+        i64 vkMaxNs = -1;
 
         if (GraphicsDevice.isVulkanAvailable()) {
             GraphicsDevice vkDev = GraphicsDevice(GraphicsBackend.VULKAN);
             Console.print("Vulkan GPU: ", GraphicsDevice.name(vkDev), "\n");
-            bytes vkOutBytes = ((bytes) total) * (bytes) 4;
+            bytes vkOutBytes = ((bytes) total) * 4;
             GraphicsBuffer vkOutBuf = GraphicsBuffer(vkDev, vkOutBytes);
-            GraphicsBuffer vkBoltBuf = GraphicsBuffer(vkDev, (bytes) 192);
-            GraphicsBuffer vkParamBuf = GraphicsBuffer(vkDev, (bytes) 20);
+            GraphicsBuffer vkBoltBuf = GraphicsBuffer(vkDev, 192);
+            GraphicsBuffer vkParamBuf = GraphicsBuffer(vkDev, 20);
 
-            GraphicsBuffer.write(vkBoltBuf, (bytes) 0, boltBytes, (bytes) 0, (bytes) 192);
-            array<u8> vkParamArr = Array((bytes) 20);
+            GraphicsBuffer.write(vkBoltBuf, 0, boltBytes, 0, 192);
+            array<u8> vkParamArr = Array(20);
             u8[] vpv = Array.view(vkParamArr);
-            putLe32(vpv, (bytes) 0, w);
-            putLe32(vpv, (bytes) 4, h);
-            putLe32(vpv, (bytes) 8, F32.toBits(uTime));
-            putLe32(vpv, (bytes) 12, F32.toBits(uScroll));
-            putLe32(vpv, (bytes) 16, F32.toBits(uSeed));
-            GraphicsBuffer.write(vkParamBuf, (bytes) 0, vpv, (bytes) 0, (bytes) 20);
+            putLe32(vpv, 0, w);
+            putLe32(vpv, 4, h);
+            putLe32(vpv, 8, F32.toBits(uTime));
+            putLe32(vpv, 12, F32.toBits(uScroll));
+            putLe32(vpv, 16, F32.toBits(uSeed));
+            GraphicsBuffer.write(vkParamBuf, 0, vpv, 0, 20);
 
             GraphicsCompute vkPipe = GraphicsCompute.fromDiscrete(vkDev, StormTest::stormPixel);
             i64 v0 = System.nanoTime();
             bool okVk = GraphicsCompute.dispatch1D(vkPipe, vkOutBuf, vkBoltBuf, vkParamBuf, total);
             vkColdNs = System.nanoTime() - v0;
-            i64 vsSum = (i64) 0;
-            i64 vsMin = (i64) 9000000000000;
-            i64 vsMax = (i64) 0;
-            for (u32 r = (u32) 0; r < warmRuns; r = r + (u32) 1) {
+            i64 vsSum = 0;
+            i64 vsMin = 9000000000000;
+            i64 vsMax = 0;
+            for (u32 r = 0; r < warmRuns; r = r + 1) {
                 i64 r0 = System.nanoTime();
                 GraphicsCompute.dispatch1D(vkPipe, vkOutBuf, vkBoltBuf, vkParamBuf, total);
                 i64 dt = System.nanoTime() - r0;
@@ -529,7 +529,7 @@ class StormTest {
             printGpuStep("3. Vulkan (#discrete stormPixel): ", okVk, vkColdNs, vkAvgNs, warmRuns);
 
             GraphicsImage vkImg = GraphicsImage(w, h);
-            GraphicsBuffer.read(vkOutBuf, (bytes) 0, Image.pixelView(vkImg), (bytes) 0, vkOutBytes);
+            GraphicsBuffer.read(vkOutBuf, 0, Image.pixelView(vkImg), 0, vkOutBytes);
             bool wroteVk = ImageIO.write("storm_vulkan.png", vkImg);
             Console.print("   ImageIO.write(storm_vulkan.png): ", wroteVk, "\n");
             GraphicsImage vkRead = ImageIO.read("storm_vulkan.png");
@@ -561,10 +561,10 @@ class StormTest {
 
         Console.print("\n=== Summary (", w, "x", h, ", System.nanoTime()) ===");
         printCpuLine("  CPU    (storm_cpu.png)    : ", cpuNs);
-        if (metalColdNs >= (i64) 0) {
+        if (metalColdNs >= 0) {
             printGpuSummary("Metal  (storm_metal.png) ", metalColdNs, metalAvgNs, metalMinNs, metalMaxNs);
         }
-        if (vkColdNs >= (i64) 0) {
+        if (vkColdNs >= 0) {
             printGpuSummary("Vulkan (storm_vulkan.png)", vkColdNs, vkAvgNs, vkMinNs, vkMaxNs);
         }
 

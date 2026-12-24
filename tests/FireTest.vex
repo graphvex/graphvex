@@ -74,7 +74,7 @@ class FireTest {
         f32 wf = (f32) width;
         f32 hf = (f32) height;
         f32 fx = ((f32) x) + 0.5f;
-        f32 fy = ((f32) ((height - (u32) 1) - y)) + 0.5f;
+        f32 fy = ((f32) ((height - 1) - y)) + 0.5f;
         f32 vx = (fx * 2.0f) - wf;
         f32 vy = (fy * 2.0f) - hf;
         f32 vz = 1.0f - hf;
@@ -90,7 +90,7 @@ class FireTest {
         f32 cb = 0.0f;
         f32 z = 0.0f;
 
-        for (u32 step = (u32) 0; step < (u32) 50; step = step + (u32) 1) {
+        for (u32 step = 0; step < 50; step = step + 1) {
             f32 px = z * dx;
             f32 py = z * dy;
             f32 pz = (z * dz) + 5.0f + cosT;
@@ -133,46 +133,46 @@ class FireTest {
         u32 r = (u32) ((tr * 255.0f) + 0.5f);
         u32 g = (u32) ((tg * 255.0f) + 0.5f);
         u32 b = (u32) ((tb * 255.0f) + 0.5f);
-        outPixels[gid] = r | (g << (u32) 8) | (b << (u32) 16) | ((u32) 255 << (u32) 24);
+        outPixels[gid] = r | (g << 8) | (b << 16) | ((u32) 255 << 24);
     }
 
     private fn unpackPixels(u32[] src, u8[] dst) {
-        if (dst.len < src.len * (bytes) 4) {
+        if (dst.len < src.len * 4) {
             return;
         }
-        for (bytes i = (bytes) 0; i < src.len; i = i + (bytes) 1) {
+        for (bytes i = 0; i < src.len; i = i + 1) {
             u32 p = src[i];
-            bytes off = i * (bytes) 4;
-            dst[off] = (u8) (p & (u32) 255);
-            dst[off + (bytes) 1] = (u8) ((p >> (u32) 8) & (u32) 255);
-            dst[off + (bytes) 2] = (u8) ((p >> (u32) 16) & (u32) 255);
-            dst[off + (bytes) 3] = (u8) ((p >> (u32) 24) & (u32) 255);
+            bytes off = i * 4;
+            dst[off] = (u8) (p & 255);
+            dst[off + 1] = (u8) ((p >> 8) & 255);
+            dst[off + 2] = (u8) ((p >> 16) & 255);
+            dst[off + 3] = (u8) ((p >> 24) & 255);
         }
     }
 
     private fn putLe32(u8[] buf, bytes off, u32 v) {
-        if (off + (bytes) 4 > buf.len) {
+        if (off + 4 > buf.len) {
             return;
         }
-        buf[off] = (u8) (v & (u32) 255);
-        buf[off + (bytes) 1] = (u8) ((v >> 8) & (u32) 255);
-        buf[off + (bytes) 2] = (u8) ((v >> 16) & (u32) 255);
-        buf[off + (bytes) 3] = (u8) ((v >> 24) & (u32) 255);
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+        buf[off + 2] = (u8) ((v >> 16) & 255);
+        buf[off + 3] = (u8) ((v >> 24) & 255);
     }
 
     private fn compareImages(string labelA, Image a, string labelB, Image b) {
         u8[] pa = Image.pixelView(a);
         u8[] pb = Image.pixelView(b);
         bytes n = pa.len < pb.len ? pa.len : pb.len;
-        u32 maxDiff = (u32) 0;
-        u64 sumDiff = (u64) 0;
-        u64 diffBytes = (u64) 0;
-        for (bytes i = (bytes) 0; i < n; i = i + (bytes) 1) {
+        u32 maxDiff = 0;
+        u64 sumDiff = 0;
+        u64 diffBytes = 0;
+        for (bytes i = 0; i < n; i = i + 1) {
             u32 va = (u32) pa[i];
             u32 vb = (u32) pb[i];
             u32 d = va > vb ? (va - vb) : (vb - va);
-            if (d > (u32) 0) {
-                diffBytes = diffBytes + (u64) 1;
+            if (d > 0) {
+                diffBytes = diffBytes + 1;
             }
             if (d > maxDiff) {
                 maxDiff = d;
@@ -191,15 +191,15 @@ class FireTest {
         u8[] srcPx = Image.pixelView(srcImg);
         u8[] dstPx = Image.pixelView(backing);
         bytes n = srcPx.len < dstPx.len ? srcPx.len : dstPx.len;
-        for (bytes i = (bytes) 0; i < n; i = i + (bytes) 1) {
+        for (bytes i = 0; i < n; i = i + 1) {
             dstPx[i] = srcPx[i];
         }
         bool syncedTo = BackingImage.syncToBacking(backing);
-        Image.clear(backing, (u32) 0);
+        Image.clear(backing, 0);
         bool syncedFrom = BackingImage.syncFromBacking(backing);
         compareImages(tag, srcImg, "backing", backing);
         bool swapped = BackingImage.swapIntoSlot(backing, slot);
-        srcImg.bindlessSlot = (u32) 0;
+        srcImg.bindlessSlot = 0;
         u64 rid2 = GraphicsDevice.resourceId(slot);
         u32 activeBeforeClose = GraphicsDevice.slotCount();
         BackingImage.close(backing);
@@ -209,9 +209,9 @@ class FireTest {
         GraphicsDevice.advanceFrame();
         GraphicsDevice.advanceFrame();
         GraphicsDevice.advanceFrame();
-        bool ok = (slot != (u32) 0) && (rid1 != (u64) 0) && (rid1 != dummyId) &&
-                  syncedTo && syncedFrom && swapped && (rid2 != (u64) 0) && (rid2 != rid1) &&
-                  (activeBeforeClose == (u32) 1) && (activeAfterClose == (u32) 0) && resetDummy;
+        bool ok = (slot != 0) && (rid1 != 0) && (rid1 != dummyId) &&
+                  syncedTo && syncedFrom && swapped && (rid2 != 0) && (rid2 != rid1) &&
+                  (activeBeforeClose == 1) && (activeAfterClose == 0) && resetDummy;
         Console.print("   bindless+backing [", tag, "] backend=", GraphicsBackend.name(GraphicsDevice.activeBackend()),
                       " slot=", slot, " ok=", ok, "\n");
     }
@@ -221,18 +221,18 @@ class FireTest {
      * directly from `#discrete` `FireTest::firePixel`.
      */
     fn main(string... args) {
-        u32 w = (u32) 1280;
-        u32 h = (u32) 1280;
+        u32 w = 1280;
+        u32 h = 1280;
         u32 total = w * h;
         f32 uTime = 1.0f;
-        u32 warmRuns = (u32) 5;
+        u32 warmRuns = 5;
 
         Console.print("=== graphvex Fire 1280x1280 3-way #discrete benchmark ===\n");
 
         array<u32> cpuPixArr = Array((bytes) total);
         u32[] cpuPix = Array.view(cpuPixArr);
         i64 t0 = System.currentTimeMillis();
-        for (u32 gid = (u32) 0; gid < total; gid = gid + (u32) 1) {
+        for (u32 gid = 0; gid < total; gid = gid + 1) {
             FireTest.firePixel(cpuPix, gid, w, h, uTime);
         }
         i64 t1 = System.currentTimeMillis();
@@ -243,7 +243,7 @@ class FireTest {
         unpackPixels(cpuPix, Image.pixelView(cpuImg));
 
         CompositeSurface comp = CompositeSurface(w, h);
-        Surface.begin(comp, PixelFormat.packRgba((u8) 0, (u8) 0, (u8) 0, (u8) 255));
+        Surface.begin(comp, PixelFormat.packRgba(0, 0, 0, 255));
         CompositeSurface.blit(comp, cpuImg, 0, 0);
         CompositeSurface.commit(comp, true);
 
@@ -255,22 +255,22 @@ class FireTest {
         }
         verifyBindlessAndBacking("fire_cpu", cpuImg, w, h);
 
-        i64 metalColdMs = (i64) -1;
-        i64 metalWarmMs = (i64) -1;
+        i64 metalColdMs = -1;
+        i64 metalWarmMs = -1;
 
         if (GraphicsDevice.isMetalAvailable()) {
             GraphicsDevice dev = GraphicsDevice(GraphicsBackend.METAL);
             Console.print("Metal GPU: ", GraphicsDevice.name(dev), "\n");
-            bytes outBytes = ((bytes) total) * (bytes) 4;
+            bytes outBytes = ((bytes) total) * 4;
             GraphicsBuffer outBuf = GraphicsBuffer(dev, outBytes);
-            GraphicsBuffer paramBuf = GraphicsBuffer(dev, (bytes) 12);
+            GraphicsBuffer paramBuf = GraphicsBuffer(dev, 12);
 
-            array<u8> paramArr = Array((bytes) 12);
+            array<u8> paramArr = Array(12);
             u8[] pv = Array.view(paramArr);
-            putLe32(pv, (bytes) 0, w);
-            putLe32(pv, (bytes) 4, h);
-            putLe32(pv, (bytes) 8, F32.toBits(uTime));
-            GraphicsBuffer.write(paramBuf, (bytes) 0, pv, (bytes) 0, (bytes) 12);
+            putLe32(pv, 0, w);
+            putLe32(pv, 4, h);
+            putLe32(pv, 8, F32.toBits(uTime));
+            GraphicsBuffer.write(paramBuf, 0, pv, 0, 12);
 
             GraphicsCompute pipe = GraphicsCompute.fromDiscrete(dev, FireTest::firePixel);
             i64 m0 = System.currentTimeMillis();
@@ -278,7 +278,7 @@ class FireTest {
             i64 m1 = System.currentTimeMillis();
             metalColdMs = m1 - m0;
             i64 mw0 = System.currentTimeMillis();
-            for (u32 r = (u32) 0; r < warmRuns; r = r + (u32) 1) {
+            for (u32 r = 0; r < warmRuns; r = r + 1) {
                 GraphicsCompute.dispatch1D(pipe, outBuf, paramBuf, null, total);
             }
             i64 mw1 = System.currentTimeMillis();
@@ -287,7 +287,7 @@ class FireTest {
                           " ms warm_avg=", metalWarmMs, " ms (", warmRuns, " runs)\n");
 
             GraphicsImage metalImg = GraphicsImage(w, h);
-            GraphicsBuffer.read(outBuf, (bytes) 0, Image.pixelView(metalImg), (bytes) 0, outBytes);
+            GraphicsBuffer.read(outBuf, 0, Image.pixelView(metalImg), 0, outBytes);
             bool wroteMetal = ImageIO.write("fire_metal.png", metalImg);
             Console.print("   ImageIO.write(fire_metal.png): ", wroteMetal, "\n");
             GraphicsImage metalRead = ImageIO.read("fire_metal.png");
@@ -315,22 +315,22 @@ class FireTest {
             Console.print("Metal disabled (--software-only or unavailable); CPU lane only.\n");
         }
 
-        i64 vkColdMs = (i64) -1;
-        i64 vkWarmMs = (i64) -1;
+        i64 vkColdMs = -1;
+        i64 vkWarmMs = -1;
 
         if (GraphicsDevice.isVulkanAvailable()) {
             GraphicsDevice vkDev = GraphicsDevice(GraphicsBackend.VULKAN);
             Console.print("Vulkan GPU: ", GraphicsDevice.name(vkDev), "\n");
-            bytes vkOutBytes = ((bytes) total) * (bytes) 4;
+            bytes vkOutBytes = ((bytes) total) * 4;
             GraphicsBuffer vkOutBuf = GraphicsBuffer(vkDev, vkOutBytes);
-            GraphicsBuffer vkParamBuf = GraphicsBuffer(vkDev, (bytes) 12);
+            GraphicsBuffer vkParamBuf = GraphicsBuffer(vkDev, 12);
 
-            array<u8> vkParamArr = Array((bytes) 12);
+            array<u8> vkParamArr = Array(12);
             u8[] vpv = Array.view(vkParamArr);
-            putLe32(vpv, (bytes) 0, w);
-            putLe32(vpv, (bytes) 4, h);
-            putLe32(vpv, (bytes) 8, F32.toBits(uTime));
-            GraphicsBuffer.write(vkParamBuf, (bytes) 0, vpv, (bytes) 0, (bytes) 12);
+            putLe32(vpv, 0, w);
+            putLe32(vpv, 4, h);
+            putLe32(vpv, 8, F32.toBits(uTime));
+            GraphicsBuffer.write(vkParamBuf, 0, vpv, 0, 12);
 
             GraphicsCompute vkPipe = GraphicsCompute.fromDiscrete(vkDev, FireTest::firePixel);
             i64 v0 = System.currentTimeMillis();
@@ -338,7 +338,7 @@ class FireTest {
             i64 v1 = System.currentTimeMillis();
             vkColdMs = v1 - v0;
             i64 vw0 = System.currentTimeMillis();
-            for (u32 r = (u32) 0; r < warmRuns; r = r + (u32) 1) {
+            for (u32 r = 0; r < warmRuns; r = r + 1) {
                 GraphicsCompute.dispatch1D(vkPipe, vkOutBuf, vkParamBuf, null, total);
             }
             i64 vw1 = System.currentTimeMillis();
@@ -347,7 +347,7 @@ class FireTest {
                           " ms warm_avg=", vkWarmMs, " ms (", warmRuns, " runs)\n");
 
             GraphicsImage vkImg = GraphicsImage(w, h);
-            GraphicsBuffer.read(vkOutBuf, (bytes) 0, Image.pixelView(vkImg), (bytes) 0, vkOutBytes);
+            GraphicsBuffer.read(vkOutBuf, 0, Image.pixelView(vkImg), 0, vkOutBytes);
             bool wroteVk = ImageIO.write("fire_vulkan.png", vkImg);
             Console.print("   ImageIO.write(fire_vulkan.png): ", wroteVk, "\n");
             GraphicsImage vkRead = ImageIO.read("fire_vulkan.png");
@@ -377,11 +377,11 @@ class FireTest {
 
         Console.print("\n=== Summary (1280x1280, compiled from #discrete) ===\n");
         Console.print("  CPU    (fire_cpu.png)    : ", cpuMs, " ms\n");
-        if (metalColdMs >= (i64) 0) {
+        if (metalColdMs >= 0) {
             Console.print("  Metal  (fire_metal.png)  : cold=", metalColdMs,
                           " ms, warm_avg=", metalWarmMs, " ms\n");
         }
-        if (vkColdMs >= (i64) 0) {
+        if (vkColdMs >= 0) {
             Console.print("  Vulkan (fire_vulkan.png) : cold=", vkColdMs,
                           " ms, warm_avg=", vkWarmMs, " ms\n");
         }
