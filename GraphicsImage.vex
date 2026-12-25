@@ -208,7 +208,7 @@ class GraphicsImage {
      */
     construct(GraphicsDevice device, u32 width, u32 height, PixelFormat format) {
         BackingImage bk = BackingImage(device, width, height, format);
-        syncRasterFromBacking(self, bk, true, Rect<u32>(0, 0, width, height));
+        syncRasterFromBacking(self, bk, true, Rect<u32>(0, 0, width, height)); // gap... it shouldnt have a constructor thats that way... it should already accept Rect(0,0,0,0) because it was supposed to be that... not needing to be specific for <> (and it shouldnt be actually)
     }
 
     /**
