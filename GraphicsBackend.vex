@@ -55,6 +55,7 @@ class GraphicsBackend {
     enum METAL;
     enum VULKAN;
     enum DIRECTX12;
+    enum DIRECTX11;
     enum UNDEFINED;
 
     struct {
@@ -92,6 +93,7 @@ class GraphicsBackend {
             case GraphicsBackend.METAL: { return "Metal"; }
             case GraphicsBackend.VULKAN: { return "Vulkan"; }
             case GraphicsBackend.DIRECTX12: { return "DirectX12"; }
+            case GraphicsBackend.DIRECTX11: { return "DirectX11"; }
             case GraphicsBackend.UNDEFINED: { return "Undefined"; }
             else: { return "None"; }
         }

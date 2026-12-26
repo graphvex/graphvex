@@ -1,0 +1,2176 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.native
+
+#import vex.lang.String
+#import vex.lang.System
+#import vex.lang.UTF8
+#import vex.sys.Linux
+#import vex.sys.MacOS
+#import vex.sys.RawAbi
+#import vex.sys.Windows
+
+/**
+ * Pure-Vex native Windows DirectX 12 and DirectX 11 COM driver layer.
+ *
+ * Use `DirectX` from sibling `vex.graphics.*` classes (`GraphicsDevice`,
+ * `GraphicsBuffer`, `GraphicsCompute`, `BackingImage`) to load Windows'
+ * built-in `d3d12.dll`, `d3d11.dll`, and `dxgi.dll` dynamically and dispatch
+ * DXIL / DXBC compute shaders, storage buffers, textures, image backings, and
+ * bindless slot tables with zero C/C++ shim files.
+ *
+ * How it works:
+ * - Resolves `D3D12CreateDevice`, `D3D12SerializeRootSignature`,
+ *   `D3D11CreateDevice`, and `CreateDXGIFactory1` via `Windows.loadLibrary` /
+ *   `Windows.lookupSymbol`.
+ * - Dispatches COM interface methods directly through raw vtable slots
+ *   (`*(u64*)(*(u64*)comObj + slot * 8)`) via `RawAbi.callPtr`,
+ *   `RawAbi.callPtr8`, and `RawAbi.callPtr10` using exact Microsoft SDK
+ *   `d3d12.h`, `d3dcommon.h`, and `d3d11.idl` vtable indices and 64-bit Win64
+ *   struct layouts.
+ * - On DirectX 12, creates a compute command queue, allocator, command list,
+ *   fence + Win32 event, and a 3-UAV root signature (`u0`, `u1`, `u2` matching
+ *   `vexc`'s native DXIL emitter). Each buffer pairs a `DEFAULT`-heap UAV
+ *   resource with persistently mapped `UPLOAD` and `READBACK` staging heaps.
+ * - On DirectX 11, creates a hardware device + immediate context (`D3D11CreateDevice`),
+ *   raw byte-address UAV buffers (`D3D11_BUFFER_UAV_FLAG_RAW`), staging buffers
+ *   for host transfers, and `ID3D11ComputeShader` pipelines.
+ * - On non-Windows hosts (`macOS` / `Linux`), `isAvailable()`, `isD3D12Available()`,
+ *   and `isD3D11Available()` fail safe returning `false` while CPU-backed
+ *   backings, textures, and bindless tables remain usable for cross-platform tests.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * All returned non-zero handles (`deviceCreate`, `deviceCreateD3D12`,
+ * `deviceCreateD3D11`, `bufferAlloc`, `computePipelineCreate`, `textureAlloc`,
+ * `backingCreate`) are 1-based slot handles owned by the caller and must be
+ * paired once with their matching `Destroy`/`Free` method. Not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Requires 64-bit Windows (`windows-x86_64`) for live `d3d12.dll` / `d3d11.dll`
+ *   hardware execution; fails safe with `0`/`false` on macOS and Linux.
+ * - Respects `VEX_SOFTWARE_ONLY=1`, `VEX_FORCE_VULKAN=1`, and `VEX_FORCE_D3D11=1`.
+ * - Compute pipelines accept DXBC / DXIL containers starting with `"DXBC"` (`0x43425844`).
+ *
+ * Example:
+ * ```vex
+ * if (DirectX.isD3D12Available()) {
+ *     u64 dev = DirectX.deviceCreateD3D12();
+ *     string gpu = DirectX.deviceName(dev);
+ *     DirectX.deviceDestroy(dev);
+ * }
+ * ```
+ *
+ * @see vex.graphics.native.Metal
+ * @see vex.graphics.native.Vulkan
+ * @see vex.graphics.GraphicsDevice
+ * @see vex.graphics.GraphicsBuffer
+ * @see vex.graphics.GraphicsCompute
+ */
+class DirectX {
+    #final u32 MAX_DEVICES = 32;
+    #final u32 MAX_BUFFERS = 4096;
+    #final u32 MAX_TEXTURES = 1024;
+    #final u32 MAX_PIPELINES = 256;
+    #final u32 MAX_BACKINGS = 1024;
+    #final u32 BINDLESS_MAX_SLOTS = 4096;
+    #final u32 BINDLESS_RETIRE_FRAMES = 3;
+    #final u32 BINDLESS_RETIRE_CAP = 256;
+
+    #final u32 API_NONE = 0;
+    #final u32 API_D3D12 = 12;
+    #final u32 API_D3D11 = 11;
+
+    #final bytes VT_IUNKNOWN_RELEASE = 2;
+    #final bytes VT_BLOB_GET_PTR = 3;
+    #final bytes VT_BLOB_GET_SIZE = 4;
+
+    #final bytes VT_DXGI_FACTORY1_ENUM_ADAPTERS1 = 12;
+    #final bytes VT_DXGI_ADAPTER1_GET_DESC1 = 10;
+
+    #final bytes VT_D3D12_DEV_CREATE_QUEUE = 8;
+    #final bytes VT_D3D12_DEV_CREATE_ALLOC = 9;
+    #final bytes VT_D3D12_DEV_CREATE_COMPUTE_PSO = 11;
+    #final bytes VT_D3D12_DEV_CREATE_CMD_LIST = 12;
+    #final bytes VT_D3D12_DEV_CREATE_ROOT_SIG = 16;
+    #final bytes VT_D3D12_DEV_CREATE_COMMITTED_RES = 29;
+    #final bytes VT_D3D12_DEV_CREATE_FENCE = 38;
+
+    #final bytes VT_D3D12_QUEUE_EXEC = 10;
+    #final bytes VT_D3D12_QUEUE_SIGNAL = 14;
+    #final bytes VT_D3D12_ALLOC_RESET = 8;
+
+    #final bytes VT_D3D12_CL_CLOSE = 9;
+    #final bytes VT_D3D12_CL_RESET = 10;
+    #final bytes VT_D3D12_CL_DISPATCH = 14;
+    #final bytes VT_D3D12_CL_COPY_BUF_REGION = 15;
+    #final bytes VT_D3D12_CL_SET_PSO = 25;
+    #final bytes VT_D3D12_CL_BARRIER = 26;
+    #final bytes VT_D3D12_CL_SET_COMPUTE_RS = 29;
+    #final bytes VT_D3D12_CL_SET_COMPUTE_UAV = 41;
+
+    #final bytes VT_D3D12_RES_MAP = 8;
+    #final bytes VT_D3D12_RES_UNMAP = 9;
+    #final bytes VT_D3D12_RES_GET_GPU_VA = 12;
+
+    #final bytes VT_D3D12_FENCE_COMPLETED = 8;
+    #final bytes VT_D3D12_FENCE_SET_EVENT = 9;
+
+    #final bytes VT_D3D11_DEV_CREATE_BUF = 3;
+    #final bytes VT_D3D11_DEV_CREATE_UAV = 8;
+    #final bytes VT_D3D11_DEV_CREATE_CS = 18;
+
+    #final bytes VT_D3D11_CTX_MAP = 14;
+    #final bytes VT_D3D11_CTX_UNMAP = 15;
+    #final bytes VT_D3D11_CTX_DISPATCH = 41;
+    #final bytes VT_D3D11_CTX_COPY_RES = 47;
+    #final bytes VT_D3D11_CTX_CS_SET_UAVS = 67;
+    #final bytes VT_D3D11_CTX_CS_SET_SHADER = 68;
+    #final bytes VT_D3D11_CTX_FLUSH = 110;
+
+    bool tablesInit = false;
+
+    array<u32> devUsed;
+    array<u32> devApi;
+    array<u64> devDll;
+    array<u64> devCom;
+    array<u64> devQueueOrCtx;
+    array<u64> devAlloc;
+    array<u64> devCmdList;
+    array<u64> devFence;
+    array<u64> devFenceVal;
+    array<u64> devEvent;
+    array<u64> devRootSig;
+    array<u64> devDummyRes;
+    array<u64> devDummyGpuOrUav;
+    array<u64> devMaxBuf;
+    array<u32> devUnified;
+    array<string> devNames;
+
+    array<u32> bufUsed;
+    array<u32> bufDevSlot;
+    array<u64> bufGpuRes;
+    array<u64> bufStageUp;
+    array<u64> bufStageDown;
+    array<u64> bufMapUp;
+    array<u64> bufMapDown;
+    array<u64> bufGpuVaOrUav;
+    array<bytes> bufSize;
+
+    array<u32> texUsed;
+    array<u64> texPtr;
+    array<bytes> texAllocBytes;
+    array<u32> texWidth;
+    array<u32> texHeight;
+    array<u32> texFormat;
+    array<bytes> texBpp;
+
+    array<u32> pipeUsed;
+    array<u32> pipeDevSlot;
+    array<u64> pipeCom;
+
+    array<u32> bkUsed;
+    array<u64> bkDxBuf;
+    array<u64> bkCpuPtr;
+    array<bytes> bkCpuBytes;
+    array<u32> bkWidth;
+    array<u32> bkHeight;
+    array<u32> bkStride;
+    array<u32> bkBpp;
+
+    bool bindlessInit = false;
+    u64 bindlessDev = 0;
+    u64 bindlessTableBuf = 0;
+    array<u64> blResIds;
+    array<u32> blOccupied;
+    array<u64> blDxBuf;
+    array<u64> blCpuPtr;
+    array<bytes> blCpuBytes;
+    array<u32> blOwned;
+    array<u32> blFreeStack;
+    u32 blFreeTop = 0;
+    u32 blNextFresh = 1;
+    u32 blActiveCount = 0;
+    u64 blGenCounter = 1;
+    u64 blFrameIdx = 0;
+    array<u64> blRetireDxBuf;
+    array<u64> blRetireCpuPtr;
+    array<bytes> blRetireCpuBytes;
+    array<u32> blRetireOwned;
+    array<u32> blRetireCount;
+
+    /**
+     * Lazily initializes all flat DirectX device, buffer, texture, pipeline, and backing tables.
+     */
+    private fn ensureTables() {
+        if (tablesInit) return;
+        tablesInit = true;
+        devUsed = Array(MAX_DEVICES);
+        devApi = Array(MAX_DEVICES);
+        devDll = Array(MAX_DEVICES);
+        devCom = Array(MAX_DEVICES);
+        devQueueOrCtx = Array(MAX_DEVICES);
+        devAlloc = Array(MAX_DEVICES);
+        devCmdList = Array(MAX_DEVICES);
+        devFence = Array(MAX_DEVICES);
+        devFenceVal = Array(MAX_DEVICES);
+        devEvent = Array(MAX_DEVICES);
+        devRootSig = Array(MAX_DEVICES);
+        devDummyRes = Array(MAX_DEVICES);
+        devDummyGpuOrUav = Array(MAX_DEVICES);
+        devMaxBuf = Array(MAX_DEVICES);
+        devUnified = Array(MAX_DEVICES);
+        devNames = Array(MAX_DEVICES);
+
+        bufUsed = Array(MAX_BUFFERS);
+        bufDevSlot = Array(MAX_BUFFERS);
+        bufGpuRes = Array(MAX_BUFFERS);
+        bufStageUp = Array(MAX_BUFFERS);
+        bufStageDown = Array(MAX_BUFFERS);
+        bufMapUp = Array(MAX_BUFFERS);
+        bufMapDown = Array(MAX_BUFFERS);
+        bufGpuVaOrUav = Array(MAX_BUFFERS);
+        bufSize = Array(MAX_BUFFERS);
+
+        texUsed = Array(MAX_TEXTURES);
+        texPtr = Array(MAX_TEXTURES);
+        texAllocBytes = Array(MAX_TEXTURES);
+        texWidth = Array(MAX_TEXTURES);
+        texHeight = Array(MAX_TEXTURES);
+        texFormat = Array(MAX_TEXTURES);
+        texBpp = Array(MAX_TEXTURES);
+
+        pipeUsed = Array(MAX_PIPELINES);
+        pipeDevSlot = Array(MAX_PIPELINES);
+        pipeCom = Array(MAX_PIPELINES);
+
+        bkUsed = Array(MAX_BACKINGS);
+        bkDxBuf = Array(MAX_BACKINGS);
+        bkCpuPtr = Array(MAX_BACKINGS);
+        bkCpuBytes = Array(MAX_BACKINGS);
+        bkWidth = Array(MAX_BACKINGS);
+        bkHeight = Array(MAX_BACKINGS);
+        bkStride = Array(MAX_BACKINGS);
+        bkBpp = Array(MAX_BACKINGS);
+    }
+
+    /**
+     * Writes a little-endian 16-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination slice
+     * @param off byte offset
+     * @param v   value to write
+     */
+    private fn putU16(u8[] buf, bytes off, u32 v) {
+        if (off + 2 > buf.len) return;
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+    }
+
+    /**
+     * Writes a little-endian 32-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination slice
+     * @param off byte offset
+     * @param v   value to write
+     */
+    private fn putU32(u8[] buf, bytes off, u32 v) {
+        if (off + 4 > buf.len) return;
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+        buf[off + 2] = (u8) ((v >> 16) & 255);
+        buf[off + 3] = (u8) ((v >> 24) & 255);
+    }
+
+    /**
+     * Writes a little-endian 64-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination slice
+     * @param off byte offset
+     * @param v   value to write
+     */
+    private fn putU64(u8[] buf, bytes off, u64 v) {
+        if (off + 8 > buf.len) return;
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+        buf[off + 2] = (u8) ((v >> 16) & 255);
+        buf[off + 3] = (u8) ((v >> 24) & 255);
+        buf[off + 4] = (u8) ((v >> 32) & 255);
+        buf[off + 5] = (u8) ((v >> 40) & 255);
+        buf[off + 6] = (u8) ((v >> 48) & 255);
+        buf[off + 7] = (u8) ((v >> 56) & 255);
+    }
+
+    /**
+     * Reads a little-endian 32-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source slice
+     * @param off byte offset
+     * @return decoded `u32`
+     */
+    private u32 getU32(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) return 0;
+        return ((u32) buf[off])
+            | (((u32) buf[off + 1]) << 8)
+            | (((u32) buf[off + 2]) << 16)
+            | (((u32) buf[off + 3]) << 24);
+    }
+
+    /**
+     * Reads a little-endian 64-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source slice
+     * @param off byte offset
+     * @return decoded `u64`
+     */
+    private u64 getU64(u8[] buf, bytes off) {
+        if (off + 8 > buf.len) return 0;
+        return ((u64) buf[off])
+            | (((u64) buf[off + 1]) << 8)
+            | (((u64) buf[off + 2]) << 16)
+            | (((u64) buf[off + 3]) << 24)
+            | (((u64) buf[off + 4]) << 32)
+            | (((u64) buf[off + 5]) << 40)
+            | (((u64) buf[off + 6]) << 48)
+            | (((u64) buf[off + 7]) << 56);
+    }
+
+    /**
+     * Encodes a 16-byte Windows COM `GUID` in standard mixed-endian layout.
+     *
+     * @param d1 Data1 (`u32`, little-endian)
+     * @param d2 Data2 (`u16`, little-endian)
+     * @param d3 Data3 (`u16`, little-endian)
+     * @param b0 Data4[0]
+     * @param b1 Data4[1]
+     * @param b2 Data4[2]
+     * @param b3 Data4[3]
+     * @param b4 Data4[4]
+     * @param b5 Data4[5]
+     * @param b6 Data4[6]
+     * @param b7 Data4[7]
+     * @return 16-byte `GUID` buffer
+     */
+    array<u8> encodeGuid(u32 d1, u32 d2, u32 d3, u8 b0, u8 b1, u8 b2, u8 b3, u8 b4, u8 b5, u8 b6, u8 b7) {
+        array<u8> g = Array(16);
+        u8[] v = g.view();
+        putU32(v, 0, d1);
+        putU16(v, 4, d2);
+        putU16(v, 6, d3);
+        v[8] = b0;
+        v[9] = b1;
+        v[10] = b2;
+        v[11] = b3;
+        v[12] = b4;
+        v[13] = b5;
+        v[14] = b6;
+        v[15] = b7;
+        return g;
+    }
+
+    /**
+     * Returns `true` when a Win32 `HRESULT` indicates success (`>= 0`, sign bit clear).
+     *
+     * @param hr 64-bit raw return value holding a 32-bit signed `HRESULT`
+     * @return `true` when `(hr & 0x80000000) == 0`
+     */
+    private bool hrOk(u64 hr) {
+        return (hr & 0x80000000) == 0;
+    }
+
+    /**
+     * Copies `count` bytes between raw host memory addresses across all OSes.
+     *
+     * @param dst   destination address
+     * @param src   source address
+     * @param count byte count
+     */
+    private fn copyMem(u64 dst, u64 src, bytes count) {
+        if (dst == 0 || src == 0 || count == 0) return;
+        #platform_macos {
+            (fn) MacOS.copyMemory(dst, src, count);
+            return;
+        }
+        #platform_linux {
+            (fn) Linux.copyMemory(dst, src, count);
+            return;
+        }
+        #platform_windows {
+            (fn) Windows.copyMemory(dst, src, count);
+            return;
+        }
+    }
+
+    /**
+     * Reads one 64-bit pointer or integer from a raw memory address.
+     *
+     * @param addr readable 64-bit memory address
+     * @return `u64` value at `addr`, or `0` if `addr == 0`
+     */
+    private u64 readPtr64(u64 addr) {
+        if (addr == 0) return 0;
+        array<u8> tmp = Array(8);
+        copyMem(RawAbi.bufferAddress(tmp), addr, 8);
+        return getU64(tmp.view(), 0);
+    }
+
+    /**
+     * Resolves COM virtual method table slot `slotIdx` from COM object pointer `comObj`.
+     *
+     * @param comObj  COM interface pointer
+     * @param slotIdx 0-based vtable slot index
+     * @return function pointer address, or `0` on null pointer
+     */
+    private u64 comSlot(u64 comObj, bytes slotIdx) {
+        if (comObj == 0) return 0;
+        u64 vtbl = readPtr64(comObj);
+        if (vtbl == 0) return 0;
+        return readPtr64(vtbl + ((u64) (slotIdx * 8)));
+    }
+
+    /**
+     * Calls `IUnknown::Release()` (`vtable[2]`) on a COM pointer if non-zero.
+     *
+     * @param comObj COM interface pointer
+     */
+    private fn comRelease(u64 comObj) {
+        if (comObj == 0) return;
+        u64 fnRel = comSlot(comObj, VT_IUNKNOWN_RELEASE);
+        if (fnRel != 0) (fn) RawAbi.callPtr(fnRel, comObj, 0, 0, 0, 0, 0);
+    }
+
+    /**
+     * Allocates zero-initialized page-backed host memory outside Vex arenas.
+     *
+     * @param sizeBytes byte count (> 0)
+     * @return base address, or `0` on failure
+     */
+    private u64 allocRawMem(bytes sizeBytes) {
+        if (sizeBytes == 0) return 0;
+        #platform_macos {
+            u64 p = MacOS.mapMemory(0, sizeBytes, MacOS.PROT_READ | 2, MacOS.MAP_PRIVATE | MacOS.MAP_ANON, -1, 0);
+            if (p == 0xffffffffffffffff) return 0;
+            return p;
+        }
+        #platform_linux {
+            u64 p = Linux.mapMemory(0, sizeBytes, Linux.PROT_READ | 2, Linux.MAP_PRIVATE | Linux.MAP_ANONYMOUS, -1, 0);
+            if (p == 0xffffffffffffffff) return 0;
+            return p;
+        }
+        #platform_windows {
+            return Windows.allocMemory(0, sizeBytes, Windows.MEM_COMMIT | 8192, Windows.PAGE_READWRITE);
+        }
+        return 0;
+    }
+
+    /**
+     * Releases memory previously allocated by `allocRawMem`.
+     *
+     * @param addr      base address
+     * @param sizeBytes original byte count
+     */
+    private fn freeRawMem(u64 addr, bytes sizeBytes) {
+        if (addr == 0 || sizeBytes == 0) return;
+        #platform_macos {
+            (fn) MacOS.unmapMemory(addr, sizeBytes);
+            return;
+        }
+        #platform_linux {
+            (fn) Linux.unmapMemory(addr, sizeBytes);
+            return;
+        }
+        #platform_windows {
+            (fn) Windows.freeMemory(addr, 0, Windows.MEM_RELEASE);
+            return;
+        }
+    }
+
+    /**
+     * Decodes a NUL-terminated UTF-16LE ASCII string from `buf[off .. off + maxChars * 2)`.
+     *
+     * @param buf      source byte slice
+     * @param off      byte offset
+     * @param maxChars maximum UTF-16 code units
+     * @return decoded ASCII string
+     */
+    private string readUtf16Ascii(u8[] buf, bytes off, bytes maxChars) {
+        bytes n = 0;
+        while (n < maxChars) {
+            bytes p = off + n * 2;
+            if (p + 1 >= buf.len) break;
+            u8 lo = buf[p];
+            u8 hi = buf[p + 1];
+            if (lo == 0 && hi == 0) break;
+            n = n + 1;
+        }
+        if (n == 0) return "";
+        array<utf8> chars = Array(n);
+        for (bytes i : [0, n]) {
+            bytes p = off + i * 2;
+            if (p + 1 < buf.len && i < chars.len) {
+                u8 lo = buf[p];
+                u8 hi = buf[p + 1];
+                chars[i] = (hi == 0 && lo >= 32 && lo < 127) ? ((utf8) lo) : ((utf8) 63);
+            }
+        }
+        return UTF8.toString(chars.view());
+    }
+
+    /**
+     * Returns bytes-per-pixel for a `PixelFormat` ordinal.
+     *
+     * @param fmt `PixelFormat` ordinal
+     * @return bytes per pixel
+     */
+    private bytes bppForFormat(u32 fmt) {
+        if (fmt == 2 || fmt == 9) return 8;
+        if (fmt == 3) return 16;
+        if (fmt == 5) return 2;
+        if (fmt == 10) return 1;
+        return 4;
+    }
+
+    /**
+     * Rounds `n` up to a 16-byte boundary.
+     *
+     * @param n byte count
+     * @return 16-byte aligned count
+     */
+    private u32 align16(u32 n) {
+        return (n + 15) & 0xfffffff0;
+    }
+
+    /**
+     * Serializes a `D3D12_HEAP_PROPERTIES` (20 bytes) into `buf` for `heapType`
+     * (`1` = DEFAULT, `2` = UPLOAD, `3` = READBACK).
+     *
+     * @param buf      at least 20-byte destination slice
+     * @param heapType `D3D12_HEAP_TYPE` value
+     */
+    fn fillD3D12HeapProps(u8[] buf, u32 heapType) {
+        if (buf.len < 20) return;
+        putU32(buf, 0, heapType);
+        putU32(buf, 4, 0);
+        putU32(buf, 8, 0);
+        putU32(buf, 12, 1);
+        putU32(buf, 16, 1);
+    }
+
+    /**
+     * Serializes a 1D buffer `D3D12_RESOURCE_DESC` (56 bytes) into `buf`.
+     *
+     * @param buf       at least 56-byte destination slice
+     * @param sizeBytes buffer width in bytes
+     * @param flags     `D3D12_RESOURCE_FLAGS` (`4` = `ALLOW_UNORDERED_ACCESS`, `0` = none)
+     */
+    fn fillD3D12BufferDesc(u8[] buf, bytes sizeBytes, u32 flags) {
+        if (buf.len < 56) return;
+        putU32(buf, 0, 1);
+        putU64(buf, 8, 0);
+        putU64(buf, 16, (u64) sizeBytes);
+        putU32(buf, 24, 1);
+        putU16(buf, 28, 1);
+        putU16(buf, 30, 1);
+        putU32(buf, 32, 0);
+        putU32(buf, 36, 1);
+        putU32(buf, 40, 0);
+        putU32(buf, 44, 1);
+        putU32(buf, 48, flags);
+    }
+
+    /**
+     * Serializes a `D3D12_RESOURCE_BARRIER` (32 bytes) transition barrier into `buf`.
+     *
+     * @param buf         at least 32-byte destination slice
+     * @param resPtr      `ID3D12Resource*`
+     * @param stateBefore `D3D12_RESOURCE_STATES` before
+     * @param stateAfter  `D3D12_RESOURCE_STATES` after
+     */
+    fn fillD3D12TransitionBarrier(u8[] buf, u64 resPtr, u32 stateBefore, u32 stateAfter) {
+        if (buf.len < 32) return;
+        putU32(buf, 0, 0);
+        putU32(buf, 4, 0);
+        putU64(buf, 8, resPtr);
+        putU32(buf, 16, 0xffffffff);
+        putU32(buf, 20, stateBefore);
+        putU32(buf, 24, stateAfter);
+    }
+
+    /**
+     * Probes the primary DXGI 1.1 adapter name and dedicated VRAM size on Windows.
+     *
+     * @param fallbackName default label if DXGI probe is unavailable
+     * @param outMeta      2-element `u64` slice receiving `[maxBufBytes, isUnified]`
+     * @return adapter name string
+     */
+    private string probeDxgiAdapter(string fallbackName, u64[] outMeta) {
+        if (outMeta.len >= 2) {
+            outMeta[0] = 268435456;
+            outMeta[1] = 0;
+        }
+        #platform_windows {
+            u64 dxgi = Windows.loadLibrary("dxgi.dll");
+            if (dxgi == 0) return fallbackName;
+            u64 fnFactory = Windows.lookupSymbol(dxgi, "CreateDXGIFactory1");
+            if (fnFactory == 0) {
+                (fn) Windows.freeLibrary(dxgi);
+                return fallbackName;
+            }
+            array<u8> iidFac1 = encodeGuid(0x770aae78, 0xf26f, 0x4dba, 0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87);
+            array<u8> facOut = Array(8);
+            string found = fallbackName;
+            if (hrOk(RawAbi.callPtr(fnFactory, RawAbi.bufferAddress(iidFac1), RawAbi.bufferAddress(facOut), 0, 0, 0, 0))) {
+                u64 fac = getU64(facOut.view(), 0);
+                if (fac != 0) {
+                    array<u8> adpOut = Array(8);
+                    u64 fnEnum = comSlot(fac, VT_DXGI_FACTORY1_ENUM_ADAPTERS1);
+                    if (hrOk(RawAbi.callPtr(fnEnum, fac, 0, RawAbi.bufferAddress(adpOut), 0, 0, 0))) {
+                        u64 adp = getU64(adpOut.view(), 0);
+                        if (adp != 0) {
+                            array<u8> desc = Array(320);
+                            u64 fnDesc = comSlot(adp, VT_DXGI_ADAPTER1_GET_DESC1);
+                            if (hrOk(RawAbi.callPtr(fnDesc, adp, RawAbi.bufferAddress(desc), 0, 0, 0, 0))) {
+                                string nm = readUtf16Ascii(desc.view(), 0, 128);
+                                if (nm.len > 0) found = nm;
+                                u64 dedVram = getU64(desc.view(), 272);
+                                u64 sharedMem = getU64(desc.view(), 288);
+                                if (outMeta.len >= 2) {
+                                    u64 cap = dedVram > 0 ? dedVram : sharedMem;
+                                    if (cap >= 268435456) outMeta[0] = cap;
+                                    outMeta[1] = (dedVram < 536870912 && sharedMem > dedVram) ? 1 : 0;
+                                }
+                            }
+                            comRelease(adp);
+                        }
+                    }
+                    comRelease(fac);
+                }
+            }
+            (fn) Windows.freeLibrary(dxgi);
+            return found;
+        }
+        return fallbackName;
+    }
+
+    /**
+     * Signals the D3D12 compute queue fence and waits until GPU execution completes.
+     *
+     * @param devIdx 0-based device index
+     * @return `true` on success
+     */
+    private bool d3d12FenceWait(bytes devIdx) {
+        if (devIdx >= devUsed.len || devApi[devIdx] != API_D3D12) return false;
+        u64 queue = devQueueOrCtx[devIdx];
+        u64 fence = devFence[devIdx];
+        u64 ev = devEvent[devIdx];
+        if (queue == 0 || fence == 0 || ev == 0) return false;
+        u64 nextVal = devFenceVal[devIdx] + 1;
+        devFenceVal[devIdx] = nextVal;
+        if (!hrOk(RawAbi.callPtr(comSlot(queue, VT_D3D12_QUEUE_SIGNAL), queue, fence, nextVal, 0, 0, 0))) {
+            return false;
+        }
+        u64 completed = RawAbi.callPtr(comSlot(fence, VT_D3D12_FENCE_COMPLETED), fence, 0, 0, 0, 0, 0);
+        if (completed < nextVal) {
+            if (!hrOk(RawAbi.callPtr(comSlot(fence, VT_D3D12_FENCE_SET_EVENT), fence, nextVal, ev, 0, 0, 0))) {
+                return false;
+            }
+            #platform_windows {
+                (fn) Windows.waitForSingleObject(ev, Windows.INFINITE);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Creates one committed D3D12 buffer resource via `ID3D12Device::CreateCommittedResource`.
+     *
+     * @param d3dDev    `ID3D12Device*`
+     * @param heapType  `1` (DEFAULT), `2` (UPLOAD), or `3` (READBACK)
+     * @param sizeBytes buffer capacity in bytes
+     * @param resFlags  `D3D12_RESOURCE_FLAGS`
+     * @param initState `D3D12_RESOURCE_STATES`
+     * @return `ID3D12Resource*`, or `0` on failure
+     */
+    private u64 d3d12CreateCommittedBuf(u64 d3dDev, u32 heapType, bytes sizeBytes, u32 resFlags, u32 initState) {
+        if (d3dDev == 0 || sizeBytes == 0) return 0;
+        array<u8> hp = Array(20);
+        fillD3D12HeapProps(hp.view(), heapType);
+        array<u8> rd = Array(56);
+        fillD3D12BufferDesc(rd.view(), sizeBytes, resFlags);
+        array<u8> iidRes = encodeGuid(0x696442be, 0xa72e, 0x4059, 0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad);
+        array<u8> outRes = Array(8);
+        u64 fnCreate = comSlot(d3dDev, VT_D3D12_DEV_CREATE_COMMITTED_RES);
+        if (!hrOk(RawAbi.callPtr8(fnCreate, d3dDev, RawAbi.bufferAddress(hp), 0, RawAbi.bufferAddress(rd), (u64) initState, 0, RawAbi.bufferAddress(iidRes), RawAbi.bufferAddress(outRes)))) {
+            return 0;
+        }
+        return getU64(outRes.view(), 0);
+    }
+
+    /**
+     * Returns `true` when DirectX 12 (`d3d12.dll`) can open a hardware device on this host.
+     *
+     * @return `true` if DirectX 12 is available
+     */
+    bool isD3D12Available() {
+        #platform_windows {
+            u64 dev = deviceCreateD3D12();
+            if (dev == 0) return false;
+            deviceDestroy(dev);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns `true` when DirectX 11 (`d3d11.dll`) can open a hardware device on this host.
+     *
+     * @return `true` if DirectX 11 is available
+     */
+    bool isD3D11Available() {
+        #platform_windows {
+            u64 dev = deviceCreateD3D11();
+            if (dev == 0) return false;
+            deviceDestroy(dev);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns `true` when either DirectX 12 or DirectX 11 is available on this host.
+     *
+     * @return `true` if DirectX is available
+     */
+    bool isAvailable() {
+        return isD3D12Available() || isD3D11Available();
+    }
+
+    /**
+     * Creates a pure-Vex DirectX 12 compute device (`d3d12.dll`), command queue,
+     * allocator, command list, fence, 3-UAV root signature, and dummy buffer.
+     *
+     * @return 1-based device handle (`1..32`), or `0` on failure or non-Windows host
+     */
+    u64 deviceCreateD3D12() {
+        if (String.equals(System.env("VEX_SOFTWARE_ONLY"), "1")) return 0;
+        if (String.equals(System.env("VEX_FORCE_VULKAN"), "1")) return 0;
+        if (String.equals(System.env("VEX_FORCE_D3D11"), "1")) return 0;
+        #platform_windows {
+            ensureTables();
+            u64 dll = Windows.loadLibrary("d3d12.dll");
+            if (dll == 0) return 0;
+            u64 fnCreateDev = Windows.lookupSymbol(dll, "D3D12CreateDevice");
+            u64 fnSerRs = Windows.lookupSymbol(dll, "D3D12SerializeRootSignature");
+            if (fnCreateDev == 0 || fnSerRs == 0) {
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+            array<u8> iidDev = encodeGuid(0x189819f1, 0x1db6, 0x4b57, 0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7);
+            array<u8> devOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(fnCreateDev, 0, 0xb000, RawAbi.bufferAddress(iidDev), RawAbi.bufferAddress(devOut), 0, 0))) {
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+            u64 d3dDev = getU64(devOut.view(), 0);
+            if (d3dDev == 0) {
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+            bytes slot = MAX_DEVICES;
+            for (bytes i : [0, MAX_DEVICES]) {
+                if (devUsed[i] == 0) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot >= MAX_DEVICES) {
+                comRelease(d3dDev);
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+
+            devUsed[slot] = 1;
+            devApi[slot] = API_D3D12;
+            devDll[slot] = dll;
+            devCom[slot] = d3dDev;
+            devQueueOrCtx[slot] = 0;
+            devAlloc[slot] = 0;
+            devCmdList[slot] = 0;
+            devFence[slot] = 0;
+            devFenceVal[slot] = 0;
+            devEvent[slot] = 0;
+            devRootSig[slot] = 0;
+            devDummyRes[slot] = 0;
+            devDummyGpuOrUav[slot] = 0;
+            u64 handle = (u64) (slot + 1);
+
+            array<u64> meta = Array(2);
+            devNames[slot] = probeDxgiAdapter("DirectX 12 Hardware", meta.view());
+            devMaxBuf[slot] = meta[0];
+            devUnified[slot] = (u32) meta[1];
+
+            array<u8> qDesc = Array(16);
+            putU32(qDesc.view(), 0, 2);
+            array<u8> iidQueue = encodeGuid(0x0ec870a6, 0x5d7e, 0x4c22, 0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed);
+            array<u8> qOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D12_DEV_CREATE_QUEUE), d3dDev, RawAbi.bufferAddress(qDesc), RawAbi.bufferAddress(iidQueue), RawAbi.bufferAddress(qOut), 0, 0))) {
+                deviceDestroy(handle);
+                return 0;
+            }
+            devQueueOrCtx[slot] = getU64(qOut.view(), 0);
+
+            array<u8> iidAlloc = encodeGuid(0x6102dee4, 0xaf59, 0x4b09, 0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24);
+            array<u8> aOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D12_DEV_CREATE_ALLOC), d3dDev, 2, RawAbi.bufferAddress(iidAlloc), RawAbi.bufferAddress(aOut), 0, 0))) {
+                deviceDestroy(handle);
+                return 0;
+            }
+            devAlloc[slot] = getU64(aOut.view(), 0);
+
+            array<u8> iidCl = encodeGuid(0x5b160d0f, 0xac1b, 0x4185, 0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55);
+            array<u8> clOut = Array(8);
+            if (!hrOk(RawAbi.callPtr8(comSlot(d3dDev, VT_D3D12_DEV_CREATE_CMD_LIST), d3dDev, 0, 2, devAlloc[slot], 0, RawAbi.bufferAddress(iidCl), RawAbi.bufferAddress(clOut), 0))) {
+                deviceDestroy(handle);
+                return 0;
+            }
+            u64 cl = getU64(clOut.view(), 0);
+            devCmdList[slot] = cl;
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_CLOSE), cl, 0, 0, 0, 0, 0);
+
+            array<u8> iidFence = encodeGuid(0x0a753dcf, 0xc4d8, 0x4b91, 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76);
+            array<u8> fOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D12_DEV_CREATE_FENCE), d3dDev, 0, 0, RawAbi.bufferAddress(iidFence), RawAbi.bufferAddress(fOut), 0))) {
+                deviceDestroy(handle);
+                return 0;
+            }
+            devFence[slot] = getU64(fOut.view(), 0);
+            devEvent[slot] = Windows.createEvent(false, false);
+            if (devEvent[slot] == 0) {
+                deviceDestroy(handle);
+                return 0;
+            }
+
+            array<u8> rootParams = Array(96);
+            for (u32 i : [0, 3]) {
+                bytes o = ((bytes) i) * 32;
+                putU32(rootParams.view(), o, 4);
+                putU32(rootParams.view(), o + 8, i);
+                putU32(rootParams.view(), o + 12, 0);
+                putU32(rootParams.view(), o + 24, 0);
+            }
+            array<u8> rsDesc = Array(40);
+            putU32(rsDesc.view(), 0, 3);
+            putU64(rsDesc.view(), 8, RawAbi.bufferAddress(rootParams));
+            array<u8> blobOut = Array(8);
+            array<u8> errOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(fnSerRs, RawAbi.bufferAddress(rsDesc), 1, RawAbi.bufferAddress(blobOut), RawAbi.bufferAddress(errOut), 0, 0))) {
+                comRelease(getU64(errOut.view(), 0));
+                deviceDestroy(handle);
+                return 0;
+            }
+            comRelease(getU64(errOut.view(), 0));
+            u64 blob = getU64(blobOut.view(), 0);
+            u64 blobPtr = RawAbi.callPtr(comSlot(blob, VT_BLOB_GET_PTR), blob, 0, 0, 0, 0, 0);
+            u64 blobSz = RawAbi.callPtr(comSlot(blob, VT_BLOB_GET_SIZE), blob, 0, 0, 0, 0, 0);
+            array<u8> iidRs = encodeGuid(0xc54a6b66, 0x72df, 0x4ee8, 0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14);
+            array<u8> rsOut = Array(8);
+            bool rsOk = hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D12_DEV_CREATE_ROOT_SIG), d3dDev, 0, blobPtr, blobSz, RawAbi.bufferAddress(iidRs), RawAbi.bufferAddress(rsOut)));
+            comRelease(blob);
+            if (!rsOk) {
+                deviceDestroy(handle);
+                return 0;
+            }
+            devRootSig[slot] = getU64(rsOut.view(), 0);
+
+            u64 dummy = d3d12CreateCommittedBuf(d3dDev, 1, 256, 4, 8);
+            if (dummy == 0) {
+                deviceDestroy(handle);
+                return 0;
+            }
+            devDummyRes[slot] = dummy;
+            devDummyGpuOrUav[slot] = RawAbi.callPtr(comSlot(dummy, VT_D3D12_RES_GET_GPU_VA), dummy, 0, 0, 0, 0, 0);
+            return handle;
+        }
+        return 0;
+    }
+
+    /**
+     * Creates a pure-Vex DirectX 11 hardware device (`d3d11.dll`) and immediate context.
+     *
+     * @return 1-based device handle (`1..32`), or `0` on failure or non-Windows host
+     */
+    u64 deviceCreateD3D11() {
+        if (String.equals(System.env("VEX_SOFTWARE_ONLY"), "1")) return 0;
+        if (String.equals(System.env("VEX_FORCE_VULKAN"), "1")) return 0;
+        #platform_windows {
+            ensureTables();
+            u64 dll = Windows.loadLibrary("d3d11.dll");
+            if (dll == 0) return 0;
+            u64 fnCreate = Windows.lookupSymbol(dll, "D3D11CreateDevice");
+            if (fnCreate == 0) {
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+            array<u8> levels = Array(8);
+            putU32(levels.view(), 0, 0xb100);
+            putU32(levels.view(), 4, 0xb000);
+            array<u8> devOut = Array(8);
+            array<u8> lvlOut = Array(4);
+            array<u8> ctxOut = Array(8);
+            if (!hrOk(RawAbi.callPtr10(fnCreate, 0, 1, 0, 0, RawAbi.bufferAddress(levels), 2, 7, RawAbi.bufferAddress(devOut), RawAbi.bufferAddress(lvlOut), RawAbi.bufferAddress(ctxOut)))) {
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+            u64 d3dDev = getU64(devOut.view(), 0);
+            u64 d3dCtx = getU64(ctxOut.view(), 0);
+            if (d3dDev == 0 || d3dCtx == 0) {
+                comRelease(d3dCtx);
+                comRelease(d3dDev);
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+            bytes slot = MAX_DEVICES;
+            for (bytes i : [0, MAX_DEVICES]) {
+                if (devUsed[i] == 0) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot >= MAX_DEVICES) {
+                comRelease(d3dCtx);
+                comRelease(d3dDev);
+                (fn) Windows.freeLibrary(dll);
+                return 0;
+            }
+
+            devUsed[slot] = 1;
+            devApi[slot] = API_D3D11;
+            devDll[slot] = dll;
+            devCom[slot] = d3dDev;
+            devQueueOrCtx[slot] = d3dCtx;
+            devAlloc[slot] = 0;
+            devCmdList[slot] = 0;
+            devFence[slot] = 0;
+            devFenceVal[slot] = 0;
+            devEvent[slot] = 0;
+            devRootSig[slot] = 0;
+            devDummyRes[slot] = 0;
+            devDummyGpuOrUav[slot] = 0;
+
+            array<u64> meta = Array(2);
+            devNames[slot] = probeDxgiAdapter("DirectX 11 Hardware", meta.view());
+            devMaxBuf[slot] = meta[0];
+            devUnified[slot] = (u32) meta[1];
+            return (u64) (slot + 1);
+        }
+        return 0;
+    }
+
+    /**
+     * Creates a DirectX device (prefers DirectX 12, falls back to DirectX 11).
+     *
+     * @return 1-based device handle, or `0` on failure
+     */
+    u64 deviceCreate() {
+        u64 d12 = deviceCreateD3D12();
+        if (d12 != 0) return d12;
+        return deviceCreateD3D11();
+    }
+
+    /**
+     * Returns `true` when `devHandle` is backed by DirectX 12.
+     *
+     * @param devHandle device handle
+     * @return `true` for DirectX 12
+     */
+    bool deviceIsD3D12(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        bytes slot = (bytes) (devHandle - 1);
+        return devUsed[slot] != 0 && devApi[slot] == API_D3D12;
+    }
+
+    /**
+     * Returns `true` when `devHandle` is backed by DirectX 11.
+     *
+     * @param devHandle device handle
+     * @return `true` for DirectX 11
+     */
+    bool deviceIsD3D11(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        bytes slot = (bytes) (devHandle - 1);
+        return devUsed[slot] != 0 && devApi[slot] == API_D3D11;
+    }
+
+    /**
+     * Releases a DirectX 12 or DirectX 11 device handle and its COM objects. Idempotent for `0`.
+     *
+     * @param devHandle device handle
+     */
+    fn deviceDestroy(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return;
+        if (devApi[slot] == API_D3D12) {
+            (fn) d3d12FenceWait(slot);
+        }
+        comRelease(devDummyRes[slot]);
+        comRelease(devRootSig[slot]);
+        comRelease(devFence[slot]);
+        comRelease(devCmdList[slot]);
+        comRelease(devAlloc[slot]);
+        comRelease(devQueueOrCtx[slot]);
+        comRelease(devCom[slot]);
+        #platform_windows {
+            if (devEvent[slot] != 0) (fn) Windows.closeHandle(devEvent[slot]);
+            if (devDll[slot] != 0) (fn) Windows.freeLibrary(devDll[slot]);
+        }
+        devUsed[slot] = 0;
+        devApi[slot] = API_NONE;
+        devDll[slot] = 0;
+        devCom[slot] = 0;
+        devQueueOrCtx[slot] = 0;
+        devAlloc[slot] = 0;
+        devCmdList[slot] = 0;
+        devFence[slot] = 0;
+        devEvent[slot] = 0;
+        devRootSig[slot] = 0;
+        devDummyRes[slot] = 0;
+        devDummyGpuOrUav[slot] = 0;
+        devNames[slot] = "none";
+    }
+
+    /**
+     * Returns the adapter name for `devHandle`, or `"none"` if invalid.
+     *
+     * @param devHandle device handle
+     * @return adapter name string
+     */
+    string deviceName(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return "none";
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return "none";
+        return devNames[slot];
+    }
+
+    /**
+     * Returns the maximum buffer size in bytes for `devHandle`.
+     *
+     * @param devHandle device handle
+     * @return maximum buffer bytes, or `0`
+     */
+    u64 deviceMaxBufferBytes(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return 0;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return 0;
+        return devMaxBuf[slot];
+    }
+
+    /**
+     * Returns `true` when the DirectX adapter reports unified memory.
+     *
+     * @param devHandle device handle
+     * @return `true` if unified memory
+     */
+    bool deviceHasUnifiedMemory(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return false;
+        return devUnified[slot] != 0;
+    }
+
+    /**
+     * Waits for all submitted GPU work on `devHandle` to complete.
+     *
+     * @param devHandle device handle
+     * @return `true` on success
+     */
+    bool deviceWaitIdle(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return false;
+        if (devApi[slot] == API_D3D12) return d3d12FenceWait(slot);
+        if (devApi[slot] == API_D3D11 && devQueueOrCtx[slot] != 0) {
+            u64 ctx = devQueueOrCtx[slot];
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_FLUSH), ctx, 0, 0, 0, 0, 0);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Allocates a DirectX 12 or DirectX 11 storage buffer with CPU transfer staging.
+     *
+     * @param devHandle device handle
+     * @param sizeBytes buffer capacity in bytes (> 0)
+     * @return 1-based buffer handle, or `0` on failure
+     */
+    u64 bufferAlloc(u64 devHandle, bytes sizeBytes) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES || sizeBytes == 0) return 0;
+        bytes devIdx = (bytes) (devHandle - 1);
+        if (devUsed[devIdx] == 0) return 0;
+        bytes slot = MAX_BUFFERS;
+        for (bytes i : [0, MAX_BUFFERS]) {
+            if (bufUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_BUFFERS) return 0;
+        bytes alignedSz = ((sizeBytes + 3) / 4) * 4;
+        if (devApi[devIdx] == API_D3D12) {
+            u64 d3dDev = devCom[devIdx];
+            u64 gpuBuf = d3d12CreateCommittedBuf(d3dDev, 1, alignedSz, 4, 8);
+            u64 upBuf = d3d12CreateCommittedBuf(d3dDev, 2, alignedSz, 0, 0x0ac3);
+            u64 downBuf = d3d12CreateCommittedBuf(d3dDev, 3, alignedSz, 0, 0x0400);
+            if (gpuBuf == 0 || upBuf == 0 || downBuf == 0) {
+                comRelease(downBuf);
+                comRelease(upBuf);
+                comRelease(gpuBuf);
+                return 0;
+            }
+            array<u8> upPtr = Array(8);
+            array<u8> dnPtr = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(upBuf, VT_D3D12_RES_MAP), upBuf, 0, 0, RawAbi.bufferAddress(upPtr), 0, 0)) ||
+                !hrOk(RawAbi.callPtr(comSlot(downBuf, VT_D3D12_RES_MAP), downBuf, 0, 0, RawAbi.bufferAddress(dnPtr), 0, 0))) {
+                comRelease(downBuf);
+                comRelease(upBuf);
+                comRelease(gpuBuf);
+                return 0;
+            }
+            bufUsed[slot] = 1;
+            bufDevSlot[slot] = (u32) devIdx;
+            bufGpuRes[slot] = gpuBuf;
+            bufStageUp[slot] = upBuf;
+            bufStageDown[slot] = downBuf;
+            bufMapUp[slot] = getU64(upPtr.view(), 0);
+            bufMapDown[slot] = getU64(dnPtr.view(), 0);
+            bufGpuVaOrUav[slot] = RawAbi.callPtr(comSlot(gpuBuf, VT_D3D12_RES_GET_GPU_VA), gpuBuf, 0, 0, 0, 0, 0);
+            bufSize[slot] = sizeBytes;
+            return (u64) (slot + 1);
+        }
+        if (devApi[devIdx] == API_D3D11) {
+            u64 d3dDev = devCom[devIdx];
+            array<u8> gpuDesc = Array(24);
+            putU32(gpuDesc.view(), 0, (u32) alignedSz);
+            putU32(gpuDesc.view(), 4, 0);
+            putU32(gpuDesc.view(), 8, 0x80);
+            putU32(gpuDesc.view(), 12, 0);
+            putU32(gpuDesc.view(), 16, 0x20);
+            array<u8> gpuOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D11_DEV_CREATE_BUF), d3dDev, RawAbi.bufferAddress(gpuDesc), 0, RawAbi.bufferAddress(gpuOut), 0, 0))) {
+                return 0;
+            }
+            u64 gpuBuf = getU64(gpuOut.view(), 0);
+            array<u8> stgDesc = Array(24);
+            putU32(stgDesc.view(), 0, (u32) alignedSz);
+            putU32(stgDesc.view(), 4, 3);
+            putU32(stgDesc.view(), 8, 0);
+            putU32(stgDesc.view(), 12, 0x30000);
+            array<u8> stgOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D11_DEV_CREATE_BUF), d3dDev, RawAbi.bufferAddress(stgDesc), 0, RawAbi.bufferAddress(stgOut), 0, 0))) {
+                comRelease(gpuBuf);
+                return 0;
+            }
+            u64 stgBuf = getU64(stgOut.view(), 0);
+            array<u8> uavDesc = Array(20);
+            putU32(uavDesc.view(), 0, 43);
+            putU32(uavDesc.view(), 4, 1);
+            putU32(uavDesc.view(), 8, 0);
+            putU32(uavDesc.view(), 12, (u32) (alignedSz / 4));
+            putU32(uavDesc.view(), 16, 1);
+            array<u8> uavOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D11_DEV_CREATE_UAV), d3dDev, gpuBuf, RawAbi.bufferAddress(uavDesc), RawAbi.bufferAddress(uavOut), 0, 0))) {
+                comRelease(stgBuf);
+                comRelease(gpuBuf);
+                return 0;
+            }
+            bufUsed[slot] = 1;
+            bufDevSlot[slot] = (u32) devIdx;
+            bufGpuRes[slot] = gpuBuf;
+            bufStageUp[slot] = stgBuf;
+            bufStageDown[slot] = 0;
+            bufMapUp[slot] = 0;
+            bufMapDown[slot] = 0;
+            bufGpuVaOrUav[slot] = getU64(uavOut.view(), 0);
+            bufSize[slot] = sizeBytes;
+            return (u64) (slot + 1);
+        }
+        return 0;
+    }
+
+    /**
+     * Releases a DirectX buffer handle. Idempotent for `0`.
+     *
+     * @param bufHandle buffer handle
+     */
+    fn bufferFree(u64 bufHandle) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0) return;
+        bytes devIdx = (bytes) bufDevSlot[slot];
+        if (devIdx < MAX_DEVICES && devApi[devIdx] == API_D3D12) {
+            if (bufStageUp[slot] != 0) (fn) RawAbi.callPtr(comSlot(bufStageUp[slot], VT_D3D12_RES_UNMAP), bufStageUp[slot], 0, 0, 0, 0, 0);
+            if (bufStageDown[slot] != 0) (fn) RawAbi.callPtr(comSlot(bufStageDown[slot], VT_D3D12_RES_UNMAP), bufStageDown[slot], 0, 0, 0, 0, 0);
+        } else if (devIdx < MAX_DEVICES && devApi[devIdx] == API_D3D11) {
+            comRelease(bufGpuVaOrUav[slot]);
+        }
+        comRelease(bufStageDown[slot]);
+        comRelease(bufStageUp[slot]);
+        comRelease(bufGpuRes[slot]);
+        bufUsed[slot] = 0;
+        bufGpuRes[slot] = 0;
+        bufStageUp[slot] = 0;
+        bufStageDown[slot] = 0;
+        bufMapUp[slot] = 0;
+        bufMapDown[slot] = 0;
+        bufGpuVaOrUav[slot] = 0;
+        bufSize[slot] = 0;
+    }
+
+    /**
+     * Returns the byte capacity of a DirectX buffer handle.
+     *
+     * @param bufHandle buffer handle
+     * @return byte length, or `0`
+     */
+    bytes bufferSize(u64 bufHandle) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return 0;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0) return 0;
+        return bufSize[slot];
+    }
+
+    /**
+     * Copies `len` bytes from `src[srcOffset..srcOffset+len)` into `bufHandle` at `dstOffset`.
+     *
+     * @param bufHandle destination buffer handle
+     * @param dstOffset byte offset inside GPU buffer
+     * @param src       source CPU byte slice
+     * @param srcOffset starting offset in `src`
+     * @param len       byte count
+     * @return `true` on success
+     */
+    bool bufferWrite(u64 bufHandle, bytes dstOffset, u8[] src, bytes srcOffset, bytes len) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return false;
+        if (len == 0) return true;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0) return false;
+        if (dstOffset > bufSize[slot] || len > bufSize[slot] - dstOffset) return false;
+        if (srcOffset > src.len || len > src.len - srcOffset) return false;
+        u64 srcBase = RawAbi.bufferAddress(src);
+        if (srcBase == 0) return false;
+        bytes devIdx = (bytes) bufDevSlot[slot];
+        if (devIdx >= MAX_DEVICES || devUsed[devIdx] == 0) return false;
+
+        if (devApi[devIdx] == API_D3D12) {
+            if (bufMapUp[slot] == 0) return false;
+            copyMem(bufMapUp[slot] + ((u64) dstOffset), srcBase + ((u64) srcOffset), len);
+            u64 alloc = devAlloc[devIdx];
+            u64 cl = devCmdList[devIdx];
+            u64 queue = devQueueOrCtx[devIdx];
+            (fn) RawAbi.callPtr(comSlot(alloc, VT_D3D12_ALLOC_RESET), alloc, 0, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_RESET), cl, alloc, 0, 0, 0, 0);
+            array<u8> bToDst = Array(32);
+            fillD3D12TransitionBarrier(bToDst.view(), bufGpuRes[slot], 8, 0x400);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_BARRIER), cl, 1, RawAbi.bufferAddress(bToDst), 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_COPY_BUF_REGION), cl, bufGpuRes[slot], (u64) dstOffset, bufStageUp[slot], (u64) dstOffset, (u64) len);
+            array<u8> bToUav = Array(32);
+            fillD3D12TransitionBarrier(bToUav.view(), bufGpuRes[slot], 0x400, 8);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_BARRIER), cl, 1, RawAbi.bufferAddress(bToUav), 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_CLOSE), cl, 0, 0, 0, 0, 0);
+            array<u8> clPtr = Array(8);
+            putU64(clPtr.view(), 0, cl);
+            (fn) RawAbi.callPtr(comSlot(queue, VT_D3D12_QUEUE_EXEC), queue, 1, RawAbi.bufferAddress(clPtr), 0, 0, 0);
+            return d3d12FenceWait(devIdx);
+        }
+        if (devApi[devIdx] == API_D3D11) {
+            u64 ctx = devQueueOrCtx[devIdx];
+            u64 stg = bufStageUp[slot];
+            if (dstOffset != 0 || len != bufSize[slot]) {
+                (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_COPY_RES), ctx, stg, bufGpuRes[slot], 0, 0, 0);
+            }
+            array<u8> mapped = Array(16);
+            if (!hrOk(RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_MAP), ctx, stg, 0, 3, 0, RawAbi.bufferAddress(mapped)))) {
+                return false;
+            }
+            u64 pData = getU64(mapped.view(), 0);
+            if (pData != 0) copyMem(pData + ((u64) dstOffset), srcBase + ((u64) srcOffset), len);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_UNMAP), ctx, stg, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_COPY_RES), ctx, bufGpuRes[slot], stg, 0, 0, 0);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Copies `len` bytes from `bufHandle` at `srcOffset` into `dst[dstOffset..dstOffset+len)`.
+     *
+     * @param bufHandle source buffer handle
+     * @param srcOffset byte offset inside GPU buffer
+     * @param dst       destination CPU byte slice
+     * @param dstOffset starting offset in `dst`
+     * @param len       byte count
+     * @return `true` on success
+     */
+    bool bufferRead(u64 bufHandle, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return false;
+        if (len == 0) return true;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0) return false;
+        if (srcOffset > bufSize[slot] || len > bufSize[slot] - srcOffset) return false;
+        if (dstOffset > dst.len || len > dst.len - dstOffset) return false;
+        u64 dstBase = RawAbi.bufferAddress(dst);
+        if (dstBase == 0) return false;
+        bytes devIdx = (bytes) bufDevSlot[slot];
+        if (devIdx >= MAX_DEVICES || devUsed[devIdx] == 0) return false;
+
+        if (devApi[devIdx] == API_D3D12) {
+            if (bufMapDown[slot] == 0) return false;
+            u64 alloc = devAlloc[devIdx];
+            u64 cl = devCmdList[devIdx];
+            u64 queue = devQueueOrCtx[devIdx];
+            (fn) RawAbi.callPtr(comSlot(alloc, VT_D3D12_ALLOC_RESET), alloc, 0, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_RESET), cl, alloc, 0, 0, 0, 0);
+            array<u8> bToSrc = Array(32);
+            fillD3D12TransitionBarrier(bToSrc.view(), bufGpuRes[slot], 8, 0x800);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_BARRIER), cl, 1, RawAbi.bufferAddress(bToSrc), 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_COPY_BUF_REGION), cl, bufStageDown[slot], (u64) srcOffset, bufGpuRes[slot], (u64) srcOffset, (u64) len);
+            array<u8> bToUav = Array(32);
+            fillD3D12TransitionBarrier(bToUav.view(), bufGpuRes[slot], 0x800, 8);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_BARRIER), cl, 1, RawAbi.bufferAddress(bToUav), 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_CLOSE), cl, 0, 0, 0, 0, 0);
+            array<u8> clPtr = Array(8);
+            putU64(clPtr.view(), 0, cl);
+            (fn) RawAbi.callPtr(comSlot(queue, VT_D3D12_QUEUE_EXEC), queue, 1, RawAbi.bufferAddress(clPtr), 0, 0, 0);
+            if (!d3d12FenceWait(devIdx)) return false;
+            copyMem(dstBase + ((u64) dstOffset), bufMapDown[slot] + ((u64) srcOffset), len);
+            return true;
+        }
+        if (devApi[devIdx] == API_D3D11) {
+            u64 ctx = devQueueOrCtx[devIdx];
+            u64 stg = bufStageUp[slot];
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_COPY_RES), ctx, stg, bufGpuRes[slot], 0, 0, 0);
+            array<u8> mapped = Array(16);
+            if (!hrOk(RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_MAP), ctx, stg, 0, 1, 0, RawAbi.bufferAddress(mapped)))) {
+                return false;
+            }
+            u64 pData = getU64(mapped.view(), 0);
+            if (pData != 0) copyMem(dstBase + ((u64) dstOffset), pData + ((u64) srcOffset), len);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_UNMAP), ctx, stg, 0, 0, 0, 0);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Creates a DirectX 12 (`ID3D12PipelineState`) or DirectX 11 (`ID3D11ComputeShader`)
+     * compute pipeline from an in-memory DXBC / DXIL shader container.
+     *
+     * @param devHandle device handle
+     * @param dxbcBytes DXBC / DXIL binary bytes (starts with `"DXBC"` / `0x43425844`)
+     * @param entryName compute entry point name (embedded in DXBC/DXIL)
+     * @return 1-based pipeline handle, or `0` on failure
+     */
+    u64 computePipelineCreateBytes(u64 devHandle, u8[] dxbcBytes, string entryName) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return 0;
+        if (dxbcBytes.len < 32 || getU32(dxbcBytes, 0) != 0x43425844) return 0;
+        bytes devIdx = (bytes) (devHandle - 1);
+        if (devUsed[devIdx] == 0) return 0;
+        bytes slot = MAX_PIPELINES;
+        for (bytes i : [0, MAX_PIPELINES]) {
+            if (pipeUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_PIPELINES) return 0;
+        u64 d3dDev = devCom[devIdx];
+        if (devApi[devIdx] == API_D3D12) {
+            array<u8> psoDesc = Array(56);
+            putU64(psoDesc.view(), 0, devRootSig[devIdx]);
+            putU64(psoDesc.view(), 8, RawAbi.bufferAddress(dxbcBytes));
+            putU64(psoDesc.view(), 16, (u64) dxbcBytes.len);
+            array<u8> iidPso = encodeGuid(0x765a30f3, 0xf624, 0x4c6f, 0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45);
+            array<u8> psoOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D12_DEV_CREATE_COMPUTE_PSO), d3dDev, RawAbi.bufferAddress(psoDesc), RawAbi.bufferAddress(iidPso), RawAbi.bufferAddress(psoOut), 0, 0))) {
+                return 0;
+            }
+            u64 pso = getU64(psoOut.view(), 0);
+            if (pso == 0) return 0;
+            pipeUsed[slot] = 1;
+            pipeDevSlot[slot] = (u32) devIdx;
+            pipeCom[slot] = pso;
+            return (u64) (slot + 1);
+        }
+        if (devApi[devIdx] == API_D3D11) {
+            array<u8> csOut = Array(8);
+            if (!hrOk(RawAbi.callPtr(comSlot(d3dDev, VT_D3D11_DEV_CREATE_CS), d3dDev, RawAbi.bufferAddress(dxbcBytes), (u64) dxbcBytes.len, 0, RawAbi.bufferAddress(csOut), 0))) {
+                return 0;
+            }
+            u64 cs = getU64(csOut.view(), 0);
+            if (cs == 0) return 0;
+            pipeUsed[slot] = 1;
+            pipeDevSlot[slot] = (u32) devIdx;
+            pipeCom[slot] = cs;
+            return (u64) (slot + 1);
+        }
+        return 0;
+    }
+
+    /**
+     * Loads a DXBC / DXIL shader binary from `dxilPath` and creates a DirectX compute pipeline.
+     *
+     * @param devHandle device handle
+     * @param dxilPath  path to `.dxil` / `.cso` shader container
+     * @param entryName compute entry point name
+     * @return 1-based pipeline handle, or `0` on failure
+     */
+    u64 computePipelineCreate(u64 devHandle, string dxilPath, string entryName) {
+        i64 sz = System.fileSize(dxilPath);
+        if (sz < 32) return 0;
+        i64 fd = System.openFile(dxilPath, System.OPEN_READ);
+        if (fd < 0) return 0;
+        bytes total = (bytes) sz;
+        array<u8> bin = Array(total);
+        bytes readTotal = 0;
+        while (readTotal < total) {
+            i64 got = System.readFd(fd, bin.view()[readTotal, total]);
+            if (got <= 0) break;
+            readTotal = readTotal + ((bytes) got);
+        }
+        (fn) System.closeFd(fd);
+        if (readTotal != total) return 0;
+        return computePipelineCreateBytes(devHandle, bin.view(), entryName);
+    }
+
+    /**
+     * Releases a DirectX compute pipeline handle. Idempotent for `0`.
+     *
+     * @param pipeHandle compute pipeline handle
+     */
+    fn computePipelineDestroy(u64 pipeHandle) {
+        if (!tablesInit || pipeHandle == 0 || pipeHandle > (u64) MAX_PIPELINES) return;
+        bytes slot = (bytes) (pipeHandle - 1);
+        if (pipeUsed[slot] == 0) return;
+        comRelease(pipeCom[slot]);
+        pipeUsed[slot] = 0;
+        pipeCom[slot] = 0;
+    }
+
+    /**
+     * Dispatches a 1D DirectX compute shader binding up to 3 storage buffers (`u0..u2`).
+     *
+     * @param devHandle  device handle
+     * @param pipeHandle compute pipeline handle
+     * @param buf0       buffer at `u0` (or `0`)
+     * @param buf1       buffer at `u1` (or `0`)
+     * @param buf2       buffer at `u2` (or `0`)
+     * @param threads    1D thread count (> 0, 64 threads per workgroup)
+     * @return `true` on successful execution
+     */
+    bool computeDispatch1D(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        if (pipeHandle == 0 || pipeHandle > (u64) MAX_PIPELINES || threads == 0) return false;
+        bytes devIdx = (bytes) (devHandle - 1);
+        bytes pSlot = (bytes) (pipeHandle - 1);
+        if (devUsed[devIdx] == 0 || pipeUsed[pSlot] == 0) return false;
+        u32 groups = (threads + 63) / 64;
+
+        array<u64> bHandles = Array(3);
+        bHandles[0] = buf0;
+        bHandles[1] = buf1;
+        bHandles[2] = buf2;
+
+        if (devApi[devIdx] == API_D3D12) {
+            u64 alloc = devAlloc[devIdx];
+            u64 cl = devCmdList[devIdx];
+            u64 queue = devQueueOrCtx[devIdx];
+            (fn) RawAbi.callPtr(comSlot(alloc, VT_D3D12_ALLOC_RESET), alloc, 0, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_RESET), cl, alloc, pipeCom[pSlot], 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_SET_COMPUTE_RS), cl, devRootSig[devIdx], 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_SET_PSO), cl, pipeCom[pSlot], 0, 0, 0, 0);
+            for (u32 i : [0, 3]) {
+                u64 bh = bHandles[i];
+                u64 gpuVa = devDummyGpuOrUav[devIdx];
+                if (bh != 0 && bh <= (u64) MAX_BUFFERS && bufUsed[(bytes) (bh - 1)] != 0) {
+                    gpuVa = bufGpuVaOrUav[(bytes) (bh - 1)];
+                }
+                (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_SET_COMPUTE_UAV), cl, (u64) i, gpuVa, 0, 0, 0);
+            }
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_DISPATCH), cl, (u64) groups, 1, 1, 0, 0);
+            array<u8> uavBar = Array(32);
+            putU32(uavBar.view(), 0, 2);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_BARRIER), cl, 1, RawAbi.bufferAddress(uavBar), 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(cl, VT_D3D12_CL_CLOSE), cl, 0, 0, 0, 0, 0);
+            array<u8> clPtr = Array(8);
+            putU64(clPtr.view(), 0, cl);
+            (fn) RawAbi.callPtr(comSlot(queue, VT_D3D12_QUEUE_EXEC), queue, 1, RawAbi.bufferAddress(clPtr), 0, 0, 0);
+            return d3d12FenceWait(devIdx);
+        }
+        if (devApi[devIdx] == API_D3D11) {
+            u64 ctx = devQueueOrCtx[devIdx];
+            array<u8> uavs = Array(24);
+            array<u8> nulls = Array(24);
+            for (u32 i : [0, 3]) {
+                u64 bh = bHandles[i];
+                u64 uav = 0;
+                if (bh != 0 && bh <= (u64) MAX_BUFFERS && bufUsed[(bytes) (bh - 1)] != 0) {
+                    uav = bufGpuVaOrUav[(bytes) (bh - 1)];
+                }
+                putU64(uavs.view(), ((bytes) i) * 8, uav);
+            }
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_CS_SET_SHADER), ctx, pipeCom[pSlot], 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_CS_SET_UAVS), ctx, 0, 3, RawAbi.bufferAddress(uavs), 0, 0);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_DISPATCH), ctx, (u64) groups, 1, 1, 0, 0);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_CS_SET_UAVS), ctx, 0, 3, RawAbi.bufferAddress(nulls), 0, 0);
+            (fn) RawAbi.callPtr(comSlot(ctx, VT_D3D11_CTX_FLUSH), ctx, 0, 0, 0, 0, 0);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Allocates a 2D DirectX texture pixel backing handle.
+     *
+     * @param devHandle   device handle
+     * @param width       width in pixels (> 0)
+     * @param height      height in pixels (> 0)
+     * @param pixelFormat `PixelFormat` ordinal
+     * @return 1-based texture handle, or `0` on failure
+     */
+    u64 textureAlloc(u64 devHandle, u32 width, u32 height, u32 pixelFormat) {
+        ensureTables();
+        if (width == 0 || height == 0) return 0;
+        bytes slot = MAX_TEXTURES;
+        for (bytes i : [0, MAX_TEXTURES]) {
+            if (texUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_TEXTURES) return 0;
+        bytes bpp = bppForFormat(pixelFormat);
+        bytes total = ((bytes) width) * ((bytes) height) * bpp;
+        u64 ptr = allocRawMem(total);
+        if (ptr == 0) return 0;
+        texUsed[slot] = 1;
+        texPtr[slot] = ptr;
+        texAllocBytes[slot] = total;
+        texWidth[slot] = width;
+        texHeight[slot] = height;
+        texFormat[slot] = pixelFormat;
+        texBpp[slot] = bpp;
+        return (u64) (slot + 1);
+    }
+
+    /**
+     * Releases a texture handle returned by `textureAlloc`.
+     *
+     * @param texHandle texture handle
+     */
+    fn textureFree(u64 texHandle) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES) return;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0) return;
+        freeRawMem(texPtr[slot], texAllocBytes[slot]);
+        texUsed[slot] = 0;
+        texPtr[slot] = 0;
+        texAllocBytes[slot] = 0;
+    }
+
+    /**
+     * Uploads CPU pixel bytes into a DirectX texture handle.
+     *
+     * @param texHandle      destination texture handle
+     * @param pixels         source pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return `true` on success
+     */
+    bool textureUpload(u64 texHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0 || texPtr[slot] == 0) return false;
+        bytes tightRow = ((bytes) texWidth[slot]) * texBpp[slot];
+        if (rowStrideBytes < tightRow || pixels.len < rowStrideBytes * ((bytes) texHeight[slot])) return false;
+        u64 srcBase = RawAbi.bufferAddress(pixels);
+        if (srcBase == 0) return false;
+        for (u32 y : [0, texHeight[slot]]) {
+            copyMem(texPtr[slot] + ((u64) (((bytes) y) * tightRow)), srcBase + ((u64) (((bytes) y) * rowStrideBytes)), tightRow);
+        }
+        return true;
+    }
+
+    /**
+     * Reads back pixel bytes from a DirectX texture handle into `outPixels`.
+     *
+     * @param texHandle      source texture handle
+     * @param outPixels      destination pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return `true` on success
+     */
+    bool textureReadback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0 || texPtr[slot] == 0) return false;
+        bytes tightRow = ((bytes) texWidth[slot]) * texBpp[slot];
+        if (rowStrideBytes < tightRow || outPixels.len < rowStrideBytes * ((bytes) texHeight[slot])) return false;
+        u64 dstBase = RawAbi.bufferAddress(outPixels);
+        if (dstBase == 0) return false;
+        for (u32 y : [0, texHeight[slot]]) {
+            copyMem(dstBase + ((u64) (((bytes) y) * rowStrideBytes)), texPtr[slot] + ((u64) (((bytes) y) * tightRow)), tightRow);
+        }
+        return true;
+    }
+
+    /**
+     * Clears a 4-bpp DirectX texture handle to a packed `0xRRGGBBAA` color.
+     *
+     * @param devHandle device handle
+     * @param texHandle target texture handle
+     * @param rgba      packed `0xRRGGBBAA` color
+     * @return `true` on success
+     */
+    bool textureClear(u64 devHandle, u64 texHandle, u32 rgba) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES) return false;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0 || texPtr[slot] == 0 || texBpp[slot] != 4) return false;
+        bytes rowBytes = ((bytes) texWidth[slot]) * 4;
+        array<u8> row = Array(rowBytes);
+        u8 r = (u8) ((rgba >> 24) & 255);
+        u8 g = (u8) ((rgba >> 16) & 255);
+        u8 b = (u8) ((rgba >> 8) & 255);
+        u8 a = (u8) (rgba & 255);
+        for (u32 x : [0, texWidth[slot]]) {
+            bytes o = ((bytes) x) * 4;
+            if (o + 3 < row.len) {
+                row[o] = r;
+                row[o + 1] = g;
+                row[o + 2] = b;
+                row[o + 3] = a;
+            }
+        }
+        u64 rowAddr = RawAbi.bufferAddress(row);
+        for (u32 y : [0, texHeight[slot]]) {
+            copyMem(texPtr[slot] + ((u64) (((bytes) y) * rowBytes)), rowAddr, rowBytes);
+        }
+        return true;
+    }
+
+    /**
+     * Writes a resource ID into bindless slot `slot` and mirrors it into the GPU table buffer.
+     *
+     * @param slot  slot index (`0..4095`)
+     * @param resId 64-bit resource ID
+     */
+    private fn writeBindlessSlotId(u32 slot, u64 resId) {
+        bytes idx = (bytes) slot;
+        if (idx >= blResIds.len) return;
+        blResIds[idx] = resId;
+        if (bindlessTableBuf != 0) {
+            array<u8> tmp = Array(8);
+            putU64(tmp.view(), 0, resId);
+            (fn) bufferWrite(bindlessTableBuf, idx * 8, tmp.view(), 0, 8);
+        }
+    }
+
+    /**
+     * Lazily initializes the DirectX bindless texture table with dummy white slot 0.
+     */
+    private fn ensureBindlessInit() {
+        ensureTables();
+        if (bindlessInit) return;
+        bindlessInit = true;
+        blResIds = Array(BINDLESS_MAX_SLOTS);
+        blOccupied = Array(BINDLESS_MAX_SLOTS);
+        blDxBuf = Array(BINDLESS_MAX_SLOTS);
+        blCpuPtr = Array(BINDLESS_MAX_SLOTS);
+        blCpuBytes = Array(BINDLESS_MAX_SLOTS);
+        blOwned = Array(BINDLESS_MAX_SLOTS);
+        blFreeStack = Array(BINDLESS_MAX_SLOTS);
+        bytes retireTotal = ((bytes) BINDLESS_RETIRE_FRAMES) * ((bytes) BINDLESS_RETIRE_CAP);
+        blRetireDxBuf = Array(retireTotal);
+        blRetireCpuPtr = Array(retireTotal);
+        blRetireCpuBytes = Array(retireTotal);
+        blRetireOwned = Array(retireTotal);
+        blRetireCount = Array(BINDLESS_RETIRE_FRAMES);
+        blFreeTop = 0;
+        blNextFresh = 1;
+        blActiveCount = 0;
+        blGenCounter = 1;
+        blFrameIdx = 0;
+        blOccupied[0] = 1;
+        u64 dummyId = 0x4458000000000001;
+        u64 dev = deviceCreate();
+        bindlessDev = dev;
+        if (dev != 0) {
+            bindlessTableBuf = bufferAlloc(dev, ((bytes) BINDLESS_MAX_SLOTS) * 8);
+            u64 whiteBuf = bufferAlloc(dev, 4);
+            if (whiteBuf != 0) {
+                array<u8> white = Array(4);
+                white[0] = 255;
+                white[1] = 255;
+                white[2] = 255;
+                white[3] = 255;
+                (fn) bufferWrite(whiteBuf, 0, white.view(), 0, 4);
+                blDxBuf[0] = whiteBuf;
+                blOwned[0] = 1;
+            }
+        }
+        for (u32 i : [0, BINDLESS_MAX_SLOTS]) {
+            writeBindlessSlotId(i, dummyId);
+        }
+    }
+
+    /**
+     * Frees a bindless entry's owned DirectX buffer or CPU fallback memory.
+     *
+     * @param dxBuf    DirectX buffer handle
+     * @param cpuPtr   raw CPU allocation address
+     * @param cpuBytes raw CPU allocation byte size
+     * @param owned    `1` if `dxBuf` is owned
+     */
+    private fn freeBindlessPayload(u64 dxBuf, u64 cpuPtr, bytes cpuBytes, u32 owned) {
+        if (owned != 0 && dxBuf != 0) bufferFree(dxBuf);
+        if (cpuPtr != 0) freeRawMem(cpuPtr, cpuBytes);
+    }
+
+    /**
+     * Schedules an old bindless entry for 3-frame deferred retirement.
+     *
+     * @param dxBuf    DirectX buffer handle
+     * @param cpuPtr   CPU buffer address
+     * @param cpuBytes CPU buffer byte length
+     * @param owned    `1` if `dxBuf` is owned
+     */
+    private fn retireBindlessPayload(u64 dxBuf, u64 cpuPtr, bytes cpuBytes, u32 owned) {
+        if (owned == 0 && cpuPtr == 0) return;
+        bytes bucket = (bytes) (blFrameIdx % ((u64) BINDLESS_RETIRE_FRAMES));
+        if (bucket >= blRetireCount.len) {
+            freeBindlessPayload(dxBuf, cpuPtr, cpuBytes, owned);
+            return;
+        }
+        u32 cnt = blRetireCount[bucket];
+        if (cnt < BINDLESS_RETIRE_CAP) {
+            bytes idx = bucket * ((bytes) BINDLESS_RETIRE_CAP) + ((bytes) cnt);
+            if (idx < blRetireDxBuf.len) {
+                blRetireDxBuf[idx] = dxBuf;
+                blRetireCpuPtr[idx] = cpuPtr;
+                blRetireCpuBytes[idx] = cpuBytes;
+                blRetireOwned[idx] = owned;
+                blRetireCount[bucket] = cnt + 1;
+                return;
+            }
+        }
+        freeBindlessPayload(dxBuf, cpuPtr, cpuBytes, owned);
+    }
+
+    /**
+     * Allocates a fresh or recycled bindless slot (`1..4095`).
+     *
+     * @return slot index, or `0` if full
+     */
+    private u32 allocBindlessSlot() {
+        if (blFreeTop > 0) {
+            blFreeTop = blFreeTop - 1;
+            u32 slot = blFreeStack[(bytes) blFreeTop];
+            blOccupied[(bytes) slot] = 1;
+            blActiveCount = blActiveCount + 1;
+            return slot;
+        }
+        if (blNextFresh >= BINDLESS_MAX_SLOTS) return 0;
+        u32 slot = blNextFresh;
+        blNextFresh = blNextFresh + 1;
+        blOccupied[(bytes) slot] = 1;
+        blActiveCount = blActiveCount + 1;
+        return slot;
+    }
+
+    /**
+     * Allocates a DirectX GPU backing storage (or 16-byte-aligned CPU fallback).
+     *
+     * @param width         image width (> 0)
+     * @param height        image height (> 0)
+     * @param bytesPerPixel bytes per pixel (> 0)
+     * @return 1-based backing handle, or `0` on failure
+     */
+    u64 backingCreate(u32 width, u32 height, u32 bytesPerPixel) {
+        if (width == 0 || height == 0 || bytesPerPixel == 0) return 0;
+        ensureBindlessInit();
+        bytes slot = MAX_BACKINGS;
+        for (bytes i : [0, MAX_BACKINGS]) {
+            if (bkUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_BACKINGS) return 0;
+        u32 stride = align16(width * bytesPerPixel);
+        bytes allocSz = ((bytes) stride) * ((bytes) height);
+        u64 dxBuf = 0;
+        u64 cpuPtr = 0;
+        if (bindlessDev != 0) {
+            dxBuf = bufferAlloc(bindlessDev, allocSz);
+        }
+        if (dxBuf == 0) {
+            cpuPtr = allocRawMem(allocSz);
+            if (cpuPtr == 0) return 0;
+        }
+        bkUsed[slot] = 1;
+        bkDxBuf[slot] = dxBuf;
+        bkCpuPtr[slot] = cpuPtr;
+        bkCpuBytes[slot] = allocSz;
+        bkWidth[slot] = width;
+        bkHeight[slot] = height;
+        bkStride[slot] = stride;
+        bkBpp[slot] = bytesPerPixel;
+        return (u64) (slot + 1);
+    }
+
+    /**
+     * Returns the 16-byte-aligned row stride of a DirectX backing handle.
+     *
+     * @param backingHandle backing handle
+     * @return stride in bytes, or `0`
+     */
+    u32 backingStride(u64 backingHandle) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS) return 0;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return 0;
+        return bkStride[slot];
+    }
+
+    /**
+     * Uploads RGBA pixel rows into a DirectX backing handle.
+     *
+     * @param backingHandle  destination backing handle
+     * @param pixels         source pixel slice
+     * @param rowStrideBytes source bytes per row
+     * @return `true` on success
+     */
+    bool backingUploadRgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return false;
+        bytes rowBytes = ((bytes) bkWidth[slot]) * ((bytes) bkBpp[slot]);
+        if (rowStrideBytes < rowBytes || pixels.len < rowStrideBytes * ((bytes) bkHeight[slot])) return false;
+        if (bkDxBuf[slot] != 0) {
+            for (u32 y : [0, bkHeight[slot]]) {
+                if (!bufferWrite(bkDxBuf[slot], ((bytes) y) * ((bytes) bkStride[slot]), pixels, ((bytes) y) * rowStrideBytes, rowBytes)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (bkCpuPtr[slot] == 0) return false;
+        u64 srcBase = RawAbi.bufferAddress(pixels);
+        if (srcBase == 0) return false;
+        for (u32 y : [0, bkHeight[slot]]) {
+            copyMem(bkCpuPtr[slot] + ((u64) (((bytes) y) * ((bytes) bkStride[slot]))), srcBase + ((u64) (((bytes) y) * rowStrideBytes)), rowBytes);
+        }
+        return true;
+    }
+
+    /**
+     * Reads back RGBA pixel rows from a DirectX backing handle.
+     *
+     * @param backingHandle  source backing handle
+     * @param outPixels      destination pixel slice
+     * @param rowStrideBytes destination bytes per row
+     * @return `true` on success
+     */
+    bool backingReadRgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return false;
+        bytes rowBytes = ((bytes) bkWidth[slot]) * ((bytes) bkBpp[slot]);
+        if (rowStrideBytes < rowBytes || outPixels.len < rowStrideBytes * ((bytes) bkHeight[slot])) return false;
+        if (bkDxBuf[slot] != 0) {
+            for (u32 y : [0, bkHeight[slot]]) {
+                if (!bufferRead(bkDxBuf[slot], ((bytes) y) * ((bytes) bkStride[slot]), outPixels, ((bytes) y) * rowStrideBytes, rowBytes)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (bkCpuPtr[slot] == 0) return false;
+        u64 dstBase = RawAbi.bufferAddress(outPixels);
+        if (dstBase == 0) return false;
+        for (u32 y : [0, bkHeight[slot]]) {
+            copyMem(dstBase + ((u64) (((bytes) y) * rowStrideBytes)), bkCpuPtr[slot] + ((u64) (((bytes) y) * ((bytes) bkStride[slot]))), rowBytes);
+        }
+        return true;
+    }
+
+    /**
+     * Releases a DirectX backing handle. Idempotent for `0`.
+     *
+     * @param backingHandle backing handle
+     */
+    fn backingFree(u64 backingHandle) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS) return;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return;
+        if (bkDxBuf[slot] != 0) bufferFree(bkDxBuf[slot]);
+        if (bkCpuPtr[slot] != 0) freeRawMem(bkCpuPtr[slot], bkCpuBytes[slot]);
+        bkUsed[slot] = 0;
+        bkDxBuf[slot] = 0;
+        bkCpuPtr[slot] = 0;
+        bkCpuBytes[slot] = 0;
+    }
+
+    /**
+     * Registers CPU RGBA pixels into a fresh bindless slot (`1..4095`).
+     *
+     * @param pixels         source pixel slice
+     * @param width          image width
+     * @param height         image height
+     * @param rowStrideBytes bytes per row
+     * @param pixelFormat    `PixelFormat` ordinal
+     * @return bindless slot index, or `0` on failure
+     */
+    u32 bindlessRegisterRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat) {
+        if (width == 0 || height == 0 || rowStrideBytes == 0) return 0;
+        bytes total = rowStrideBytes * ((bytes) height);
+        if (pixels.len < total) return 0;
+        ensureBindlessInit();
+        u32 slot = allocBindlessSlot();
+        if (slot == 0) return 0;
+        bytes sIdx = (bytes) slot;
+        u64 dxBuf = 0;
+        u64 cpuPtr = 0;
+        u32 owned = 0;
+        if (bindlessDev != 0) {
+            dxBuf = bufferAlloc(bindlessDev, total);
+            if (dxBuf == 0 || !bufferWrite(dxBuf, 0, pixels, 0, total)) {
+                if (dxBuf != 0) bufferFree(dxBuf);
+                blOccupied[sIdx] = 0;
+                blActiveCount = blActiveCount - 1;
+                blFreeStack[(bytes) blFreeTop] = slot;
+                blFreeTop = blFreeTop + 1;
+                return 0;
+            }
+            owned = 1;
+        } else {
+            cpuPtr = allocRawMem(total);
+            if (cpuPtr == 0) {
+                blOccupied[sIdx] = 0;
+                blActiveCount = blActiveCount - 1;
+                blFreeStack[(bytes) blFreeTop] = slot;
+                blFreeTop = blFreeTop + 1;
+                return 0;
+            }
+            copyMem(cpuPtr, RawAbi.bufferAddress(pixels), total);
+        }
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x4458000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        blDxBuf[sIdx] = dxBuf;
+        blCpuPtr[sIdx] = cpuPtr;
+        blCpuBytes[sIdx] = total;
+        blOwned[sIdx] = owned;
+        writeBindlessSlotId(slot, resId);
+        return slot;
+    }
+
+    /**
+     * Registers an existing DirectX backing handle into a fresh bindless slot (`1..4095`).
+     *
+     * @param backingHandle backing handle
+     * @param width         image width
+     * @param height        image height
+     * @param pixelFormat   `PixelFormat` ordinal
+     * @return bindless slot index, or `0` on failure
+     */
+    u32 bindlessRegisterBacking(u64 backingHandle, u32 width, u32 height, u32 pixelFormat) {
+        if (backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || width == 0 || height == 0) return 0;
+        ensureBindlessInit();
+        bytes bIdx = (bytes) (backingHandle - 1);
+        if (bkUsed[bIdx] == 0) return 0;
+        u32 slot = allocBindlessSlot();
+        if (slot == 0) return 0;
+        bytes sIdx = (bytes) slot;
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x4458000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        blDxBuf[sIdx] = bkDxBuf[bIdx];
+        blCpuPtr[sIdx] = 0;
+        blCpuBytes[sIdx] = 0;
+        blOwned[sIdx] = 0;
+        writeBindlessSlotId(slot, resId);
+        return slot;
+    }
+
+    /**
+     * Replaces an active bindless slot with new RGBA pixels and retires the old entry.
+     *
+     * @param slot           active slot (`1..4095`)
+     * @param pixels         new pixel slice
+     * @param width          image width
+     * @param height         image height
+     * @param rowStrideBytes bytes per row
+     * @param pixelFormat    `PixelFormat` ordinal
+     * @return `true` on success
+     */
+    bool bindlessReplaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat) {
+        if (slot == 0 || slot >= BINDLESS_MAX_SLOTS || width == 0 || height == 0 || rowStrideBytes == 0) return false;
+        bytes total = rowStrideBytes * ((bytes) height);
+        if (pixels.len < total) return false;
+        ensureBindlessInit();
+        bytes sIdx = (bytes) slot;
+        if (blOccupied[sIdx] == 0) return false;
+        u64 newDx = 0;
+        u64 newCpu = 0;
+        u32 newOwned = 0;
+        if (bindlessDev != 0) {
+            newDx = bufferAlloc(bindlessDev, total);
+            if (newDx == 0 || !bufferWrite(newDx, 0, pixels, 0, total)) {
+                if (newDx != 0) bufferFree(newDx);
+                return false;
+            }
+            newOwned = 1;
+        } else {
+            newCpu = allocRawMem(total);
+            if (newCpu == 0) return false;
+            copyMem(newCpu, RawAbi.bufferAddress(pixels), total);
+        }
+        u64 oldDx = blDxBuf[sIdx];
+        u64 oldCpu = blCpuPtr[sIdx];
+        bytes oldBytes = blCpuBytes[sIdx];
+        u32 oldOwned = blOwned[sIdx];
+        blDxBuf[sIdx] = newDx;
+        blCpuPtr[sIdx] = newCpu;
+        blCpuBytes[sIdx] = total;
+        blOwned[sIdx] = newOwned;
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x4458000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        writeBindlessSlotId(slot, resId);
+        retireBindlessPayload(oldDx, oldCpu, oldBytes, oldOwned);
+        return true;
+    }
+
+    /**
+     * Replaces an active bindless slot with an existing backing handle and retires the old entry.
+     *
+     * @param slot          active slot (`1..4095`)
+     * @param backingHandle backing handle
+     * @param width         image width
+     * @param height        image height
+     * @param pixelFormat   `PixelFormat` ordinal
+     * @return `true` on success
+     */
+    bool bindlessReplaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat) {
+        if (slot == 0 || slot >= BINDLESS_MAX_SLOTS || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || width == 0 || height == 0) return false;
+        ensureBindlessInit();
+        bytes sIdx = (bytes) slot;
+        bytes bIdx = (bytes) (backingHandle - 1);
+        if (blOccupied[sIdx] == 0 || bkUsed[bIdx] == 0) return false;
+        u64 oldDx = blDxBuf[sIdx];
+        u64 oldCpu = blCpuPtr[sIdx];
+        bytes oldBytes = blCpuBytes[sIdx];
+        u32 oldOwned = blOwned[sIdx];
+        blDxBuf[sIdx] = bkDxBuf[bIdx];
+        blCpuPtr[sIdx] = 0;
+        blCpuBytes[sIdx] = 0;
+        blOwned[sIdx] = 0;
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x4458000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        writeBindlessSlotId(slot, resId);
+        retireBindlessPayload(oldDx, oldCpu, oldBytes, oldOwned);
+        return true;
+    }
+
+    /**
+     * Unregisters an active bindless slot and retires its payload.
+     *
+     * @param slot bindless slot index (`1..4095`)
+     */
+    fn bindlessUnregister(u32 slot) {
+        if (slot == 0 || slot >= BINDLESS_MAX_SLOTS) return;
+        ensureBindlessInit();
+        bytes sIdx = (bytes) slot;
+        if (blOccupied[sIdx] == 0) return;
+        writeBindlessSlotId(slot, blResIds[0]);
+        u64 oldDx = blDxBuf[sIdx];
+        u64 oldCpu = blCpuPtr[sIdx];
+        bytes oldBytes = blCpuBytes[sIdx];
+        u32 oldOwned = blOwned[sIdx];
+        blDxBuf[sIdx] = 0;
+        blCpuPtr[sIdx] = 0;
+        blCpuBytes[sIdx] = 0;
+        blOwned[sIdx] = 0;
+        retireBindlessPayload(oldDx, oldCpu, oldBytes, oldOwned);
+        blOccupied[sIdx] = 0;
+        if (blActiveCount > 0) blActiveCount = blActiveCount - 1;
+        if (blFreeTop < BINDLESS_MAX_SLOTS) {
+            blFreeStack[(bytes) blFreeTop] = slot;
+            blFreeTop = blFreeTop + 1;
+        }
+    }
+
+    /**
+     * Advances the bindless retirement frame ring and releases expired resources.
+     */
+    fn bindlessAdvanceFrame() {
+        ensureBindlessInit();
+        blFrameIdx = blFrameIdx + 1;
+        bytes bucket = (bytes) (blFrameIdx % ((u64) BINDLESS_RETIRE_FRAMES));
+        if (bucket >= blRetireCount.len) return;
+        u32 cnt = blRetireCount[bucket];
+        for (u32 i : [0, cnt]) {
+            bytes idx = bucket * ((bytes) BINDLESS_RETIRE_CAP) + ((bytes) i);
+            if (idx < blRetireDxBuf.len) {
+                freeBindlessPayload(blRetireDxBuf[idx], blRetireCpuPtr[idx], blRetireCpuBytes[idx], blRetireOwned[idx]);
+                blRetireDxBuf[idx] = 0;
+                blRetireCpuPtr[idx] = 0;
+                blRetireCpuBytes[idx] = 0;
+                blRetireOwned[idx] = 0;
+            }
+        }
+        blRetireCount[bucket] = 0;
+    }
+
+    /**
+     * Returns the 64-bit resource ID stored in bindless slot `slot`.
+     *
+     * @param slot bindless slot index
+     * @return resource ID (falls back to dummy slot 0 if out of range)
+     */
+    u64 bindlessSlotResourceId(u32 slot) {
+        ensureBindlessInit();
+        if (slot < BINDLESS_MAX_SLOTS) return blResIds[(bytes) slot];
+        return blResIds[0];
+    }
+
+    /**
+     * Returns the GPU buffer handle backing the bindless resource ID table.
+     *
+     * @return buffer handle, or `0` in CPU fallback mode
+     */
+    u64 bindlessTableBuffer() {
+        ensureBindlessInit();
+        return bindlessTableBuf;
+    }
+
+    /**
+     * Returns the number of currently active bindless slots (excluding dummy slot 0).
+     *
+     * @return active slot count
+     */
+    u32 bindlessSlotCount() {
+        ensureBindlessInit();
+        return blActiveCount;
+    }
+}
