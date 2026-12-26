@@ -22,6 +22,7 @@
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.PixelFormat
 #import vex.graphics.native.Metal
+#import vex.graphics.native.Vulkan
 
 /**
  * Low-level OS and GPU 2D pixel buffer backing (`IOSurface` + `MTLTexture` on macOS,
@@ -37,8 +38,8 @@
  *   `MTLStorageModeShared` (`0`) and `usage = 7` (`ShaderRead | ShaderWrite | RenderTarget`).
  *   If `IOSurface` allocation is unavailable for a format, falls back cleanly to a
  *   shared-storage `MTLTexture` via `Metal.textureAlloc`.
- * - On Vulkan, allocates via `#extern "shim/vulkan.h"` (`vulkan_backing_create` +
- *   `vulkan_texture_alloc`).
+ * - On Vulkan, allocates via pure-Vex `vex.graphics.native.Vulkan`
+ *   (`Vulkan.backingCreate` + `Vulkan.textureAlloc`).
  * - Every live `BackingImage` registers itself in one contiguous dense 1024-slot
  *   array (`slotTextures`, `slotIoSurfaces`, `slotWidths`, `slotHeights`,
  *   `slotStrides`, `slotGenerations`, `slotUsed`) so the runtime knows every live
@@ -59,7 +60,7 @@
  *   means closed/untracked).
  * - Concurrent GPU writes to the same `BackingImage` from two threads are invalid;
  *   callers bracket writes with `beginWrite` / `endWrite` to catch aliasing early.
- * - `#extern "shim/vulkan.h"` declarations are strictly class-private to `BackingImage`.
+ * - Both Metal and Vulkan run 100% in pure Vex with zero C shim files.
  *
  * Example:
  * ```vex
@@ -85,29 +86,6 @@
  * @see vex.graphics.backing.BackingSurface
  */
 class BackingImage {
-    #extern "shim/vulkan.h" {
-        bool vulkan_is_available();
-        u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
-        u32 vulkan_backing_stride(u64 backingHandle);
-        bool vulkan_backing_upload_rgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes);
-        bool vulkan_backing_read_rgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes);
-        fn vulkan_backing_free(u64 backingHandle);
-        u64 vulkan_texture_alloc(u64 devHandle, u32 width, u32 height, u32 pixelFormat);
-        fn vulkan_texture_free(u64 texHandle);
-        bool vulkan_texture_upload(u64 texHandle, u8[] pixels, bytes rowStrideBytes);
-        bool vulkan_texture_readback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes);
-        bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba);
-        u32 vulkan_bindless_register_rgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
-        u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
-        bool vulkan_bindless_replace_rgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
-        bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
-        fn vulkan_bindless_unregister(u32 slot);
-        fn vulkan_bindless_advance_frame();
-        u64 vulkan_bindless_slot_resource_id(u32 slot);
-        u64 vulkan_bindless_table_buffer();
-        u32 vulkan_bindless_slot_count();
-    }
-
     /**
      * Dummy white fallback bindless slot index (always 0).
      */
@@ -230,11 +208,11 @@ class BackingImage {
                 stride = width * bpp;
             }
         } else if (b == GraphicsBackend.VULKAN) {
-            tex = vulkan_texture_alloc(dh, width, height, ord);
+            tex = Vulkan.textureAlloc(dh, width, height, ord);
             if (tex != 0) {
-                surf = vulkan_backing_create(width, height, bpp);
+                surf = Vulkan.backingCreate(width, height, bpp);
                 if (surf != 0) {
-                    u32 aligned = vulkan_backing_stride(surf);
+                    u32 aligned = Vulkan.backingStride(surf);
                     if (aligned > 0) stride = aligned;
                 }
             }
@@ -331,7 +309,7 @@ class BackingImage {
      */
     enum activeBackend() {
         if (Metal.isAvailable()) return GraphicsBackend.METAL;
-        if (vulkan_is_available()) return GraphicsBackend.VULKAN;
+        if (Vulkan.isAvailable()) return GraphicsBackend.VULKAN;
         return GraphicsBackend.NONE;
     }
 
@@ -346,7 +324,7 @@ class BackingImage {
      */
     u64 createRawBacking(u32 width, u32 height, u32 bytesPerPixel) {
         if (Metal.isAvailable()) return Metal.ioSurfaceCreate(width, height, bytesPerPixel);
-        return vulkan_backing_create(width, height, bytesPerPixel);
+        return Vulkan.backingCreate(width, height, bytesPerPixel);
     }
 
     /**
@@ -357,7 +335,7 @@ class BackingImage {
      */
     u32 rawBackingStride(u64 backingHandle) {
         if (Metal.isAvailable()) return Metal.ioSurfaceStride(backingHandle);
-        return vulkan_backing_stride(backingHandle);
+        return Vulkan.backingStride(backingHandle);
     }
 
     /**
@@ -370,7 +348,7 @@ class BackingImage {
      */
     bool uploadRawBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceUploadRgba(backingHandle, pixels, rowStrideBytes);
-        return vulkan_backing_upload_rgba(backingHandle, pixels, rowStrideBytes);
+        return Vulkan.backingUploadRgba(backingHandle, pixels, rowStrideBytes);
     }
 
     /**
@@ -383,7 +361,7 @@ class BackingImage {
      */
     bool readRawBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceReadRgba(backingHandle, outPixels, rowStrideBytes);
-        return vulkan_backing_read_rgba(backingHandle, outPixels, rowStrideBytes);
+        return Vulkan.backingReadRgba(backingHandle, outPixels, rowStrideBytes);
     }
 
     /**
@@ -396,7 +374,7 @@ class BackingImage {
             Metal.ioSurfaceFree(backingHandle);
             return;
         }
-        vulkan_backing_free(backingHandle);
+        Vulkan.backingFree(backingHandle);
     }
 
     /**
@@ -412,7 +390,7 @@ class BackingImage {
     u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
-        return vulkan_bindless_register_rgba(pixels, width, height, rowStrideBytes, ord);
+        return Vulkan.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
     }
 
     /**
@@ -427,7 +405,7 @@ class BackingImage {
     u32 registerBacking(u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterIoSurface(backingHandle, width, height, ord);
-        return vulkan_bindless_register_backing(backingHandle, width, height, ord);
+        return Vulkan.bindlessRegisterBacking(backingHandle, width, height, ord);
     }
 
     /**
@@ -444,7 +422,7 @@ class BackingImage {
     bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
-        return vulkan_bindless_replace_rgba(slot, pixels, width, height, rowStrideBytes, ord);
+        return Vulkan.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
     }
 
     /**
@@ -460,7 +438,7 @@ class BackingImage {
     bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceIoSurface(slot, backingHandle, width, height, ord);
-        return vulkan_bindless_replace_backing(slot, backingHandle, width, height, ord);
+        return Vulkan.bindlessReplaceBacking(slot, backingHandle, width, height, ord);
     }
 
     /**
@@ -473,7 +451,7 @@ class BackingImage {
             Metal.bindlessUnregister(slot);
             return;
         }
-        vulkan_bindless_unregister(slot);
+        Vulkan.bindlessUnregister(slot);
     }
 
     /**
@@ -484,7 +462,7 @@ class BackingImage {
             Metal.bindlessAdvanceFrame();
             return;
         }
-        vulkan_bindless_advance_frame();
+        Vulkan.bindlessAdvanceFrame();
     }
 
     /**
@@ -495,7 +473,7 @@ class BackingImage {
      */
     u64 resourceId(u32 slot) {
         if (Metal.isAvailable()) return Metal.bindlessSlotResourceId(slot);
-        return vulkan_bindless_slot_resource_id(slot);
+        return Vulkan.bindlessSlotResourceId(slot);
     }
 
     /**
@@ -505,7 +483,7 @@ class BackingImage {
      */
     u64 tableBuffer() {
         if (Metal.isAvailable()) return Metal.bindlessTableBuffer();
-        return vulkan_bindless_table_buffer();
+        return Vulkan.bindlessTableBuffer();
     }
 
     /**
@@ -515,7 +493,7 @@ class BackingImage {
      */
     u32 slotCount() {
         if (Metal.isAvailable()) return Metal.bindlessSlotCount();
-        return vulkan_bindless_slot_count();
+        return Vulkan.bindlessSlotCount();
     }
 
     /**
@@ -762,7 +740,7 @@ class BackingImage {
             return Metal.textureUpload(self.texHandle, pixels, rowStrideBytes);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
-            return vulkan_texture_upload(self.texHandle, pixels, rowStrideBytes);
+            return Vulkan.textureUpload(self.texHandle, pixels, rowStrideBytes);
         }
         return false;
     }
@@ -784,7 +762,7 @@ class BackingImage {
             return Metal.textureReadback(self.texHandle, outPixels, rowStrideBytes);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
-            return vulkan_texture_readback(self.texHandle, outPixels, rowStrideBytes);
+            return Vulkan.textureReadback(self.texHandle, outPixels, rowStrideBytes);
         }
         return false;
     }
@@ -802,7 +780,7 @@ class BackingImage {
             return Metal.textureClear(self.devHandle, self.texHandle, rgba);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
-            return vulkan_texture_clear(self.devHandle, self.texHandle, rgba);
+            return Vulkan.textureClear(self.devHandle, self.texHandle, rgba);
         }
         return false;
     }
@@ -966,7 +944,7 @@ class BackingImage {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.retireTextureDeferred(self.texHandle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
-                vulkan_texture_free(self.texHandle);
+                Vulkan.textureFree(self.texHandle);
             }
             self.texHandle = 0;
         }
@@ -974,7 +952,7 @@ class BackingImage {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.ioSurfaceFree(self.ioSurface);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
-                vulkan_backing_free(self.ioSurface);
+                Vulkan.backingFree(self.ioSurface);
             }
             self.ioSurface = 0;
         }

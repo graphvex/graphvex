@@ -1,0 +1,2121 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.graphics.native
+
+#import vex.lang.String
+#import vex.lang.System
+#import vex.lang.UTF8
+#import vex.sys.Linux
+#import vex.sys.MacOS
+#import vex.sys.RawAbi
+#import vex.sys.Windows
+
+/**
+ * Pure-Vex cross-platform native Vulkan 1.1+ driver layer.
+ *
+ * Use `Vulkan` from sibling `vex.graphics.*` classes (`GraphicsDevice`,
+ * `GraphicsBuffer`, `GraphicsCompute`, `BackingImage`) to load the host Vulkan
+ * ICD / loader dynamically (`libvulkan.1.dylib` / `libMoltenVK.dylib` on macOS,
+ * `libvulkan.so.1` / `libvulkan.so` on Linux, `vulkan-1.dll` on Windows) and
+ * execute host-coherent storage buffers, SPIR-V compute pipelines, image
+ * backings, and bindless slot tables with zero C shim files.
+ *
+ * How it works:
+ * - Resolves `vkGetInstanceProcAddr` via OS dynamic-library loading
+ *   (`MacOS.loadLibrary`, `Linux.loadLibrary`, `Windows.loadLibrary`) and loads
+ *   all instance/device Vulkan entry points into flat module-level tables.
+ * - Serializes standard 64-bit Vulkan C ABI create-info structs directly in
+ *   Vex `array<u8>` buffers and invokes Vulkan C entry points via
+ *   `RawAbi.callPtr` and `RawAbi.callPtr8` (`vkCmdBindDescriptorSets`).
+ * - Manages devices (`1..32`), buffers (`1..4096`), compute pipelines
+ *   (`1..256`), textures (`1..1024`), backings (`1..1024`), and bindless slots
+ *   (`0..4095`, slot `0` = dummy white, 3-frame deferred retirement ring).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * All returned non-zero handles (`deviceCreate`, `bufferAlloc`,
+ * `computePipelineCreate`, `textureAlloc`, `backingCreate`) are 1-based slot
+ * handles owned by the caller and must be paired once with their matching
+ * `Destroy`/`Free` method. Not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Supports 64-bit little-endian hosts (macOS `arm64`/`x86_64`, Linux
+ *   `arm64`/`x86_64`, Windows `x86_64`).
+ * - Respects `VEX_SOFTWARE_ONLY=1` and `VEX_FORCE_METAL=1` environment flags.
+ * - Enables `VK_KHR_portability_enumeration` automatically when advertised by
+ *   the loader (required for MoltenVK on macOS).
+ *
+ * Example:
+ * ```vex
+ * if (Vulkan.isAvailable()) {
+ *     u64 dev = Vulkan.deviceCreate();
+ *     string name = Vulkan.deviceName(dev);
+ *     Vulkan.deviceDestroy(dev);
+ * }
+ * ```
+ *
+ * @see vex.graphics.native.Metal
+ * @see vex.graphics.GraphicsDevice
+ * @see vex.graphics.GraphicsBuffer
+ * @see vex.graphics.GraphicsCompute
+ * @see vex.graphics.backing.BackingImage
+ */
+class Vulkan {
+    #final u32 MAX_DEVICES = 32;
+    #final u32 MAX_BUFFERS = 4096;
+    #final u32 MAX_TEXTURES = 1024;
+    #final u32 MAX_PIPELINES = 256;
+    #final u32 MAX_BACKINGS = 1024;
+    #final u32 BINDLESS_MAX_SLOTS = 4096;
+    #final u32 BINDLESS_RETIRE_FRAMES = 3;
+    #final u32 BINDLESS_RETIRE_CAP = 256;
+
+    #final bytes FN_STRIDE = 40;
+    #final bytes FN_DESTROY_INSTANCE = 0;
+    #final bytes FN_GET_DEVICE_PROC = 1;
+    #final bytes FN_ENUM_PHYS = 2;
+    #final bytes FN_PHYS_PROPS = 3;
+    #final bytes FN_PHYS_QF_PROPS = 4;
+    #final bytes FN_PHYS_MEM_PROPS = 5;
+    #final bytes FN_CREATE_DEVICE = 6;
+    #final bytes FN_DESTROY_DEVICE = 7;
+    #final bytes FN_GET_QUEUE = 8;
+    #final bytes FN_DEV_WAIT_IDLE = 9;
+    #final bytes FN_QUEUE_SUBMIT = 10;
+    #final bytes FN_QUEUE_WAIT_IDLE = 11;
+    #final bytes FN_CREATE_CMD_POOL = 12;
+    #final bytes FN_DESTROY_CMD_POOL = 13;
+    #final bytes FN_ALLOC_CMD_BUFS = 14;
+    #final bytes FN_FREE_CMD_BUFS = 15;
+    #final bytes FN_BEGIN_CMD_BUF = 16;
+    #final bytes FN_END_CMD_BUF = 17;
+    #final bytes FN_CMD_BIND_PIPE = 18;
+    #final bytes FN_CMD_BIND_DSETS = 19;
+    #final bytes FN_CMD_DISPATCH = 20;
+    #final bytes FN_CREATE_BUF = 21;
+    #final bytes FN_DESTROY_BUF = 22;
+    #final bytes FN_BUF_MEM_REQ = 23;
+    #final bytes FN_ALLOC_MEM = 24;
+    #final bytes FN_FREE_MEM = 25;
+    #final bytes FN_BIND_BUF_MEM = 26;
+    #final bytes FN_MAP_MEM = 27;
+    #final bytes FN_UNMAP_MEM = 28;
+    #final bytes FN_CREATE_SHADER = 29;
+    #final bytes FN_DESTROY_SHADER = 30;
+    #final bytes FN_CREATE_DSL = 31;
+    #final bytes FN_DESTROY_DSL = 32;
+    #final bytes FN_CREATE_PIPE_LAYOUT = 33;
+    #final bytes FN_DESTROY_PIPE_LAYOUT = 34;
+    #final bytes FN_CREATE_COMP_PIPES = 35;
+    #final bytes FN_DESTROY_PIPE = 36;
+    #final bytes FN_CREATE_DPOOL = 37;
+    #final bytes FN_DESTROY_DPOOL = 38;
+    #final bytes FN_ALLOC_DSETS = 39;
+
+    #final u32 VK_STYPE_APP_INFO = 0;
+    #final u32 VK_STYPE_INSTANCE_CI = 1;
+    #final u32 VK_STYPE_DEV_QUEUE_CI = 2;
+    #final u32 VK_STYPE_DEV_CI = 3;
+    #final u32 VK_STYPE_SUBMIT_INFO = 4;
+    #final u32 VK_STYPE_MEM_ALLOC_INFO = 5;
+    #final u32 VK_STYPE_BUF_CI = 12;
+    #final u32 VK_STYPE_SHADER_MOD_CI = 16;
+    #final u32 VK_STYPE_STAGE_CI = 18;
+    #final u32 VK_STYPE_COMP_PIPE_CI = 29;
+    #final u32 VK_STYPE_PIPE_LAYOUT_CI = 30;
+    #final u32 VK_STYPE_DSL_CI = 32;
+    #final u32 VK_STYPE_DPOOL_CI = 33;
+    #final u32 VK_STYPE_DSET_AI = 34;
+    #final u32 VK_STYPE_WRITE_DSET = 35;
+    #final u32 VK_STYPE_CMD_POOL_CI = 39;
+    #final u32 VK_STYPE_CMD_BUF_AI = 40;
+    #final u32 VK_STYPE_CMD_BUF_BI = 42;
+
+    bool tablesInit = false;
+
+    array<u32> devUsed;
+    array<u64> devLoader;
+    array<u64> devInstance;
+    array<u64> devPhys;
+    array<u64> devDevice;
+    array<u64> devQueue;
+    array<u32> devQueueFamily;
+    array<u64> devCmdPool;
+    array<u64> devDummyBuf;
+    array<u64> devDummyMem;
+    array<u64> devMaxBuf;
+    array<u32> devUnified;
+    array<string> devNames;
+    array<u32> devMemTypeCount;
+    array<u32> devMemPropFlags;
+    array<u64> devFns;
+    array<u64> devFnUpdateDsets;
+
+    array<u32> bufUsed;
+    array<u32> bufDevSlot;
+    array<u64> bufVkBuf;
+    array<u64> bufVkMem;
+    array<u64> bufMapped;
+    array<bytes> bufSize;
+
+    array<u32> texUsed;
+    array<u64> texPtr;
+    array<bytes> texAllocBytes;
+    array<u32> texWidth;
+    array<u32> texHeight;
+    array<u32> texFormat;
+    array<bytes> texBpp;
+
+    array<u32> pipeUsed;
+    array<u32> pipeDevSlot;
+    array<u64> pipeShader;
+    array<u64> pipeDsl;
+    array<u64> pipeLayout;
+    array<u64> pipeVk;
+
+    array<u32> bkUsed;
+    array<u64> bkVkBuf;
+    array<u64> bkCpuPtr;
+    array<bytes> bkCpuBytes;
+    array<u32> bkWidth;
+    array<u32> bkHeight;
+    array<u32> bkStride;
+    array<u32> bkBpp;
+
+    bool bindlessInit = false;
+    u64 bindlessDev = 0;
+    u64 bindlessTableBuf = 0;
+    array<u64> blResIds;
+    array<u32> blOccupied;
+    array<u64> blVkBuf;
+    array<u64> blCpuPtr;
+    array<bytes> blCpuBytes;
+    array<u32> blOwned;
+    array<u32> blFreeStack;
+    u32 blFreeTop = 0;
+    u32 blNextFresh = 1;
+    u32 blActiveCount = 0;
+    u64 blGenCounter = 1;
+    u64 blFrameIdx = 0;
+    array<u64> blRetireVkBuf;
+    array<u64> blRetireCpuPtr;
+    array<bytes> blRetireCpuBytes;
+    array<u32> blRetireOwned;
+    array<u32> blRetireCount;
+
+    /**
+     * Lazily initializes all flat device, buffer, texture, pipeline, and backing tables.
+     */
+    private fn ensureTables() {
+        if (tablesInit) return;
+        tablesInit = true;
+        devUsed = Array(MAX_DEVICES);
+        devLoader = Array(MAX_DEVICES);
+        devInstance = Array(MAX_DEVICES);
+        devPhys = Array(MAX_DEVICES);
+        devDevice = Array(MAX_DEVICES);
+        devQueue = Array(MAX_DEVICES);
+        devQueueFamily = Array(MAX_DEVICES);
+        devCmdPool = Array(MAX_DEVICES);
+        devDummyBuf = Array(MAX_DEVICES);
+        devDummyMem = Array(MAX_DEVICES);
+        devMaxBuf = Array(MAX_DEVICES);
+        devUnified = Array(MAX_DEVICES);
+        devNames = Array(MAX_DEVICES);
+        devMemTypeCount = Array(MAX_DEVICES);
+        devMemPropFlags = Array(((bytes) MAX_DEVICES) * 32);
+        devFns = Array(((bytes) MAX_DEVICES) * FN_STRIDE);
+        devFnUpdateDsets = Array(MAX_DEVICES);
+
+        bufUsed = Array(MAX_BUFFERS);
+        bufDevSlot = Array(MAX_BUFFERS);
+        bufVkBuf = Array(MAX_BUFFERS);
+        bufVkMem = Array(MAX_BUFFERS);
+        bufMapped = Array(MAX_BUFFERS);
+        bufSize = Array(MAX_BUFFERS);
+
+        texUsed = Array(MAX_TEXTURES);
+        texPtr = Array(MAX_TEXTURES);
+        texAllocBytes = Array(MAX_TEXTURES);
+        texWidth = Array(MAX_TEXTURES);
+        texHeight = Array(MAX_TEXTURES);
+        texFormat = Array(MAX_TEXTURES);
+        texBpp = Array(MAX_TEXTURES);
+
+        pipeUsed = Array(MAX_PIPELINES);
+        pipeDevSlot = Array(MAX_PIPELINES);
+        pipeShader = Array(MAX_PIPELINES);
+        pipeDsl = Array(MAX_PIPELINES);
+        pipeLayout = Array(MAX_PIPELINES);
+        pipeVk = Array(MAX_PIPELINES);
+
+        bkUsed = Array(MAX_BACKINGS);
+        bkVkBuf = Array(MAX_BACKINGS);
+        bkCpuPtr = Array(MAX_BACKINGS);
+        bkCpuBytes = Array(MAX_BACKINGS);
+        bkWidth = Array(MAX_BACKINGS);
+        bkHeight = Array(MAX_BACKINGS);
+        bkStride = Array(MAX_BACKINGS);
+        bkBpp = Array(MAX_BACKINGS);
+    }
+
+    /**
+     * Writes a little-endian 32-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off byte offset
+     * @param v   value to write
+     */
+    private fn putU32(u8[] buf, bytes off, u32 v) {
+        if (off + 4 > buf.len) return;
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+        buf[off + 2] = (u8) ((v >> 16) & 255);
+        buf[off + 3] = (u8) ((v >> 24) & 255);
+    }
+
+    /**
+     * Writes a little-endian 64-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off byte offset
+     * @param v   value to write
+     */
+    private fn putU64(u8[] buf, bytes off, u64 v) {
+        if (off + 8 > buf.len) return;
+        buf[off] = (u8) (v & 255);
+        buf[off + 1] = (u8) ((v >> 8) & 255);
+        buf[off + 2] = (u8) ((v >> 16) & 255);
+        buf[off + 3] = (u8) ((v >> 24) & 255);
+        buf[off + 4] = (u8) ((v >> 32) & 255);
+        buf[off + 5] = (u8) ((v >> 40) & 255);
+        buf[off + 6] = (u8) ((v >> 48) & 255);
+        buf[off + 7] = (u8) ((v >> 56) & 255);
+    }
+
+    /**
+     * Reads a little-endian 32-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off byte offset
+     * @return decoded `u32`
+     */
+    private u32 getU32(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) return 0;
+        return ((u32) buf[off])
+            | (((u32) buf[off + 1]) << 8)
+            | (((u32) buf[off + 2]) << 16)
+            | (((u32) buf[off + 3]) << 24);
+    }
+
+    /**
+     * Reads a little-endian 64-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off byte offset
+     * @return decoded `u64`
+     */
+    private u64 getU64(u8[] buf, bytes off) {
+        if (off + 8 > buf.len) return 0;
+        return ((u64) buf[off])
+            | (((u64) buf[off + 1]) << 8)
+            | (((u64) buf[off + 2]) << 16)
+            | (((u64) buf[off + 3]) << 24)
+            | (((u64) buf[off + 4]) << 32)
+            | (((u64) buf[off + 5]) << 40)
+            | (((u64) buf[off + 6]) << 48)
+            | (((u64) buf[off + 7]) << 56);
+    }
+
+    /**
+     * Copies a Vex string into a NUL-terminated `array<u8>` buffer for C APIs.
+     *
+     * @param s input string
+     * @return NUL-terminated byte array
+     */
+    private array<u8> toCStr(string s) {
+        bytes n = s.len;
+        array<u8> out = Array(n + 1);
+        for (bytes i : [0, n]) {
+            if (i < out.len && i < s.len) out[i] = (u8) s[i];
+        }
+        if (n < out.len) out[n] = 0;
+        return out;
+    }
+
+    /**
+     * Decodes a NUL-terminated ASCII string from `buf[off .. off + maxLen)`.
+     *
+     * @param buf    source byte slice
+     * @param off    starting offset
+     * @param maxLen maximum scan length
+     * @return decoded Vex string
+     */
+    private string readCStr(u8[] buf, bytes off, bytes maxLen) {
+        bytes n = 0;
+        while (n < maxLen) {
+            bytes idx = off + n;
+            if (idx >= buf.len) break;
+            if (buf[idx] == 0) break;
+            n = n + 1;
+        }
+        if (n == 0) return "";
+        array<utf8> chars = Array(n);
+        for (bytes i : [0, n]) {
+            bytes idx = off + i;
+            if (idx < buf.len && i < chars.len) {
+                chars[i] = (utf8) buf[idx];
+            }
+        }
+        return UTF8.toString(chars.view());
+    }
+
+    /**
+     * Checks whether a Vulkan `VkResult` return value equals `VK_SUCCESS` (`0`).
+     *
+     * @param raw 64-bit return value from `RawAbi.callPtr`
+     * @return `true` when low 32 bits equal `0`
+     */
+    private bool vkOk(u64 raw) {
+        return (raw & 0xffffffff) == 0;
+    }
+
+    /**
+     * Copies `count` raw bytes between host memory addresses across all OSes.
+     *
+     * @param dst   destination address
+     * @param src   source address
+     * @param count byte length
+     */
+    private fn copyMem(u64 dst, u64 src, bytes count) {
+        if (dst == 0 || src == 0 || count == 0) return;
+        #platform_macos {
+            (fn) MacOS.copyMemory(dst, src, count);
+            return;
+        }
+        #platform_linux {
+            (fn) Linux.copyMemory(dst, src, count);
+            return;
+        }
+        #platform_windows {
+            (fn) Windows.copyMemory(dst, src, count);
+            return;
+        }
+    }
+
+    /**
+     * Allocates zero-initialized page-backed host memory outside Vex arenas.
+     *
+     * @param sizeBytes byte count (> 0)
+     * @return raw base address, or `0` on failure
+     */
+    private u64 allocRawMem(bytes sizeBytes) {
+        if (sizeBytes == 0) return 0;
+        #platform_macos {
+            u64 p = MacOS.mapMemory(0, sizeBytes, MacOS.PROT_READ | 2, MacOS.MAP_PRIVATE | MacOS.MAP_ANON, -1, 0);
+            if (p == 0xffffffffffffffff) return 0;
+            return p;
+        }
+        #platform_linux {
+            u64 p = Linux.mapMemory(0, sizeBytes, Linux.PROT_READ | 2, Linux.MAP_PRIVATE | Linux.MAP_ANONYMOUS, -1, 0);
+            if (p == 0xffffffffffffffff) return 0;
+            return p;
+        }
+        #platform_windows {
+            return Windows.allocMemory(0, sizeBytes, Windows.MEM_COMMIT | 8192, Windows.PAGE_READWRITE);
+        }
+        return 0;
+    }
+
+    /**
+     * Releases memory previously allocated by `allocRawMem`.
+     *
+     * @param addr      base address
+     * @param sizeBytes original byte count
+     */
+    private fn freeRawMem(u64 addr, bytes sizeBytes) {
+        if (addr == 0 || sizeBytes == 0) return;
+        #platform_macos {
+            (fn) MacOS.unmapMemory(addr, sizeBytes);
+            return;
+        }
+        #platform_linux {
+            (fn) Linux.unmapMemory(addr, sizeBytes);
+            return;
+        }
+        #platform_windows {
+            (fn) Windows.freeMemory(addr, 0, Windows.MEM_RELEASE);
+            return;
+        }
+    }
+
+    /**
+     * Opens the platform Vulkan loader dynamic library.
+     *
+     * @return opaque library handle, or `0` when unavailable
+     */
+    private u64 openLoader() {
+        #platform_macos {
+            i32 mode = MacOS.RTLD_LAZY | MacOS.RTLD_LOCAL;
+            u64 h = MacOS.loadLibrary("/opt/homebrew/lib/libvulkan.1.dylib", mode);
+            if (h != 0) return h;
+            h = MacOS.loadLibrary("/opt/homebrew/lib/libMoltenVK.dylib", mode);
+            if (h != 0) return h;
+            h = MacOS.loadLibrary("libvulkan.1.dylib", mode);
+            if (h != 0) return h;
+            return MacOS.loadLibrary("libMoltenVK.dylib", mode);
+        }
+        #platform_linux {
+            i32 mode = Linux.RTLD_LAZY | Linux.RTLD_LOCAL;
+            u64 h = Linux.loadLibrary("libvulkan.so.1", mode);
+            if (h != 0) return h;
+            return Linux.loadLibrary("libvulkan.so", mode);
+        }
+        #platform_windows {
+            return Windows.loadLibrary("vulkan-1.dll");
+        }
+        return 0;
+    }
+
+    /**
+     * Resolves an exported symbol from the opened Vulkan loader library.
+     *
+     * @param lib library handle
+     * @param sym C symbol name
+     * @return symbol address or `0`
+     */
+    private u64 lookupLoaderSym(u64 lib, string sym) {
+        if (lib == 0) return 0;
+        #platform_macos {
+            return MacOS.lookupSymbol(lib, sym);
+        }
+        #platform_linux {
+            return Linux.lookupSymbol(lib, sym);
+        }
+        #platform_windows {
+            return Windows.lookupSymbol(lib, sym);
+        }
+        return 0;
+    }
+
+    /**
+     * Closes a dynamic library handle returned by `openLoader`.
+     *
+     * @param lib library handle
+     */
+    private fn closeLoader(u64 lib) {
+        if (lib == 0) return;
+        #platform_macos {
+            (fn) MacOS.closeLibrary(lib);
+            return;
+        }
+        #platform_linux {
+            (fn) Linux.closeLibrary(lib);
+            return;
+        }
+        #platform_windows {
+            (fn) Windows.freeLibrary(lib);
+            return;
+        }
+    }
+
+    /**
+     * Resolves a Vulkan instance or device proc pointer via `vkGet*ProcAddr`.
+     *
+     * @param fnLookup `vkGetInstanceProcAddr` or `vkGetDeviceProcAddr`
+     * @param handle   `VkInstance` (or `0`) or `VkDevice`
+     * @param name     Vulkan function name
+     * @return function pointer address, or `0`
+     */
+    private u64 vkProc(u64 fnLookup, u64 handle, string name) {
+        if (fnLookup == 0) return 0;
+        array<u8> c = toCStr(name);
+        return RawAbi.callPtr(fnLookup, handle, RawAbi.bufferAddress(c), 0, 0, 0, 0);
+    }
+
+    /**
+     * Reads a stored device function pointer for `devIdx` and `fnSlot`.
+     *
+     * @param devIdx 0-based device index
+     * @param fnSlot `FN_*` constant
+     * @return function pointer address, or `0`
+     */
+    private u64 getDevFn(bytes devIdx, bytes fnSlot) {
+        bytes off = devIdx * FN_STRIDE + fnSlot;
+        if (off >= devFns.len) return 0;
+        return devFns[off];
+    }
+
+    /**
+     * Stores a device function pointer for `devIdx` and `fnSlot`.
+     *
+     * @param devIdx 0-based device index
+     * @param fnSlot `FN_*` constant
+     * @param addr   function pointer address
+     */
+    private fn setDevFn(bytes devIdx, bytes fnSlot, u64 addr) {
+        bytes off = devIdx * FN_STRIDE + fnSlot;
+        if (off < devFns.len) devFns[off] = addr;
+    }
+
+    /**
+     * Returns bytes-per-pixel for a `PixelFormat` ordinal.
+     *
+     * @param fmt `PixelFormat` ordinal
+     * @return bytes per pixel
+     */
+    private bytes bppForFormat(u32 fmt) {
+        if (fmt == 2 || fmt == 9) return 8;
+        if (fmt == 3) return 16;
+        if (fmt == 5) return 2;
+        if (fmt == 10) return 1;
+        return 4;
+    }
+
+    /**
+     * Rounds `n` up to a 16-byte boundary.
+     *
+     * @param n byte count
+     * @return 16-byte aligned count
+     */
+    private u32 align16(u32 n) {
+        return (n + 15) & 0xfffffff0;
+    }
+
+    /**
+     * Finds a Vulkan memory type index matching `typeBits` and `reqFlags`.
+     *
+     * @param devIdx   0-based device index
+     * @param typeBits `VkMemoryRequirements.memoryTypeBits`
+     * @param reqFlags required `VkMemoryPropertyFlags`
+     * @return memory type index (`0..31`), or `-1` if none matches
+     */
+    private i32 findMemoryType(bytes devIdx, u32 typeBits, u32 reqFlags) {
+        if (devIdx >= devMemTypeCount.len) return -1;
+        u32 cnt = devMemTypeCount[devIdx];
+        if (cnt > 32) cnt = 32;
+        bytes base = devIdx * 32;
+        for (u32 i : [0, cnt]) {
+            u32 bit = ((u32) 1) << (i & 31);
+            bytes idx = base + ((bytes) i);
+            if (idx < devMemPropFlags.len) {
+                if ((typeBits & bit) != 0 && (devMemPropFlags[idx] & reqFlags) == reqFlags) {
+                    return (i32) i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Allocates a raw host-visible coherent `VkBuffer` + `VkDeviceMemory` and optionally maps it.
+     *
+     * @param devIdx   0-based device index
+     * @param sizeBytes byte capacity
+     * @param mapHost  `true` to persistently map host memory
+     * @param outTriple 3-element `u64` array receiving `[vkBuf, vkMem, mappedPtr]`
+     * @return `true` on success
+     */
+    private bool createRawBuffer(bytes devIdx, bytes sizeBytes, bool mapHost, u64[] outTriple) {
+        if (devIdx >= devDevice.len || outTriple.len < 3 || sizeBytes == 0) return false;
+        u64 dev = devDevice[devIdx];
+        if (dev == 0) return false;
+        u64 fnCreateBuf = getDevFn(devIdx, FN_CREATE_BUF);
+        u64 fnDestroyBuf = getDevFn(devIdx, FN_DESTROY_BUF);
+        u64 fnMemReq = getDevFn(devIdx, FN_BUF_MEM_REQ);
+        u64 fnAllocMem = getDevFn(devIdx, FN_ALLOC_MEM);
+        u64 fnFreeMem = getDevFn(devIdx, FN_FREE_MEM);
+        u64 fnBind = getDevFn(devIdx, FN_BIND_BUF_MEM);
+        u64 fnMap = getDevFn(devIdx, FN_MAP_MEM);
+        if (fnCreateBuf == 0 || fnMemReq == 0 || fnAllocMem == 0 || fnBind == 0) return false;
+
+        array<u8> bci = Array(56);
+        putU32(bci.view(), 0, VK_STYPE_BUF_CI);
+        putU64(bci.view(), 24, (u64) sizeBytes);
+        putU32(bci.view(), 32, 128);
+        putU32(bci.view(), 36, 0);
+
+        array<u8> bufOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(fnCreateBuf, dev, RawAbi.bufferAddress(bci), 0, RawAbi.bufferAddress(bufOut), 0, 0))) {
+            return false;
+        }
+        u64 vkBuf = getU64(bufOut.view(), 0);
+        if (vkBuf == 0) return false;
+
+        array<u8> req = Array(24);
+        (fn) RawAbi.callPtr(fnMemReq, dev, vkBuf, RawAbi.bufferAddress(req), 0, 0, 0);
+        u64 allocSz = getU64(req.view(), 0);
+        u32 typeBits = getU32(req.view(), 16);
+        i32 memIdx = findMemoryType(devIdx, typeBits, 6);
+        if (memIdx < 0) {
+            (fn) RawAbi.callPtr(fnDestroyBuf, dev, vkBuf, 0, 0, 0, 0);
+            return false;
+        }
+
+        array<u8> mai = Array(32);
+        putU32(mai.view(), 0, VK_STYPE_MEM_ALLOC_INFO);
+        putU64(mai.view(), 16, allocSz);
+        putU32(mai.view(), 24, (u32) memIdx);
+
+        array<u8> memOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(fnAllocMem, dev, RawAbi.bufferAddress(mai), 0, RawAbi.bufferAddress(memOut), 0, 0))) {
+            (fn) RawAbi.callPtr(fnDestroyBuf, dev, vkBuf, 0, 0, 0, 0);
+            return false;
+        }
+        u64 vkMem = getU64(memOut.view(), 0);
+        if (vkMem == 0) {
+            (fn) RawAbi.callPtr(fnDestroyBuf, dev, vkBuf, 0, 0, 0, 0);
+            return false;
+        }
+
+        if (!vkOk(RawAbi.callPtr(fnBind, dev, vkBuf, vkMem, 0, 0, 0))) {
+            (fn) RawAbi.callPtr(fnFreeMem, dev, vkMem, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(fnDestroyBuf, dev, vkBuf, 0, 0, 0, 0);
+            return false;
+        }
+
+        u64 mapped = 0;
+        if (mapHost) {
+            array<u8> ptrOut = Array(8);
+            if (!vkOk(RawAbi.callPtr(fnMap, dev, vkMem, 0, (u64) sizeBytes, 0, RawAbi.bufferAddress(ptrOut)))) {
+                (fn) RawAbi.callPtr(fnFreeMem, dev, vkMem, 0, 0, 0, 0);
+                (fn) RawAbi.callPtr(fnDestroyBuf, dev, vkBuf, 0, 0, 0, 0);
+                return false;
+            }
+            mapped = getU64(ptrOut.view(), 0);
+            if (mapped != 0) {
+                array<u8> zeros = Array(sizeBytes < 4096 ? sizeBytes : 4096);
+                bytes done = 0;
+                while (done < sizeBytes) {
+                    bytes chunk = sizeBytes - done;
+                    if (chunk > zeros.len) chunk = zeros.len;
+                    copyMem(mapped + ((u64) done), RawAbi.bufferAddress(zeros), chunk);
+                    done = done + chunk;
+                }
+            }
+        }
+
+        outTriple[0] = vkBuf;
+        outTriple[1] = vkMem;
+        outTriple[2] = mapped;
+        return true;
+    }
+
+    /**
+     * Returns `true` when a Vulkan loader and compute-capable physical device
+     * are available on this host.
+     *
+     * @return `true` if Vulkan compute is available
+     */
+    bool isAvailable() {
+        u64 probe = deviceCreate();
+        if (probe == 0) return false;
+        deviceDestroy(probe);
+        return true;
+    }
+
+    /**
+     * Opens the host Vulkan loader, creates a `VkInstance`, selects a compute-capable
+     * physical device, creates a logical `VkDevice`, command pool, and dummy buffer.
+     *
+     * @return 1-based device handle (`1..32`), or `0` when unavailable
+     */
+    u64 deviceCreate() {
+        if (String.equals(System.env("VEX_SOFTWARE_ONLY"), "1")) return 0;
+        if (String.equals(System.env("VEX_FORCE_METAL"), "1")) return 0;
+        ensureTables();
+        u64 lib = openLoader();
+        if (lib == 0) return 0;
+        u64 getInstProc = lookupLoaderSym(lib, "vkGetInstanceProcAddr");
+        if (getInstProc == 0) {
+            closeLoader(lib);
+            return 0;
+        }
+        u64 fnCreateInst = vkProc(getInstProc, 0, "vkCreateInstance");
+        u64 fnEnumExts = vkProc(getInstProc, 0, "vkEnumerateInstanceExtensionProperties");
+        if (fnCreateInst == 0) {
+            closeLoader(lib);
+            return 0;
+        }
+
+        bool hasPortability = false;
+        if (fnEnumExts != 0) {
+            array<u8> cntBuf = Array(4);
+            if (vkOk(RawAbi.callPtr(fnEnumExts, 0, RawAbi.bufferAddress(cntBuf), 0, 0, 0, 0))) {
+                u32 extCnt = getU32(cntBuf.view(), 0);
+                if (extCnt > 0 && extCnt <= 512) {
+                    array<u8> exts = Array(((bytes) extCnt) * 260);
+                    if (vkOk(RawAbi.callPtr(fnEnumExts, 0, RawAbi.bufferAddress(cntBuf), RawAbi.bufferAddress(exts), 0, 0, 0))) {
+                        for (u32 i : [0, extCnt]) {
+                            string extName = readCStr(exts.view(), ((bytes) i) * 260, 256);
+                            if (String.equals(extName, "VK_KHR_portability_enumeration")) {
+                                hasPortability = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        array<u8> appName = toCStr("vexlang");
+        array<u8> engName = toCStr("graphvex");
+        array<u8> appInfo = Array(48);
+        putU32(appInfo.view(), 0, VK_STYPE_APP_INFO);
+        putU64(appInfo.view(), 16, RawAbi.bufferAddress(appName));
+        putU32(appInfo.view(), 24, 1);
+        putU64(appInfo.view(), 32, RawAbi.bufferAddress(engName));
+        putU32(appInfo.view(), 40, 1);
+        putU32(appInfo.view(), 44, 0x00401000);
+
+        array<u8> portExtName = toCStr("VK_KHR_portability_enumeration");
+        array<u8> portExtPtr = Array(8);
+        putU64(portExtPtr.view(), 0, RawAbi.bufferAddress(portExtName));
+
+        array<u8> ici = Array(64);
+        putU32(ici.view(), 0, VK_STYPE_INSTANCE_CI);
+        putU64(ici.view(), 24, RawAbi.bufferAddress(appInfo));
+        if (hasPortability) {
+            putU32(ici.view(), 16, 1);
+            putU32(ici.view(), 48, 1);
+            putU64(ici.view(), 56, RawAbi.bufferAddress(portExtPtr));
+        }
+
+        array<u8> instOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(fnCreateInst, RawAbi.bufferAddress(ici), 0, RawAbi.bufferAddress(instOut), 0, 0, 0))) {
+            closeLoader(lib);
+            return 0;
+        }
+        u64 inst = getU64(instOut.view(), 0);
+        if (inst == 0) {
+            closeLoader(lib);
+            return 0;
+        }
+
+        bytes slot = MAX_DEVICES;
+        for (bytes i : [0, MAX_DEVICES]) {
+            if (devUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_DEVICES) {
+            u64 fnDi = vkProc(getInstProc, inst, "vkDestroyInstance");
+            if (fnDi != 0) (fn) RawAbi.callPtr(fnDi, inst, 0, 0, 0, 0, 0);
+            closeLoader(lib);
+            return 0;
+        }
+
+        devUsed[slot] = 1;
+        devLoader[slot] = lib;
+        devInstance[slot] = inst;
+        devPhys[slot] = 0;
+        devDevice[slot] = 0;
+        devQueue[slot] = 0;
+        devQueueFamily[slot] = 0;
+        devCmdPool[slot] = 0;
+        devDummyBuf[slot] = 0;
+        devDummyMem[slot] = 0;
+        devMaxBuf[slot] = 0;
+        devUnified[slot] = 0;
+        devNames[slot] = "none";
+        devMemTypeCount[slot] = 0;
+        devFnUpdateDsets[slot] = 0;
+
+        setDevFn(slot, FN_DESTROY_INSTANCE, vkProc(getInstProc, inst, "vkDestroyInstance"));
+        setDevFn(slot, FN_GET_DEVICE_PROC, vkProc(getInstProc, inst, "vkGetDeviceProcAddr"));
+        setDevFn(slot, FN_ENUM_PHYS, vkProc(getInstProc, inst, "vkEnumeratePhysicalDevices"));
+        setDevFn(slot, FN_PHYS_PROPS, vkProc(getInstProc, inst, "vkGetPhysicalDeviceProperties"));
+        setDevFn(slot, FN_PHYS_QF_PROPS, vkProc(getInstProc, inst, "vkGetPhysicalDeviceQueueFamilyProperties"));
+        setDevFn(slot, FN_PHYS_MEM_PROPS, vkProc(getInstProc, inst, "vkGetPhysicalDeviceMemoryProperties"));
+        setDevFn(slot, FN_CREATE_DEVICE, vkProc(getInstProc, inst, "vkCreateDevice"));
+
+        u64 handle = (u64) (slot + 1);
+        u64 fnEnumPhys = getDevFn(slot, FN_ENUM_PHYS);
+        u64 fnCreateDev = getDevFn(slot, FN_CREATE_DEVICE);
+        u64 gdp = getDevFn(slot, FN_GET_DEVICE_PROC);
+        if (fnEnumPhys == 0 || fnCreateDev == 0 || gdp == 0) {
+            deviceDestroy(handle);
+            return 0;
+        }
+
+        array<u8> physCntBuf = Array(4);
+        if (!vkOk(RawAbi.callPtr(fnEnumPhys, inst, RawAbi.bufferAddress(physCntBuf), 0, 0, 0, 0))) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        u32 physCount = getU32(physCntBuf.view(), 0);
+        if (physCount == 0) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        u32 take = physCount < 8 ? physCount : 8;
+        putU32(physCntBuf.view(), 0, take);
+        array<u8> physList = Array(64);
+        if (!vkOk(RawAbi.callPtr(fnEnumPhys, inst, RawAbi.bufferAddress(physCntBuf), RawAbi.bufferAddress(physList), 0, 0, 0))) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        u64 phys = getU64(physList.view(), 0);
+        if (phys == 0) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        devPhys[slot] = phys;
+
+        array<u8> props = Array(824);
+        (fn) RawAbi.callPtr(getDevFn(slot, FN_PHYS_PROPS), phys, RawAbi.bufferAddress(props), 0, 0, 0, 0);
+        u32 devType = getU32(props.view(), 16);
+        devNames[slot] = readCStr(props.view(), 20, 256);
+        u64 maxRange = (u64) getU32(props.view(), 324);
+        if (maxRange == 0) maxRange = 268435456;
+        devMaxBuf[slot] = maxRange;
+        devUnified[slot] = (devType == 1) ? 1 : 0;
+
+        array<u8> memProps = Array(520);
+        (fn) RawAbi.callPtr(getDevFn(slot, FN_PHYS_MEM_PROPS), phys, RawAbi.bufferAddress(memProps), 0, 0, 0, 0);
+        u32 mCount = getU32(memProps.view(), 0);
+        if (mCount > 32) mCount = 32;
+        devMemTypeCount[slot] = mCount;
+        bytes memBase = slot * 32;
+        for (u32 i : [0, mCount]) {
+            bytes dstIdx = memBase + ((bytes) i);
+            if (dstIdx < devMemPropFlags.len) {
+                devMemPropFlags[dstIdx] = getU32(memProps.view(), 4 + ((bytes) i) * 8);
+            }
+        }
+
+        array<u8> qfCntBuf = Array(4);
+        (fn) RawAbi.callPtr(getDevFn(slot, FN_PHYS_QF_PROPS), phys, RawAbi.bufferAddress(qfCntBuf), 0, 0, 0, 0);
+        u32 qfCount = getU32(qfCntBuf.view(), 0);
+        if (qfCount == 0) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        u32 qfTake = qfCount < 16 ? qfCount : 16;
+        putU32(qfCntBuf.view(), 0, qfTake);
+        array<u8> qfProps = Array(384);
+        (fn) RawAbi.callPtr(getDevFn(slot, FN_PHYS_QF_PROPS), phys, RawAbi.bufferAddress(qfCntBuf), RawAbi.bufferAddress(qfProps), 0, 0, 0);
+        i32 computeFamily = -1;
+        for (u32 i : [0, qfTake]) {
+            u32 flags = getU32(qfProps.view(), ((bytes) i) * 24);
+            if ((flags & 2) != 0) {
+                computeFamily = (i32) i;
+                break;
+            }
+        }
+        if (computeFamily < 0) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        devQueueFamily[slot] = (u32) computeFamily;
+
+        array<u8> prioBuf = Array(4);
+        putU32(prioBuf.view(), 0, 0x3f800000);
+        array<u8> qci = Array(40);
+        putU32(qci.view(), 0, VK_STYPE_DEV_QUEUE_CI);
+        putU32(qci.view(), 20, (u32) computeFamily);
+        putU32(qci.view(), 24, 1);
+        putU64(qci.view(), 32, RawAbi.bufferAddress(prioBuf));
+
+        array<u8> dci = Array(72);
+        putU32(dci.view(), 0, VK_STYPE_DEV_CI);
+        putU32(dci.view(), 20, 1);
+        putU64(dci.view(), 24, RawAbi.bufferAddress(qci));
+
+        array<u8> devOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(fnCreateDev, phys, RawAbi.bufferAddress(dci), 0, RawAbi.bufferAddress(devOut), 0, 0))) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        u64 dev = getU64(devOut.view(), 0);
+        if (dev == 0) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        devDevice[slot] = dev;
+
+        setDevFn(slot, FN_DESTROY_DEVICE, vkProc(gdp, dev, "vkDestroyDevice"));
+        setDevFn(slot, FN_GET_QUEUE, vkProc(gdp, dev, "vkGetDeviceQueue"));
+        setDevFn(slot, FN_DEV_WAIT_IDLE, vkProc(gdp, dev, "vkDeviceWaitIdle"));
+        setDevFn(slot, FN_QUEUE_SUBMIT, vkProc(gdp, dev, "vkQueueSubmit"));
+        setDevFn(slot, FN_QUEUE_WAIT_IDLE, vkProc(gdp, dev, "vkQueueWaitIdle"));
+        setDevFn(slot, FN_CREATE_CMD_POOL, vkProc(gdp, dev, "vkCreateCommandPool"));
+        setDevFn(slot, FN_DESTROY_CMD_POOL, vkProc(gdp, dev, "vkDestroyCommandPool"));
+        setDevFn(slot, FN_ALLOC_CMD_BUFS, vkProc(gdp, dev, "vkAllocateCommandBuffers"));
+        setDevFn(slot, FN_FREE_CMD_BUFS, vkProc(gdp, dev, "vkFreeCommandBuffers"));
+        setDevFn(slot, FN_BEGIN_CMD_BUF, vkProc(gdp, dev, "vkBeginCommandBuffer"));
+        setDevFn(slot, FN_END_CMD_BUF, vkProc(gdp, dev, "vkEndCommandBuffer"));
+        setDevFn(slot, FN_CMD_BIND_PIPE, vkProc(gdp, dev, "vkCmdBindPipeline"));
+        setDevFn(slot, FN_CMD_BIND_DSETS, vkProc(gdp, dev, "vkCmdBindDescriptorSets"));
+        setDevFn(slot, FN_CMD_DISPATCH, vkProc(gdp, dev, "vkCmdDispatch"));
+        setDevFn(slot, FN_CREATE_BUF, vkProc(gdp, dev, "vkCreateBuffer"));
+        setDevFn(slot, FN_DESTROY_BUF, vkProc(gdp, dev, "vkDestroyBuffer"));
+        setDevFn(slot, FN_BUF_MEM_REQ, vkProc(gdp, dev, "vkGetBufferMemoryRequirements"));
+        setDevFn(slot, FN_ALLOC_MEM, vkProc(gdp, dev, "vkAllocateMemory"));
+        setDevFn(slot, FN_FREE_MEM, vkProc(gdp, dev, "vkFreeMemory"));
+        setDevFn(slot, FN_BIND_BUF_MEM, vkProc(gdp, dev, "vkBindBufferMemory"));
+        setDevFn(slot, FN_MAP_MEM, vkProc(gdp, dev, "vkMapMemory"));
+        setDevFn(slot, FN_UNMAP_MEM, vkProc(gdp, dev, "vkUnmapMemory"));
+        setDevFn(slot, FN_CREATE_SHADER, vkProc(gdp, dev, "vkCreateShaderModule"));
+        setDevFn(slot, FN_DESTROY_SHADER, vkProc(gdp, dev, "vkDestroyShaderModule"));
+        setDevFn(slot, FN_CREATE_DSL, vkProc(gdp, dev, "vkCreateDescriptorSetLayout"));
+        setDevFn(slot, FN_DESTROY_DSL, vkProc(gdp, dev, "vkDestroyDescriptorSetLayout"));
+        setDevFn(slot, FN_CREATE_PIPE_LAYOUT, vkProc(gdp, dev, "vkCreatePipelineLayout"));
+        setDevFn(slot, FN_DESTROY_PIPE_LAYOUT, vkProc(gdp, dev, "vkDestroyPipelineLayout"));
+        setDevFn(slot, FN_CREATE_COMP_PIPES, vkProc(gdp, dev, "vkCreateComputePipelines"));
+        setDevFn(slot, FN_DESTROY_PIPE, vkProc(gdp, dev, "vkDestroyPipeline"));
+        setDevFn(slot, FN_CREATE_DPOOL, vkProc(gdp, dev, "vkCreateDescriptorPool"));
+        setDevFn(slot, FN_DESTROY_DPOOL, vkProc(gdp, dev, "vkDestroyDescriptorPool"));
+        setDevFn(slot, FN_ALLOC_DSETS, vkProc(gdp, dev, "vkAllocateDescriptorSets"));
+        devFnUpdateDsets[slot] = vkProc(gdp, dev, "vkUpdateDescriptorSets");
+
+        array<u8> queueOut = Array(8);
+        (fn) RawAbi.callPtr(getDevFn(slot, FN_GET_QUEUE), dev, (u64) computeFamily, 0, RawAbi.bufferAddress(queueOut), 0, 0);
+        devQueue[slot] = getU64(queueOut.view(), 0);
+
+        array<u8> cpci = Array(24);
+        putU32(cpci.view(), 0, VK_STYPE_CMD_POOL_CI);
+        putU32(cpci.view(), 16, 1);
+        putU32(cpci.view(), 20, (u32) computeFamily);
+        array<u8> poolOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(slot, FN_CREATE_CMD_POOL), dev, RawAbi.bufferAddress(cpci), 0, RawAbi.bufferAddress(poolOut), 0, 0))) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        devCmdPool[slot] = getU64(poolOut.view(), 0);
+
+        array<u64> dummyOut = Array(3);
+        if (!createRawBuffer(slot, 16, false, dummyOut.view())) {
+            deviceDestroy(handle);
+            return 0;
+        }
+        devDummyBuf[slot] = dummyOut[0];
+        devDummyMem[slot] = dummyOut[1];
+        return handle;
+    }
+
+    /**
+     * Destroys a Vulkan device handle and closes its loader handle. Idempotent for `0`.
+     *
+     * @param devHandle handle returned by `deviceCreate`
+     */
+    fn deviceDestroy(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return;
+        u64 dev = devDevice[slot];
+        if (dev != 0) {
+            u64 fnWait = getDevFn(slot, FN_DEV_WAIT_IDLE);
+            if (fnWait != 0) (fn) RawAbi.callPtr(fnWait, dev, 0, 0, 0, 0, 0);
+            if (devDummyBuf[slot] != 0) {
+                (fn) RawAbi.callPtr(getDevFn(slot, FN_DESTROY_BUF), dev, devDummyBuf[slot], 0, 0, 0, 0);
+            }
+            if (devDummyMem[slot] != 0) {
+                (fn) RawAbi.callPtr(getDevFn(slot, FN_FREE_MEM), dev, devDummyMem[slot], 0, 0, 0, 0);
+            }
+            if (devCmdPool[slot] != 0) {
+                (fn) RawAbi.callPtr(getDevFn(slot, FN_DESTROY_CMD_POOL), dev, devCmdPool[slot], 0, 0, 0, 0);
+            }
+            (fn) RawAbi.callPtr(getDevFn(slot, FN_DESTROY_DEVICE), dev, 0, 0, 0, 0, 0);
+        }
+        if (devInstance[slot] != 0) {
+            (fn) RawAbi.callPtr(getDevFn(slot, FN_DESTROY_INSTANCE), devInstance[slot], 0, 0, 0, 0, 0);
+        }
+        if (devLoader[slot] != 0) {
+            closeLoader(devLoader[slot]);
+        }
+        devUsed[slot] = 0;
+        devLoader[slot] = 0;
+        devInstance[slot] = 0;
+        devPhys[slot] = 0;
+        devDevice[slot] = 0;
+        devQueue[slot] = 0;
+        devCmdPool[slot] = 0;
+        devDummyBuf[slot] = 0;
+        devDummyMem[slot] = 0;
+        devNames[slot] = "none";
+    }
+
+    /**
+     * Returns the physical device name for `devHandle`, or `"none"` if invalid.
+     *
+     * @param devHandle device handle
+     * @return device name string
+     */
+    string deviceName(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return "none";
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return "none";
+        return devNames[slot];
+    }
+
+    /**
+     * Returns the maximum single storage buffer size in bytes for `devHandle`.
+     *
+     * @param devHandle device handle
+     * @return max storage buffer bytes, or `0` if invalid
+     */
+    u64 deviceMaxBufferBytes(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return 0;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return 0;
+        return devMaxBuf[slot];
+    }
+
+    /**
+     * Returns `true` when the Vulkan physical device is an integrated unified-memory GPU.
+     *
+     * @param devHandle device handle
+     * @return `true` if integrated/unified memory
+     */
+    bool deviceHasUnifiedMemory(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0) return false;
+        return devUnified[slot] != 0;
+    }
+
+    /**
+     * Blocks until all submitted Vulkan device work finishes.
+     *
+     * @param devHandle device handle
+     * @return `true` on `VK_SUCCESS`
+     */
+    bool deviceWaitIdle(u64 devHandle) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        bytes slot = (bytes) (devHandle - 1);
+        if (devUsed[slot] == 0 || devDevice[slot] == 0) return false;
+        u64 fnWait = getDevFn(slot, FN_DEV_WAIT_IDLE);
+        if (fnWait == 0) return false;
+        return vkOk(RawAbi.callPtr(fnWait, devDevice[slot], 0, 0, 0, 0, 0));
+    }
+
+    /**
+     * Allocates a persistently mapped host-coherent Vulkan storage buffer.
+     *
+     * @param devHandle device handle
+     * @param sizeBytes byte capacity (> 0)
+     * @return 1-based buffer handle, or `0` on failure
+     */
+    u64 bufferAlloc(u64 devHandle, bytes sizeBytes) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES || sizeBytes == 0) return 0;
+        bytes devIdx = (bytes) (devHandle - 1);
+        if (devUsed[devIdx] == 0) return 0;
+        bytes slot = MAX_BUFFERS;
+        for (bytes i : [0, MAX_BUFFERS]) {
+            if (bufUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_BUFFERS) return 0;
+        array<u64> triple = Array(3);
+        if (!createRawBuffer(devIdx, sizeBytes, true, triple.view())) return 0;
+        bufUsed[slot] = 1;
+        bufDevSlot[slot] = (u32) devIdx;
+        bufVkBuf[slot] = triple[0];
+        bufVkMem[slot] = triple[1];
+        bufMapped[slot] = triple[2];
+        bufSize[slot] = sizeBytes;
+        return (u64) (slot + 1);
+    }
+
+    /**
+     * Releases a Vulkan buffer handle. Idempotent for `0`.
+     *
+     * @param bufHandle buffer handle returned by `bufferAlloc`
+     */
+    fn bufferFree(u64 bufHandle) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0) return;
+        bytes devIdx = (bytes) bufDevSlot[slot];
+        if (devIdx < MAX_DEVICES && devUsed[devIdx] != 0 && devDevice[devIdx] != 0) {
+            u64 dev = devDevice[devIdx];
+            if (bufMapped[slot] != 0) {
+                (fn) RawAbi.callPtr(getDevFn(devIdx, FN_UNMAP_MEM), dev, bufVkMem[slot], 0, 0, 0, 0);
+            }
+            if (bufVkBuf[slot] != 0) {
+                (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_BUF), dev, bufVkBuf[slot], 0, 0, 0, 0);
+            }
+            if (bufVkMem[slot] != 0) {
+                (fn) RawAbi.callPtr(getDevFn(devIdx, FN_FREE_MEM), dev, bufVkMem[slot], 0, 0, 0, 0);
+            }
+        }
+        bufUsed[slot] = 0;
+        bufVkBuf[slot] = 0;
+        bufVkMem[slot] = 0;
+        bufMapped[slot] = 0;
+        bufSize[slot] = 0;
+    }
+
+    /**
+     * Returns the byte capacity of a Vulkan buffer handle.
+     *
+     * @param bufHandle buffer handle
+     * @return byte length, or `0` if invalid
+     */
+    bytes bufferSize(u64 bufHandle) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return 0;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0) return 0;
+        return bufSize[slot];
+    }
+
+    /**
+     * Copies `len` bytes from `src[srcOffset..srcOffset+len)` into `bufHandle` at `dstOffset`.
+     *
+     * @param bufHandle destination buffer handle
+     * @param dstOffset byte offset inside Vulkan buffer
+     * @param src       source CPU byte slice
+     * @param srcOffset byte offset inside `src`
+     * @param len       byte count
+     * @return `true` on success
+     */
+    bool bufferWrite(u64 bufHandle, bytes dstOffset, u8[] src, bytes srcOffset, bytes len) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return false;
+        if (len == 0) return true;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0 || bufMapped[slot] == 0) return false;
+        if (dstOffset > bufSize[slot] || len > bufSize[slot] - dstOffset) return false;
+        if (srcOffset > src.len || len > src.len - srcOffset) return false;
+        u64 srcBase = RawAbi.bufferAddress(src);
+        if (srcBase == 0) return false;
+        copyMem(bufMapped[slot] + ((u64) dstOffset), srcBase + ((u64) srcOffset), len);
+        return true;
+    }
+
+    /**
+     * Copies `len` bytes from `bufHandle` at `srcOffset` into `dst[dstOffset..dstOffset+len)`.
+     *
+     * @param bufHandle source buffer handle
+     * @param srcOffset byte offset inside Vulkan buffer
+     * @param dst       destination CPU byte slice
+     * @param dstOffset byte offset inside `dst`
+     * @param len       byte count
+     * @return `true` on success
+     */
+    bool bufferRead(u64 bufHandle, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len) {
+        if (!tablesInit || bufHandle == 0 || bufHandle > (u64) MAX_BUFFERS) return false;
+        if (len == 0) return true;
+        bytes slot = (bytes) (bufHandle - 1);
+        if (bufUsed[slot] == 0 || bufMapped[slot] == 0) return false;
+        if (srcOffset > bufSize[slot] || len > bufSize[slot] - srcOffset) return false;
+        if (dstOffset > dst.len || len > dst.len - dstOffset) return false;
+        u64 dstBase = RawAbi.bufferAddress(dst);
+        if (dstBase == 0) return false;
+        copyMem(dstBase + ((u64) dstOffset), bufMapped[slot] + ((u64) srcOffset), len);
+        return true;
+    }
+
+    /**
+     * Allocates a 2D Vulkan texture pixel backing handle.
+     *
+     * @param devHandle   device handle
+     * @param width       width in pixels (> 0)
+     * @param height      height in pixels (> 0)
+     * @param pixelFormat `PixelFormat` ordinal
+     * @return 1-based texture handle, or `0` on failure
+     */
+    u64 textureAlloc(u64 devHandle, u32 width, u32 height, u32 pixelFormat) {
+        if (!tablesInit || devHandle == 0 || width == 0 || height == 0) return 0;
+        bytes slot = MAX_TEXTURES;
+        for (bytes i : [0, MAX_TEXTURES]) {
+            if (texUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_TEXTURES) return 0;
+        bytes bpp = bppForFormat(pixelFormat);
+        bytes total = ((bytes) width) * ((bytes) height) * bpp;
+        u64 ptr = allocRawMem(total);
+        if (ptr == 0) return 0;
+        texUsed[slot] = 1;
+        texPtr[slot] = ptr;
+        texAllocBytes[slot] = total;
+        texWidth[slot] = width;
+        texHeight[slot] = height;
+        texFormat[slot] = pixelFormat;
+        texBpp[slot] = bpp;
+        return (u64) (slot + 1);
+    }
+
+    /**
+     * Releases a texture handle returned by `textureAlloc`.
+     *
+     * @param texHandle texture handle
+     */
+    fn textureFree(u64 texHandle) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES) return;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0) return;
+        freeRawMem(texPtr[slot], texAllocBytes[slot]);
+        texUsed[slot] = 0;
+        texPtr[slot] = 0;
+        texAllocBytes[slot] = 0;
+    }
+
+    /**
+     * Uploads CPU pixel bytes into a Vulkan texture handle.
+     *
+     * @param texHandle      destination texture handle
+     * @param pixels         source pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return `true` on success
+     */
+    bool textureUpload(u64 texHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0 || texPtr[slot] == 0) return false;
+        bytes tightRow = ((bytes) texWidth[slot]) * texBpp[slot];
+        if (rowStrideBytes < tightRow || pixels.len < rowStrideBytes * ((bytes) texHeight[slot])) return false;
+        u64 srcBase = RawAbi.bufferAddress(pixels);
+        if (srcBase == 0) return false;
+        for (u32 y : [0, texHeight[slot]]) {
+            copyMem(texPtr[slot] + ((u64) (((bytes) y) * tightRow)), srcBase + ((u64) (((bytes) y) * rowStrideBytes)), tightRow);
+        }
+        return true;
+    }
+
+    /**
+     * Reads back pixel bytes from a Vulkan texture handle into `outPixels`.
+     *
+     * @param texHandle      source texture handle
+     * @param outPixels      destination pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return `true` on success
+     */
+    bool textureReadback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (!tablesInit || texHandle == 0 || texHandle > (u64) MAX_TEXTURES || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0 || texPtr[slot] == 0) return false;
+        bytes tightRow = ((bytes) texWidth[slot]) * texBpp[slot];
+        if (rowStrideBytes < tightRow || outPixels.len < rowStrideBytes * ((bytes) texHeight[slot])) return false;
+        u64 dstBase = RawAbi.bufferAddress(outPixels);
+        if (dstBase == 0) return false;
+        for (u32 y : [0, texHeight[slot]]) {
+            copyMem(dstBase + ((u64) (((bytes) y) * rowStrideBytes)), texPtr[slot] + ((u64) (((bytes) y) * tightRow)), tightRow);
+        }
+        return true;
+    }
+
+    /**
+     * Clears a 4-bpp Vulkan texture handle to a packed `0xRRGGBBAA` color.
+     *
+     * @param devHandle device handle
+     * @param texHandle target texture handle
+     * @param rgba      packed `0xRRGGBBAA` color
+     * @return `true` on success
+     */
+    bool textureClear(u64 devHandle, u64 texHandle, u32 rgba) {
+        if (!tablesInit || devHandle == 0 || texHandle == 0 || texHandle > (u64) MAX_TEXTURES) return false;
+        bytes slot = (bytes) (texHandle - 1);
+        if (texUsed[slot] == 0 || texPtr[slot] == 0 || texBpp[slot] != 4) return false;
+        bytes rowBytes = ((bytes) texWidth[slot]) * 4;
+        array<u8> row = Array(rowBytes);
+        u8 r = (u8) ((rgba >> 24) & 255);
+        u8 g = (u8) ((rgba >> 16) & 255);
+        u8 b = (u8) ((rgba >> 8) & 255);
+        u8 a = (u8) (rgba & 255);
+        for (u32 x : [0, texWidth[slot]]) {
+            bytes o = ((bytes) x) * 4;
+            if (o + 3 < row.len) {
+                row[o] = r;
+                row[o + 1] = g;
+                row[o + 2] = b;
+                row[o + 3] = a;
+            }
+        }
+        u64 rowAddr = RawAbi.bufferAddress(row);
+        for (u32 y : [0, texHeight[slot]]) {
+            copyMem(texPtr[slot] + ((u64) (((bytes) y) * rowBytes)), rowAddr, rowBytes);
+        }
+        return true;
+    }
+
+    /**
+     * Creates a 3-binding Vulkan compute pipeline from in-memory SPIR-V bytes.
+     *
+     * @param devHandle device handle
+     * @param spvBytes  SPIR-V binary bytes (multiple of 4, starts with `0x07230203`)
+     * @param entryName compute entry point name
+     * @return 1-based pipeline handle, or `0` on failure
+     */
+    u64 computePipelineCreateBytes(u64 devHandle, u8[] spvBytes, string entryName) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return 0;
+        if (spvBytes.len < 4 || (spvBytes.len % 4) != 0) return 0;
+        if (getU32(spvBytes, 0) != 0x07230203) return 0;
+        bytes devIdx = (bytes) (devHandle - 1);
+        if (devUsed[devIdx] == 0 || devDevice[devIdx] == 0) return 0;
+        u64 dev = devDevice[devIdx];
+
+        bytes slot = MAX_PIPELINES;
+        for (bytes i : [0, MAX_PIPELINES]) {
+            if (pipeUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_PIPELINES) return 0;
+
+        array<u8> smci = Array(40);
+        putU32(smci.view(), 0, VK_STYPE_SHADER_MOD_CI);
+        putU64(smci.view(), 24, (u64) spvBytes.len);
+        putU64(smci.view(), 32, RawAbi.bufferAddress(spvBytes));
+        array<u8> modOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_CREATE_SHADER), dev, RawAbi.bufferAddress(smci), 0, RawAbi.bufferAddress(modOut), 0, 0))) {
+            return 0;
+        }
+        u64 mod = getU64(modOut.view(), 0);
+        if (mod == 0) return 0;
+
+        array<u8> bindings = Array(72);
+        for (u32 i : [0, 3]) {
+            bytes bo = ((bytes) i) * 24;
+            putU32(bindings.view(), bo, i);
+            putU32(bindings.view(), bo + 4, 7);
+            putU32(bindings.view(), bo + 8, 1);
+            putU32(bindings.view(), bo + 12, 32);
+        }
+        array<u8> dslci = Array(32);
+        putU32(dslci.view(), 0, VK_STYPE_DSL_CI);
+        putU32(dslci.view(), 20, 3);
+        putU64(dslci.view(), 24, RawAbi.bufferAddress(bindings));
+        array<u8> dslOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_CREATE_DSL), dev, RawAbi.bufferAddress(dslci), 0, RawAbi.bufferAddress(dslOut), 0, 0))) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_SHADER), dev, mod, 0, 0, 0, 0);
+            return 0;
+        }
+        u64 dsl = getU64(dslOut.view(), 0);
+
+        array<u8> plci = Array(48);
+        putU32(plci.view(), 0, VK_STYPE_PIPE_LAYOUT_CI);
+        putU32(plci.view(), 20, 1);
+        putU64(plci.view(), 24, RawAbi.bufferAddress(dslOut));
+        array<u8> plOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_CREATE_PIPE_LAYOUT), dev, RawAbi.bufferAddress(plci), 0, RawAbi.bufferAddress(plOut), 0, 0))) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DSL), dev, dsl, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_SHADER), dev, mod, 0, 0, 0, 0);
+            return 0;
+        }
+        u64 pl = getU64(plOut.view(), 0);
+
+        array<u8> entryC = toCStr(entryName);
+        array<u8> cpci = Array(96);
+        putU32(cpci.view(), 0, VK_STYPE_COMP_PIPE_CI);
+        putU32(cpci.view(), 24, VK_STYPE_STAGE_CI);
+        putU32(cpci.view(), 44, 32);
+        putU64(cpci.view(), 48, mod);
+        putU64(cpci.view(), 56, RawAbi.bufferAddress(entryC));
+        putU64(cpci.view(), 72, pl);
+
+        array<u8> pipeOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_CREATE_COMP_PIPES), dev, 0, 1, RawAbi.bufferAddress(cpci), 0, RawAbi.bufferAddress(pipeOut)))) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_PIPE_LAYOUT), dev, pl, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DSL), dev, dsl, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_SHADER), dev, mod, 0, 0, 0, 0);
+            return 0;
+        }
+        u64 vkPipe = getU64(pipeOut.view(), 0);
+        if (vkPipe == 0) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_PIPE_LAYOUT), dev, pl, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DSL), dev, dsl, 0, 0, 0, 0);
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_SHADER), dev, mod, 0, 0, 0, 0);
+            return 0;
+        }
+
+        pipeUsed[slot] = 1;
+        pipeDevSlot[slot] = (u32) devIdx;
+        pipeShader[slot] = mod;
+        pipeDsl[slot] = dsl;
+        pipeLayout[slot] = pl;
+        pipeVk[slot] = vkPipe;
+        return (u64) (slot + 1);
+    }
+
+    /**
+     * Loads a SPIR-V module from `spvPath` and creates a Vulkan compute pipeline.
+     *
+     * @param devHandle device handle
+     * @param spvPath   filesystem path to `.spv` binary
+     * @param entryName compute entry point name
+     * @return 1-based pipeline handle, or `0` on failure
+     */
+    u64 computePipelineCreate(u64 devHandle, string spvPath, string entryName) {
+        i64 sz = System.fileSize(spvPath);
+        if (sz <= 0 || (sz % 4) != 0) return 0;
+        i64 fd = System.openFile(spvPath, System.OPEN_READ);
+        if (fd < 0) return 0;
+        bytes total = (bytes) sz;
+        array<u8> spv = Array(total);
+        bytes readTotal = 0;
+        while (readTotal < total) {
+            i64 got = System.readFd(fd, spv.view()[readTotal, total]);
+            if (got <= 0) break;
+            readTotal = readTotal + ((bytes) got);
+        }
+        (fn) System.closeFd(fd);
+        if (readTotal != total) return 0;
+        return computePipelineCreateBytes(devHandle, spv.view(), entryName);
+    }
+
+    /**
+     * Releases a compute pipeline handle returned by `computePipelineCreate`.
+     *
+     * @param pipeHandle compute pipeline handle
+     */
+    fn computePipelineDestroy(u64 pipeHandle) {
+        if (!tablesInit || pipeHandle == 0 || pipeHandle > (u64) MAX_PIPELINES) return;
+        bytes slot = (bytes) (pipeHandle - 1);
+        if (pipeUsed[slot] == 0) return;
+        bytes devIdx = (bytes) pipeDevSlot[slot];
+        if (devIdx < MAX_DEVICES && devUsed[devIdx] != 0 && devDevice[devIdx] != 0) {
+            u64 dev = devDevice[devIdx];
+            if (pipeVk[slot] != 0) (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_PIPE), dev, pipeVk[slot], 0, 0, 0, 0);
+            if (pipeLayout[slot] != 0) (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_PIPE_LAYOUT), dev, pipeLayout[slot], 0, 0, 0, 0);
+            if (pipeDsl[slot] != 0) (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DSL), dev, pipeDsl[slot], 0, 0, 0, 0);
+            if (pipeShader[slot] != 0) (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_SHADER), dev, pipeShader[slot], 0, 0, 0, 0);
+        }
+        pipeUsed[slot] = 0;
+        pipeVk[slot] = 0;
+        pipeLayout[slot] = 0;
+        pipeDsl[slot] = 0;
+        pipeShader[slot] = 0;
+    }
+
+    /**
+     * Dispatches a 1D Vulkan compute shader binding up to 3 storage buffers (`0` = dummy).
+     *
+     * @param devHandle  device handle
+     * @param pipeHandle compute pipeline handle
+     * @param buf0       storage buffer handle at binding 0 (or `0`)
+     * @param buf1       storage buffer handle at binding 1 (or `0`)
+     * @param buf2       storage buffer handle at binding 2 (or `0`)
+     * @param threads    1D logical thread count (> 0, 64 threads per workgroup)
+     * @return `true` on successful queue submit and completion
+     */
+    bool computeDispatch1D(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads) {
+        if (!tablesInit || devHandle == 0 || devHandle > (u64) MAX_DEVICES) return false;
+        if (pipeHandle == 0 || pipeHandle > (u64) MAX_PIPELINES || threads == 0) return false;
+        bytes devIdx = (bytes) (devHandle - 1);
+        bytes pSlot = (bytes) (pipeHandle - 1);
+        if (devUsed[devIdx] == 0 || pipeUsed[pSlot] == 0) return false;
+        u64 dev = devDevice[devIdx];
+        if (dev == 0) return false;
+
+        array<u8> poolSize = Array(8);
+        putU32(poolSize.view(), 0, 7);
+        putU32(poolSize.view(), 4, 3);
+        array<u8> dpci = Array(40);
+        putU32(dpci.view(), 0, VK_STYPE_DPOOL_CI);
+        putU32(dpci.view(), 20, 1);
+        putU32(dpci.view(), 24, 1);
+        putU64(dpci.view(), 32, RawAbi.bufferAddress(poolSize));
+        array<u8> dpoolOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_CREATE_DPOOL), dev, RawAbi.bufferAddress(dpci), 0, RawAbi.bufferAddress(dpoolOut), 0, 0))) {
+            return false;
+        }
+        u64 dpool = getU64(dpoolOut.view(), 0);
+
+        array<u8> dslPtr = Array(8);
+        putU64(dslPtr.view(), 0, pipeDsl[pSlot]);
+        array<u8> dsai = Array(40);
+        putU32(dsai.view(), 0, VK_STYPE_DSET_AI);
+        putU64(dsai.view(), 16, dpool);
+        putU32(dsai.view(), 24, 1);
+        putU64(dsai.view(), 32, RawAbi.bufferAddress(dslPtr));
+        array<u8> dsetOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_ALLOC_DSETS), dev, RawAbi.bufferAddress(dsai), RawAbi.bufferAddress(dsetOut), 0, 0, 0))) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DPOOL), dev, dpool, 0, 0, 0, 0);
+            return false;
+        }
+        u64 dset = getU64(dsetOut.view(), 0);
+
+        array<u64> bHandles = Array(3);
+        bHandles[0] = buf0;
+        bHandles[1] = buf1;
+        bHandles[2] = buf2;
+        array<u8> dbis = Array(72);
+        array<u8> writes = Array(192);
+        u64 dbisBase = RawAbi.bufferAddress(dbis);
+        for (u32 i : [0, 3]) {
+            bytes doff = ((bytes) i) * 24;
+            u64 bh = bHandles[i];
+            if (bh != 0 && bh <= (u64) MAX_BUFFERS && bufUsed[(bytes) (bh - 1)] != 0) {
+                bytes bSlot = (bytes) (bh - 1);
+                putU64(dbis.view(), doff, bufVkBuf[bSlot]);
+                putU64(dbis.view(), doff + 8, 0);
+                putU64(dbis.view(), doff + 16, (u64) bufSize[bSlot]);
+            } else {
+                putU64(dbis.view(), doff, devDummyBuf[devIdx]);
+                putU64(dbis.view(), doff + 8, 0);
+                putU64(dbis.view(), doff + 16, 16);
+            }
+            bytes woff = ((bytes) i) * 64;
+            putU32(writes.view(), woff, VK_STYPE_WRITE_DSET);
+            putU64(writes.view(), woff + 16, dset);
+            putU32(writes.view(), woff + 24, i);
+            putU32(writes.view(), woff + 32, 1);
+            putU32(writes.view(), woff + 36, 7);
+            putU64(writes.view(), woff + 48, dbisBase + ((u64) doff));
+        }
+        (fn) RawAbi.callPtr(devFnUpdateDsets[devIdx], dev, 3, RawAbi.bufferAddress(writes), 0, 0, 0);
+
+        array<u8> cbai = Array(32);
+        putU32(cbai.view(), 0, VK_STYPE_CMD_BUF_AI);
+        putU64(cbai.view(), 16, devCmdPool[devIdx]);
+        putU32(cbai.view(), 24, 0);
+        putU32(cbai.view(), 28, 1);
+        array<u8> cbOut = Array(8);
+        if (!vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_ALLOC_CMD_BUFS), dev, RawAbi.bufferAddress(cbai), RawAbi.bufferAddress(cbOut), 0, 0, 0))) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DPOOL), dev, dpool, 0, 0, 0, 0);
+            return false;
+        }
+        u64 cb = getU64(cbOut.view(), 0);
+
+        array<u8> cbbi = Array(32);
+        putU32(cbbi.view(), 0, VK_STYPE_CMD_BUF_BI);
+        putU32(cbbi.view(), 16, 1);
+
+        bool ok = false;
+        if (vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_BEGIN_CMD_BUF), cb, RawAbi.bufferAddress(cbbi), 0, 0, 0, 0))) {
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_CMD_BIND_PIPE), cb, 1, pipeVk[pSlot], 0, 0, 0);
+            (fn) RawAbi.callPtr8(getDevFn(devIdx, FN_CMD_BIND_DSETS), cb, 1, pipeLayout[pSlot], 0, 1, RawAbi.bufferAddress(dsetOut), 0, 0);
+            u32 groups = (threads + 63) / 64;
+            (fn) RawAbi.callPtr(getDevFn(devIdx, FN_CMD_DISPATCH), cb, (u64) groups, 1, 1, 0, 0);
+            if (vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_END_CMD_BUF), cb, 0, 0, 0, 0, 0))) {
+                array<u8> si = Array(72);
+                putU32(si.view(), 0, VK_STYPE_SUBMIT_INFO);
+                putU32(si.view(), 40, 1);
+                putU64(si.view(), 48, RawAbi.bufferAddress(cbOut));
+                if (vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_QUEUE_SUBMIT), devQueue[devIdx], 1, RawAbi.bufferAddress(si), 0, 0, 0))) {
+                    ok = vkOk(RawAbi.callPtr(getDevFn(devIdx, FN_QUEUE_WAIT_IDLE), devQueue[devIdx], 0, 0, 0, 0, 0));
+                }
+            }
+        }
+
+        (fn) RawAbi.callPtr(getDevFn(devIdx, FN_FREE_CMD_BUFS), dev, devCmdPool[devIdx], 1, RawAbi.bufferAddress(cbOut), 0, 0);
+        (fn) RawAbi.callPtr(getDevFn(devIdx, FN_DESTROY_DPOOL), dev, dpool, 0, 0, 0, 0);
+        return ok;
+    }
+
+    /**
+     * Writes a resource ID into bindless slot `slot` and mirrors it into the GPU table buffer.
+     *
+     * @param slot  slot index (`0..4095`)
+     * @param resId 64-bit resource ID
+     */
+    private fn writeBindlessSlotId(u32 slot, u64 resId) {
+        bytes idx = (bytes) slot;
+        if (idx >= blResIds.len) return;
+        blResIds[idx] = resId;
+        if (bindlessTableBuf != 0) {
+            array<u8> tmp = Array(8);
+            putU64(tmp.view(), 0, resId);
+            (fn) bufferWrite(bindlessTableBuf, idx * 8, tmp.view(), 0, 8);
+        }
+    }
+
+    /**
+     * Lazily initializes the Vulkan bindless texture table with dummy white slot 0.
+     */
+    private fn ensureBindlessInit() {
+        ensureTables();
+        if (bindlessInit) return;
+        bindlessInit = true;
+        blResIds = Array(BINDLESS_MAX_SLOTS);
+        blOccupied = Array(BINDLESS_MAX_SLOTS);
+        blVkBuf = Array(BINDLESS_MAX_SLOTS);
+        blCpuPtr = Array(BINDLESS_MAX_SLOTS);
+        blCpuBytes = Array(BINDLESS_MAX_SLOTS);
+        blOwned = Array(BINDLESS_MAX_SLOTS);
+        blFreeStack = Array(BINDLESS_MAX_SLOTS);
+        bytes retireTotal = ((bytes) BINDLESS_RETIRE_FRAMES) * ((bytes) BINDLESS_RETIRE_CAP);
+        blRetireVkBuf = Array(retireTotal);
+        blRetireCpuPtr = Array(retireTotal);
+        blRetireCpuBytes = Array(retireTotal);
+        blRetireOwned = Array(retireTotal);
+        blRetireCount = Array(BINDLESS_RETIRE_FRAMES);
+        blFreeTop = 0;
+        blNextFresh = 1;
+        blActiveCount = 0;
+        blGenCounter = 1;
+        blFrameIdx = 0;
+        blOccupied[0] = 1;
+        u64 dummyId = 0x564b000000000001;
+        u64 dev = deviceCreate();
+        bindlessDev = dev;
+        if (dev != 0) {
+            bindlessTableBuf = bufferAlloc(dev, ((bytes) BINDLESS_MAX_SLOTS) * 8);
+            u64 whiteBuf = bufferAlloc(dev, 4);
+            if (whiteBuf != 0) {
+                array<u8> white = Array(4);
+                white[0] = 255;
+                white[1] = 255;
+                white[2] = 255;
+                white[3] = 255;
+                (fn) bufferWrite(whiteBuf, 0, white.view(), 0, 4);
+                blVkBuf[0] = whiteBuf;
+                blOwned[0] = 1;
+            }
+        }
+        for (u32 i : [0, BINDLESS_MAX_SLOTS]) {
+            writeBindlessSlotId(i, dummyId);
+        }
+    }
+
+    /**
+     * Frees a bindless entry's owned Vulkan buffer or CPU fallback memory.
+     *
+     * @param vkBuf    Vulkan buffer handle
+     * @param cpuPtr   raw CPU allocation address
+     * @param cpuBytes raw CPU allocation byte size
+     * @param owned    `1` if `vkBuf` is owned by this slot
+     */
+    private fn freeBindlessPayload(u64 vkBuf, u64 cpuPtr, bytes cpuBytes, u32 owned) {
+        if (owned != 0 && vkBuf != 0) bufferFree(vkBuf);
+        if (cpuPtr != 0) freeRawMem(cpuPtr, cpuBytes);
+    }
+
+    /**
+     * Schedules an old bindless entry for 3-frame deferred retirement.
+     *
+     * @param vkBuf    Vulkan buffer handle
+     * @param cpuPtr   CPU buffer address
+     * @param cpuBytes CPU buffer byte length
+     * @param owned    `1` if `vkBuf` is owned
+     */
+    private fn retireBindlessPayload(u64 vkBuf, u64 cpuPtr, bytes cpuBytes, u32 owned) {
+        if (owned == 0 && cpuPtr == 0) return;
+        bytes bucket = (bytes) (blFrameIdx % ((u64) BINDLESS_RETIRE_FRAMES));
+        if (bucket >= blRetireCount.len) {
+            freeBindlessPayload(vkBuf, cpuPtr, cpuBytes, owned);
+            return;
+        }
+        u32 cnt = blRetireCount[bucket];
+        if (cnt < BINDLESS_RETIRE_CAP) {
+            bytes idx = bucket * ((bytes) BINDLESS_RETIRE_CAP) + ((bytes) cnt);
+            if (idx < blRetireVkBuf.len) {
+                blRetireVkBuf[idx] = vkBuf;
+                blRetireCpuPtr[idx] = cpuPtr;
+                blRetireCpuBytes[idx] = cpuBytes;
+                blRetireOwned[idx] = owned;
+                blRetireCount[bucket] = cnt + 1;
+                return;
+            }
+        }
+        freeBindlessPayload(vkBuf, cpuPtr, cpuBytes, owned);
+    }
+
+    /**
+     * Allocates a fresh or recycled bindless slot (`1..4095`).
+     *
+     * @return slot index, or `0` if full
+     */
+    private u32 allocBindlessSlot() {
+        if (blFreeTop > 0) {
+            blFreeTop = blFreeTop - 1;
+            u32 slot = blFreeStack[(bytes) blFreeTop];
+            blOccupied[(bytes) slot] = 1;
+            blActiveCount = blActiveCount + 1;
+            return slot;
+        }
+        if (blNextFresh >= BINDLESS_MAX_SLOTS) return 0;
+        u32 slot = blNextFresh;
+        blNextFresh = blNextFresh + 1;
+        blOccupied[(bytes) slot] = 1;
+        blActiveCount = blActiveCount + 1;
+        return slot;
+    }
+
+    /**
+     * Allocates a Vulkan host-coherent backing storage (or 16-byte-aligned CPU fallback).
+     *
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param bytesPerPixel bytes per pixel (> 0)
+     * @return 1-based backing handle, or `0` on failure
+     */
+    u64 backingCreate(u32 width, u32 height, u32 bytesPerPixel) {
+        if (width == 0 || height == 0 || bytesPerPixel == 0) return 0;
+        ensureBindlessInit();
+        bytes slot = MAX_BACKINGS;
+        for (bytes i : [0, MAX_BACKINGS]) {
+            if (bkUsed[i] == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= MAX_BACKINGS) return 0;
+        u32 stride = align16(width * bytesPerPixel);
+        bytes allocSz = ((bytes) stride) * ((bytes) height);
+        u64 vkBuf = 0;
+        u64 cpuPtr = 0;
+        if (bindlessDev != 0) {
+            vkBuf = bufferAlloc(bindlessDev, allocSz);
+        }
+        if (vkBuf == 0) {
+            cpuPtr = allocRawMem(allocSz);
+            if (cpuPtr == 0) return 0;
+        }
+        bkUsed[slot] = 1;
+        bkVkBuf[slot] = vkBuf;
+        bkCpuPtr[slot] = cpuPtr;
+        bkCpuBytes[slot] = allocSz;
+        bkWidth[slot] = width;
+        bkHeight[slot] = height;
+        bkStride[slot] = stride;
+        bkBpp[slot] = bytesPerPixel;
+        return (u64) (slot + 1);
+    }
+
+    /**
+     * Returns the 16-byte-aligned row stride in bytes of a Vulkan backing handle.
+     *
+     * @param backingHandle backing handle
+     * @return stride in bytes, or `0` if invalid
+     */
+    u32 backingStride(u64 backingHandle) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS) return 0;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return 0;
+        return bkStride[slot];
+    }
+
+    /**
+     * Uploads RGBA pixel rows into a Vulkan backing handle.
+     *
+     * @param backingHandle  destination backing handle
+     * @param pixels         source pixel slice
+     * @param rowStrideBytes source bytes per row
+     * @return `true` on success
+     */
+    bool backingUploadRgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return false;
+        bytes rowBytes = ((bytes) bkWidth[slot]) * ((bytes) bkBpp[slot]);
+        if (rowStrideBytes < rowBytes || pixels.len < rowStrideBytes * ((bytes) bkHeight[slot])) return false;
+        if (bkVkBuf[slot] != 0) {
+            for (u32 y : [0, bkHeight[slot]]) {
+                if (!bufferWrite(bkVkBuf[slot], ((bytes) y) * ((bytes) bkStride[slot]), pixels, ((bytes) y) * rowStrideBytes, rowBytes)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (bkCpuPtr[slot] == 0) return false;
+        u64 srcBase = RawAbi.bufferAddress(pixels);
+        if (srcBase == 0) return false;
+        for (u32 y : [0, bkHeight[slot]]) {
+            copyMem(bkCpuPtr[slot] + ((u64) (((bytes) y) * ((bytes) bkStride[slot]))), srcBase + ((u64) (((bytes) y) * rowStrideBytes)), rowBytes);
+        }
+        return true;
+    }
+
+    /**
+     * Reads back RGBA pixel rows from a Vulkan backing handle.
+     *
+     * @param backingHandle  source backing handle
+     * @param outPixels      destination pixel slice
+     * @param rowStrideBytes destination bytes per row
+     * @return `true` on success
+     */
+    bool backingReadRgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || rowStrideBytes == 0) return false;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return false;
+        bytes rowBytes = ((bytes) bkWidth[slot]) * ((bytes) bkBpp[slot]);
+        if (rowStrideBytes < rowBytes || outPixels.len < rowStrideBytes * ((bytes) bkHeight[slot])) return false;
+        if (bkVkBuf[slot] != 0) {
+            for (u32 y : [0, bkHeight[slot]]) {
+                if (!bufferRead(bkVkBuf[slot], ((bytes) y) * ((bytes) bkStride[slot]), outPixels, ((bytes) y) * rowStrideBytes, rowBytes)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (bkCpuPtr[slot] == 0) return false;
+        u64 dstBase = RawAbi.bufferAddress(outPixels);
+        if (dstBase == 0) return false;
+        for (u32 y : [0, bkHeight[slot]]) {
+            copyMem(dstBase + ((u64) (((bytes) y) * rowStrideBytes)), bkCpuPtr[slot] + ((u64) (((bytes) y) * ((bytes) bkStride[slot]))), rowBytes);
+        }
+        return true;
+    }
+
+    /**
+     * Releases a Vulkan backing handle. Idempotent for `0`.
+     *
+     * @param backingHandle backing handle returned by `backingCreate`
+     */
+    fn backingFree(u64 backingHandle) {
+        if (!tablesInit || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS) return;
+        bytes slot = (bytes) (backingHandle - 1);
+        if (bkUsed[slot] == 0) return;
+        if (bkVkBuf[slot] != 0) bufferFree(bkVkBuf[slot]);
+        if (bkCpuPtr[slot] != 0) freeRawMem(bkCpuPtr[slot], bkCpuBytes[slot]);
+        bkUsed[slot] = 0;
+        bkVkBuf[slot] = 0;
+        bkCpuPtr[slot] = 0;
+        bkCpuBytes[slot] = 0;
+    }
+
+    /**
+     * Registers CPU RGBA pixel bytes into a fresh bindless slot (`1..4095`).
+     *
+     * @param pixels         source pixel slice
+     * @param width          image width
+     * @param height         image height
+     * @param rowStrideBytes bytes per row
+     * @param pixelFormat    `PixelFormat` ordinal
+     * @return allocated bindless slot index, or `0` on failure
+     */
+    u32 bindlessRegisterRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat) {
+        if (width == 0 || height == 0 || rowStrideBytes == 0) return 0;
+        bytes total = rowStrideBytes * ((bytes) height);
+        if (pixels.len < total) return 0;
+        ensureBindlessInit();
+        u32 slot = allocBindlessSlot();
+        if (slot == 0) return 0;
+        bytes sIdx = (bytes) slot;
+        u64 vkBuf = 0;
+        u64 cpuPtr = 0;
+        u32 owned = 0;
+        if (bindlessDev != 0) {
+            vkBuf = bufferAlloc(bindlessDev, total);
+            if (vkBuf == 0 || !bufferWrite(vkBuf, 0, pixels, 0, total)) {
+                if (vkBuf != 0) bufferFree(vkBuf);
+                blOccupied[sIdx] = 0;
+                blActiveCount = blActiveCount - 1;
+                blFreeStack[(bytes) blFreeTop] = slot;
+                blFreeTop = blFreeTop + 1;
+                return 0;
+            }
+            owned = 1;
+        } else {
+            cpuPtr = allocRawMem(total);
+            if (cpuPtr == 0) {
+                blOccupied[sIdx] = 0;
+                blActiveCount = blActiveCount - 1;
+                blFreeStack[(bytes) blFreeTop] = slot;
+                blFreeTop = blFreeTop + 1;
+                return 0;
+            }
+            copyMem(cpuPtr, RawAbi.bufferAddress(pixels), total);
+        }
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x564b000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        blVkBuf[sIdx] = vkBuf;
+        blCpuPtr[sIdx] = cpuPtr;
+        blCpuBytes[sIdx] = total;
+        blOwned[sIdx] = owned;
+        writeBindlessSlotId(slot, resId);
+        return slot;
+    }
+
+    /**
+     * Registers an existing Vulkan backing handle into a fresh bindless slot (`1..4095`).
+     *
+     * @param backingHandle backing handle returned by `backingCreate`
+     * @param width         image width
+     * @param height        image height
+     * @param pixelFormat   `PixelFormat` ordinal
+     * @return allocated bindless slot index, or `0` on failure
+     */
+    u32 bindlessRegisterBacking(u64 backingHandle, u32 width, u32 height, u32 pixelFormat) {
+        if (backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || width == 0 || height == 0) return 0;
+        ensureBindlessInit();
+        bytes bIdx = (bytes) (backingHandle - 1);
+        if (bkUsed[bIdx] == 0) return 0;
+        u32 slot = allocBindlessSlot();
+        if (slot == 0) return 0;
+        bytes sIdx = (bytes) slot;
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x564b000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        blVkBuf[sIdx] = bkVkBuf[bIdx];
+        blCpuPtr[sIdx] = 0;
+        blCpuBytes[sIdx] = 0;
+        blOwned[sIdx] = 0;
+        writeBindlessSlotId(slot, resId);
+        return slot;
+    }
+
+    /**
+     * Replaces an active bindless slot with new RGBA pixels and retires the old entry.
+     *
+     * @param slot           active bindless slot (`1..4095`)
+     * @param pixels         new pixel slice
+     * @param width          image width
+     * @param height         image height
+     * @param rowStrideBytes bytes per row
+     * @param pixelFormat    `PixelFormat` ordinal
+     * @return `true` on success
+     */
+    bool bindlessReplaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat) {
+        if (slot == 0 || slot >= BINDLESS_MAX_SLOTS || width == 0 || height == 0 || rowStrideBytes == 0) return false;
+        bytes total = rowStrideBytes * ((bytes) height);
+        if (pixels.len < total) return false;
+        ensureBindlessInit();
+        bytes sIdx = (bytes) slot;
+        if (blOccupied[sIdx] == 0) return false;
+        u64 newVk = 0;
+        u64 newCpu = 0;
+        u32 newOwned = 0;
+        if (bindlessDev != 0) {
+            newVk = bufferAlloc(bindlessDev, total);
+            if (newVk == 0 || !bufferWrite(newVk, 0, pixels, 0, total)) {
+                if (newVk != 0) bufferFree(newVk);
+                return false;
+            }
+            newOwned = 1;
+        } else {
+            newCpu = allocRawMem(total);
+            if (newCpu == 0) return false;
+            copyMem(newCpu, RawAbi.bufferAddress(pixels), total);
+        }
+        u64 oldVk = blVkBuf[sIdx];
+        u64 oldCpu = blCpuPtr[sIdx];
+        bytes oldBytes = blCpuBytes[sIdx];
+        u32 oldOwned = blOwned[sIdx];
+        blVkBuf[sIdx] = newVk;
+        blCpuPtr[sIdx] = newCpu;
+        blCpuBytes[sIdx] = total;
+        blOwned[sIdx] = newOwned;
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x564b000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        writeBindlessSlotId(slot, resId);
+        retireBindlessPayload(oldVk, oldCpu, oldBytes, oldOwned);
+        return true;
+    }
+
+    /**
+     * Replaces an active bindless slot with an existing backing handle and retires the old entry.
+     *
+     * @param slot          active bindless slot (`1..4095`)
+     * @param backingHandle backing handle
+     * @param width         image width
+     * @param height        image height
+     * @param pixelFormat   `PixelFormat` ordinal
+     * @return `true` on success
+     */
+    bool bindlessReplaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat) {
+        if (slot == 0 || slot >= BINDLESS_MAX_SLOTS || backingHandle == 0 || backingHandle > (u64) MAX_BACKINGS || width == 0 || height == 0) return false;
+        ensureBindlessInit();
+        bytes sIdx = (bytes) slot;
+        bytes bIdx = (bytes) (backingHandle - 1);
+        if (blOccupied[sIdx] == 0 || bkUsed[bIdx] == 0) return false;
+        u64 oldVk = blVkBuf[sIdx];
+        u64 oldCpu = blCpuPtr[sIdx];
+        bytes oldBytes = blCpuBytes[sIdx];
+        u32 oldOwned = blOwned[sIdx];
+        blVkBuf[sIdx] = bkVkBuf[bIdx];
+        blCpuPtr[sIdx] = 0;
+        blCpuBytes[sIdx] = 0;
+        blOwned[sIdx] = 0;
+        blGenCounter = blGenCounter + 1;
+        u64 resId = 0x564b000000000000 | ((blGenCounter & 0xffff) << 32) | ((u64) slot);
+        writeBindlessSlotId(slot, resId);
+        retireBindlessPayload(oldVk, oldCpu, oldBytes, oldOwned);
+        return true;
+    }
+
+    /**
+     * Unregisters an active bindless slot, resets it to dummy slot 0, and retires its payload.
+     *
+     * @param slot bindless slot index (`1..4095`)
+     */
+    fn bindlessUnregister(u32 slot) {
+        if (slot == 0 || slot >= BINDLESS_MAX_SLOTS) return;
+        ensureBindlessInit();
+        bytes sIdx = (bytes) slot;
+        if (blOccupied[sIdx] == 0) return;
+        writeBindlessSlotId(slot, blResIds[0]);
+        u64 oldVk = blVkBuf[sIdx];
+        u64 oldCpu = blCpuPtr[sIdx];
+        bytes oldBytes = blCpuBytes[sIdx];
+        u32 oldOwned = blOwned[sIdx];
+        blVkBuf[sIdx] = 0;
+        blCpuPtr[sIdx] = 0;
+        blCpuBytes[sIdx] = 0;
+        blOwned[sIdx] = 0;
+        retireBindlessPayload(oldVk, oldCpu, oldBytes, oldOwned);
+        blOccupied[sIdx] = 0;
+        if (blActiveCount > 0) blActiveCount = blActiveCount - 1;
+        if (blFreeTop < BINDLESS_MAX_SLOTS) {
+            blFreeStack[(bytes) blFreeTop] = slot;
+            blFreeTop = blFreeTop + 1;
+        }
+    }
+
+    /**
+     * Advances the bindless retirement frame counter and frees expired GPU payloads.
+     */
+    fn bindlessAdvanceFrame() {
+        ensureBindlessInit();
+        blFrameIdx = blFrameIdx + 1;
+        bytes bucket = (bytes) (blFrameIdx % ((u64) BINDLESS_RETIRE_FRAMES));
+        if (bucket >= blRetireCount.len) return;
+        u32 cnt = blRetireCount[bucket];
+        for (u32 i : [0, cnt]) {
+            bytes idx = bucket * ((bytes) BINDLESS_RETIRE_CAP) + ((bytes) i);
+            if (idx < blRetireVkBuf.len) {
+                freeBindlessPayload(blRetireVkBuf[idx], blRetireCpuPtr[idx], blRetireCpuBytes[idx], blRetireOwned[idx]);
+                blRetireVkBuf[idx] = 0;
+                blRetireCpuPtr[idx] = 0;
+                blRetireCpuBytes[idx] = 0;
+                blRetireOwned[idx] = 0;
+            }
+        }
+        blRetireCount[bucket] = 0;
+    }
+
+    /**
+     * Returns the 64-bit resource ID stored in bindless slot `slot`.
+     *
+     * @param slot bindless slot index
+     * @return resource ID (falls back to dummy slot 0 if out of range)
+     */
+    u64 bindlessSlotResourceId(u32 slot) {
+        ensureBindlessInit();
+        if (slot < BINDLESS_MAX_SLOTS) return blResIds[(bytes) slot];
+        return blResIds[0];
+    }
+
+    /**
+     * Returns the GPU buffer handle backing the bindless resource ID table.
+     *
+     * @return buffer handle, or `0` if CPU-only fallback
+     */
+    u64 bindlessTableBuffer() {
+        ensureBindlessInit();
+        return bindlessTableBuf;
+    }
+
+    /**
+     * Returns the number of currently active bindless slots (excluding dummy slot 0).
+     *
+     * @return active slot count
+     */
+    u32 bindlessSlotCount() {
+        ensureBindlessInit();
+        return blActiveCount;
+    }
+}

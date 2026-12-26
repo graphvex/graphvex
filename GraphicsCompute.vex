@@ -22,6 +22,7 @@
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.GraphicsBuffer
 #import vex.graphics.native.Metal
+#import vex.graphics.native.Vulkan
 
 /**
  * Vex-owned GPU compute shader pipeline over Metal (MSL) or Vulkan (SPIR-V).
@@ -34,8 +35,8 @@
  * you want to dispatch a `#discrete` kernel directly across CPU worker lanes.
  *
  * How it works: `construct` compiles the Metal shader source via pure-Vex
- * `vex.graphics.native.Metal` or loads the Vulkan SPIR-V module via class-private
- * `#extern "shim/vulkan.h"` bindings. `dispatch1D` binds `buf0..buf2` and executes
+ * `vex.graphics.native.Metal` or loads the Vulkan SPIR-V module via pure-Vex
+ * `vex.graphics.native.Vulkan`. `dispatch1D` binds `buf0..buf2` and executes
  * `threads` 1D invocations, blocking until the GPU command buffer completes.
  *
  * Memory, Ownership & `#hotcode`: `construct` allocates the pipeline handle and
@@ -50,8 +51,7 @@
  * - For Metal, `source` is MSL source code; for Vulkan, `source` is a file path
  *   to a compiled `.spv` SPIR-V module.
  * - `close(self)` does NOT destroy `buf0..buf2` or the owning `GraphicsDevice`.
- * - `#extern "shim/vulkan.h"` declarations are strictly class-private to
- *   `GraphicsCompute`.
+ * - Both Metal and Vulkan run 100% in pure Vex with zero C shim files.
  *
  * Example:
  * ```vex
@@ -72,12 +72,6 @@
  * @see vex.lang.Discrete
  */
 class GraphicsCompute {
-    #extern "shim/vulkan.h" {
-        u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName);
-        fn vulkan_compute_pipeline_destroy(u64 pipeHandle);
-        bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads);
-    }
-
     struct {
         u64 handle,
         u64 devHandle,
@@ -109,7 +103,7 @@ class GraphicsCompute {
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
-            u64 ph = vulkan_compute_pipeline_create(dh, source, entryName);
+            u64 ph = Vulkan.computePipelineCreate(dh, source, entryName);
             if (ph != 0) {
                 self.handle = ph;
                 self.devHandle = dh;
@@ -180,7 +174,7 @@ class GraphicsCompute {
             return Metal.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
-            return vulkan_compute_dispatch_1d(self.devHandle, self.handle, h0, h1, h2, threads);
+            return Vulkan.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
         }
         return false;
     }
@@ -197,7 +191,7 @@ class GraphicsCompute {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.computePipelineDestroy(self.handle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
-                vulkan_compute_pipeline_destroy(self.handle);
+                Vulkan.computePipelineDestroy(self.handle);
             }
             self.handle = 0;
         }

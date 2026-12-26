@@ -21,6 +21,7 @@
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.native.Metal
+#import vex.graphics.native.Vulkan
 
 /**
  * Vex-owned GPU memory buffer backed by Metal or Vulkan storage.
@@ -33,7 +34,7 @@
  * How it works: `construct(sizeBytes)` uses the process-wide `GraphicsDevice.shared()`
  * singleton, while `construct(device, sizeBytes)` binds to an explicit `GraphicsDevice`.
  * Allocates a native Metal buffer via pure-Vex `vex.graphics.native.Metal` or a Vulkan
- * buffer via class-private `#extern "shim/vulkan.h"` bindings. On Apple Silicon
+ * buffer via pure-Vex `vex.graphics.native.Vulkan`. On Apple Silicon
  * (Metal UMA), `write` and `read` copy directly into shared CPU/GPU storage.
  *
  * Memory, Ownership & `#hotcode`: `construct` allocates the Vex handle and native
@@ -46,8 +47,7 @@
  *   closed (`isOpen(buf) == false`) without crashing.
  * - `write` and `read` return `false` when closed or out of bounds; callers must
  *   not exceed `size(buf)`.
- * - `#extern "shim/vulkan.h"` declarations are strictly class-private to
- *   `GraphicsBuffer`.
+ * - Both Metal and Vulkan run 100% in pure Vex with zero C shim files.
  * - Not synchronized for concurrent host `write`/`read` across threads.
  *
  * Example:
@@ -69,14 +69,6 @@
  * @see vex.primitive.Virtual
  */
 class GraphicsBuffer {
-    #extern "shim/vulkan.h" {
-        u64 vulkan_buffer_alloc(u64 devHandle, bytes sizeBytes);
-        fn vulkan_buffer_free(u64 bufHandle);
-        bytes vulkan_buffer_size(u64 bufHandle);
-        bool vulkan_buffer_write(u64 bufHandle, bytes dstOffset, u8[] src, bytes srcOffset, bytes len);
-        bool vulkan_buffer_read(u64 bufHandle, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len);
-    }
-
     struct {
         u64 handle,
         bytes byteSize,
@@ -111,10 +103,10 @@ class GraphicsBuffer {
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
-            u64 bh = vulkan_buffer_alloc(dh, sizeBytes);
+            u64 bh = Vulkan.bufferAlloc(dh, sizeBytes);
             if (bh != 0) {
                 self.handle = bh;
-                self.byteSize = vulkan_buffer_size(bh);
+                self.byteSize = Vulkan.bufferSize(bh);
                 self.backendKind = b;
             }
         }
@@ -143,10 +135,10 @@ class GraphicsBuffer {
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
-            u64 bh = vulkan_buffer_alloc(dh, sizeBytes);
+            u64 bh = Vulkan.bufferAlloc(dh, sizeBytes);
             if (bh != 0) {
                 self.handle = bh;
-                self.byteSize = vulkan_buffer_size(bh);
+                self.byteSize = Vulkan.bufferSize(bh);
                 self.backendKind = b;
             }
         }
@@ -207,7 +199,7 @@ class GraphicsBuffer {
             return Metal.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
-            return vulkan_buffer_write(self.handle, dstOffset, src, srcOffset, len);
+            return Vulkan.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
         }
         return false;
     }
@@ -228,7 +220,7 @@ class GraphicsBuffer {
             return Metal.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
-            return vulkan_buffer_read(self.handle, srcOffset, dst, dstOffset, len);
+            return Vulkan.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
         }
         return false;
     }
@@ -245,7 +237,7 @@ class GraphicsBuffer {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.bufferFree(self.handle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
-                vulkan_buffer_free(self.handle);
+                Vulkan.bufferFree(self.handle);
             }
             self.handle = 0;
         }

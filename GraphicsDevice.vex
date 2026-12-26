@@ -21,10 +21,11 @@
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.PixelFormat
 #import vex.graphics.native.Metal
+#import vex.graphics.native.Vulkan
 
 /**
  * Process-wide GPU device handle bridging pure-Vex Apple Metal
- * (`vex.graphics.native.Metal`) and Vulkan (`shim/vulkan.h`).
+ * (`vex.graphics.native.Metal`) and pure-Vex Vulkan (`vex.graphics.native.Vulkan`).
  *
  * Use `GraphicsDevice.shared()` or `GraphicsDevice()` to access the single
  * process-wide GPU device and command queue (Metal first, then Vulkan), or
@@ -53,8 +54,8 @@
  *   `DIRECTX12` and software fallbacks leave the device closed (`backend == NONE`).
  * - Methods on a closed device fail safe (`name` returns `"none"`, `maxBufferBytes`
  *   returns `0`, `waitIdle` and `hasUnifiedMemory` return `false`).
- * - `#extern "shim/vulkan.h"` declarations are strictly class-private to
- *   `GraphicsDevice`.
+ * - Both Metal and Vulkan run 100% in pure Vex via `vex.graphics.native.Metal`
+ *   and `vex.graphics.native.Vulkan` with zero C shim files.
  *
  * Example:
  * ```vex
@@ -72,30 +73,6 @@
  * @see vex.graphics.GraphicsBackend
  */
 class GraphicsDevice {
-    #extern "shim/vulkan.h" {
-        bool vulkan_is_available();
-        u64 vulkan_device_create();
-        fn vulkan_device_destroy(u64 devHandle);
-        string vulkan_device_name(u64 devHandle);
-        u64 vulkan_device_max_buffer_bytes(u64 devHandle);
-        bool vulkan_device_has_unified_memory(u64 devHandle);
-        bool vulkan_device_wait_idle(u64 devHandle);
-        u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
-        u32 vulkan_backing_stride(u64 backingHandle);
-        bool vulkan_backing_upload_rgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes);
-        bool vulkan_backing_read_rgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes);
-        fn vulkan_backing_free(u64 backingHandle);
-        u32 vulkan_bindless_register_rgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
-        u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
-        bool vulkan_bindless_replace_rgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
-        bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
-        fn vulkan_bindless_unregister(u32 slot);
-        fn vulkan_bindless_advance_frame();
-        u64 vulkan_bindless_slot_resource_id(u32 slot);
-        u64 vulkan_bindless_table_buffer();
-        u32 vulkan_bindless_slot_count();
-    }
-
     /**
      * Dummy white fallback bindless slot index (always 0).
      */
@@ -117,8 +94,8 @@ class GraphicsDevice {
     }
 
     private u64 ensureVulkanSingleton() {
-        if (sharedVulkanHandle == 0 && vulkan_is_available()) {
-            sharedVulkanHandle = vulkan_device_create();
+        if (sharedVulkanHandle == 0 && Vulkan.isAvailable()) {
+            sharedVulkanHandle = Vulkan.deviceCreate();
         }
         return sharedVulkanHandle;
     }
@@ -138,7 +115,7 @@ class GraphicsDevice {
      * @return true when Vulkan is available
      */
     bool isVulkanAvailable() {
-        return vulkan_is_available();
+        return Vulkan.isAvailable();
     }
 
     /**
@@ -149,7 +126,7 @@ class GraphicsDevice {
      */
     enum activeBackend() {
         if (Metal.isAvailable()) return GraphicsBackend.METAL;
-        if (vulkan_is_available()) return GraphicsBackend.VULKAN;
+        if (Vulkan.isAvailable()) return GraphicsBackend.VULKAN;
         return GraphicsBackend.NONE;
     }
 
@@ -164,7 +141,7 @@ class GraphicsDevice {
      */
     u64 createRawBacking(u32 width, u32 height, u32 bytesPerPixel) {
         if (Metal.isAvailable()) return Metal.ioSurfaceCreate(width, height, bytesPerPixel);
-        return vulkan_backing_create(width, height, bytesPerPixel);
+        return Vulkan.backingCreate(width, height, bytesPerPixel);
     }
 
     /**
@@ -175,7 +152,7 @@ class GraphicsDevice {
      */
     u32 rawBackingStride(u64 backingHandle) {
         if (Metal.isAvailable()) return Metal.ioSurfaceStride(backingHandle);
-        return vulkan_backing_stride(backingHandle);
+        return Vulkan.backingStride(backingHandle);
     }
 
     /**
@@ -188,7 +165,7 @@ class GraphicsDevice {
      */
     bool uploadRawBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceUploadRgba(backingHandle, pixels, rowStrideBytes);
-        return vulkan_backing_upload_rgba(backingHandle, pixels, rowStrideBytes);
+        return Vulkan.backingUploadRgba(backingHandle, pixels, rowStrideBytes);
     }
 
     /**
@@ -201,7 +178,7 @@ class GraphicsDevice {
      */
     bool readRawBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceReadRgba(backingHandle, outPixels, rowStrideBytes);
-        return vulkan_backing_read_rgba(backingHandle, outPixels, rowStrideBytes);
+        return Vulkan.backingReadRgba(backingHandle, outPixels, rowStrideBytes);
     }
 
     /**
@@ -214,7 +191,7 @@ class GraphicsDevice {
             Metal.ioSurfaceFree(backingHandle);
             return;
         }
-        vulkan_backing_free(backingHandle);
+        Vulkan.backingFree(backingHandle);
     }
 
     /**
@@ -230,7 +207,7 @@ class GraphicsDevice {
     u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
-        return vulkan_bindless_register_rgba(pixels, width, height, rowStrideBytes, ord);
+        return Vulkan.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
     }
 
     /**
@@ -245,7 +222,7 @@ class GraphicsDevice {
     u32 registerBacking(u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterIoSurface(backingHandle, width, height, ord);
-        return vulkan_bindless_register_backing(backingHandle, width, height, ord);
+        return Vulkan.bindlessRegisterBacking(backingHandle, width, height, ord);
     }
 
     /**
@@ -262,7 +239,7 @@ class GraphicsDevice {
     bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
-        return vulkan_bindless_replace_rgba(slot, pixels, width, height, rowStrideBytes, ord);
+        return Vulkan.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
     }
 
     /**
@@ -278,7 +255,7 @@ class GraphicsDevice {
     bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceIoSurface(slot, backingHandle, width, height, ord);
-        return vulkan_bindless_replace_backing(slot, backingHandle, width, height, ord);
+        return Vulkan.bindlessReplaceBacking(slot, backingHandle, width, height, ord);
     }
 
     /**
@@ -291,7 +268,7 @@ class GraphicsDevice {
             Metal.bindlessUnregister(slot);
             return;
         }
-        vulkan_bindless_unregister(slot);
+        Vulkan.bindlessUnregister(slot);
     }
 
     /**
@@ -302,7 +279,7 @@ class GraphicsDevice {
             Metal.bindlessAdvanceFrame();
             return;
         }
-        vulkan_bindless_advance_frame();
+        Vulkan.bindlessAdvanceFrame();
     }
 
     /**
@@ -313,7 +290,7 @@ class GraphicsDevice {
      */
     u64 resourceId(u32 slot) {
         if (Metal.isAvailable()) return Metal.bindlessSlotResourceId(slot);
-        return vulkan_bindless_slot_resource_id(slot);
+        return Vulkan.bindlessSlotResourceId(slot);
     }
 
     /**
@@ -323,7 +300,7 @@ class GraphicsDevice {
      */
     u64 tableBuffer() {
         if (Metal.isAvailable()) return Metal.bindlessTableBuffer();
-        return vulkan_bindless_table_buffer();
+        return Vulkan.bindlessTableBuffer();
     }
 
     /**
@@ -333,7 +310,7 @@ class GraphicsDevice {
      */
     u32 slotCount() {
         if (Metal.isAvailable()) return Metal.bindlessSlotCount();
-        return vulkan_bindless_slot_count();
+        return Vulkan.bindlessSlotCount();
     }
 
     /**
@@ -358,7 +335,7 @@ class GraphicsDevice {
             sharedMetalHandle = 0;
         }
         if (sharedVulkanHandle != 0) {
-            vulkan_device_destroy(sharedVulkanHandle);
+            Vulkan.deviceDestroy(sharedVulkanHandle);
             sharedVulkanHandle = 0;
         }
     }
@@ -457,7 +434,7 @@ class GraphicsDevice {
     string name(self) {
         if (self.handle == 0) return "none";
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceName(self.handle);
-        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_name(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceName(self.handle);
         return "none";
     }
 
@@ -470,7 +447,7 @@ class GraphicsDevice {
     u64 maxBufferBytes(self) {
         if (self.handle == 0) return 0;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceMaxBufferBytes(self.handle);
-        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_max_buffer_bytes(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceMaxBufferBytes(self.handle);
         return 0;
     }
 
@@ -483,7 +460,7 @@ class GraphicsDevice {
     bool hasUnifiedMemory(self) {
         if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceHasUnifiedMemory(self.handle);
-        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_has_unified_memory(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceHasUnifiedMemory(self.handle);
         return false;
     }
 
@@ -496,7 +473,7 @@ class GraphicsDevice {
     bool waitIdle(self) {
         if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceWaitIdle(self.handle);
-        if (self.backendKind == GraphicsBackend.VULKAN) return vulkan_device_wait_idle(self.handle);
+        if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceWaitIdle(self.handle);
         return false;
     }
 
