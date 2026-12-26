@@ -336,8 +336,8 @@ class Color {
      */
     #hotcode
     color fromOKLCH(f32 l, f32 c, f32 hRad, f32 a) {
-        f32 oa = c * (f32) Math.cos((f64) hRad);
-        f32 ob = c * (f32) Math.sin((f64) hRad);
+        f32 oa = c * Math.cos(hRad);
+        f32 ob = c * Math.sin(hRad);
 
         f32 l_ = l + 0.3963377774f * oa + 0.2158037573f * ob;
         f32 m_ = l - 0.1055613458f * oa - 0.0638541728f * ob;
