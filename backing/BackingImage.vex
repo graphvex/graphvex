@@ -21,6 +21,7 @@
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.PixelFormat
+#import vex.graphics.native.DirectX
 #import vex.graphics.native.Metal
 #import vex.graphics.native.Vulkan
 
@@ -207,6 +208,15 @@ class BackingImage {
                 tex = Metal.textureAlloc(dh, width, height, ord);
                 stride = width * bpp;
             }
+        } else if (b == GraphicsBackend.DIRECTX12 || b == GraphicsBackend.DIRECTX11) {
+            tex = DirectX.textureAlloc(dh, width, height, ord);
+            if (tex != 0) {
+                surf = DirectX.backingCreate(width, height, bpp);
+                if (surf != 0) {
+                    u32 aligned = DirectX.backingStride(surf);
+                    if (aligned > 0) stride = aligned;
+                }
+            }
         } else if (b == GraphicsBackend.VULKAN) {
             tex = Vulkan.textureAlloc(dh, width, height, ord);
             if (tex != 0) {
@@ -309,13 +319,15 @@ class BackingImage {
      */
     enum activeBackend() {
         if (Metal.isAvailable()) return GraphicsBackend.METAL;
+        if (DirectX.isD3D12Available()) return GraphicsBackend.DIRECTX12;
+        if (DirectX.isD3D11Available()) return GraphicsBackend.DIRECTX11;
         if (Vulkan.isAvailable()) return GraphicsBackend.VULKAN;
         return GraphicsBackend.NONE;
     }
 
     /**
-     * Allocates a raw OS/GPU backing surface (`IOSurface` on Metal, host-coherent
-     * `VkBuffer` on Vulkan) for arbitrary width and height.
+     * Allocates a raw OS/GPU backing surface (`IOSurface` on Metal, DirectX buffer
+     * on Windows, or host-coherent `VkBuffer` on Vulkan) for arbitrary width and height.
      *
      * @param width         image width in pixels (> 0)
      * @param height        image height in pixels (> 0)
@@ -324,6 +336,7 @@ class BackingImage {
      */
     u64 createRawBacking(u32 width, u32 height, u32 bytesPerPixel) {
         if (Metal.isAvailable()) return Metal.ioSurfaceCreate(width, height, bytesPerPixel);
+        if (DirectX.isAvailable()) return DirectX.backingCreate(width, height, bytesPerPixel);
         return Vulkan.backingCreate(width, height, bytesPerPixel);
     }
 
@@ -335,6 +348,7 @@ class BackingImage {
      */
     u32 rawBackingStride(u64 backingHandle) {
         if (Metal.isAvailable()) return Metal.ioSurfaceStride(backingHandle);
+        if (DirectX.isAvailable()) return DirectX.backingStride(backingHandle);
         return Vulkan.backingStride(backingHandle);
     }
 
@@ -348,6 +362,7 @@ class BackingImage {
      */
     bool uploadRawBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceUploadRgba(backingHandle, pixels, rowStrideBytes);
+        if (DirectX.isAvailable()) return DirectX.backingUploadRgba(backingHandle, pixels, rowStrideBytes);
         return Vulkan.backingUploadRgba(backingHandle, pixels, rowStrideBytes);
     }
 
@@ -361,6 +376,7 @@ class BackingImage {
      */
     bool readRawBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceReadRgba(backingHandle, outPixels, rowStrideBytes);
+        if (DirectX.isAvailable()) return DirectX.backingReadRgba(backingHandle, outPixels, rowStrideBytes);
         return Vulkan.backingReadRgba(backingHandle, outPixels, rowStrideBytes);
     }
 
@@ -372,6 +388,10 @@ class BackingImage {
     fn freeRawBacking(u64 backingHandle) {
         if (Metal.isAvailable()) {
             Metal.ioSurfaceFree(backingHandle);
+            return;
+        }
+        if (DirectX.isAvailable()) {
+            DirectX.backingFree(backingHandle);
             return;
         }
         Vulkan.backingFree(backingHandle);
@@ -390,6 +410,7 @@ class BackingImage {
     u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
         return Vulkan.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
     }
 
@@ -405,6 +426,7 @@ class BackingImage {
     u32 registerBacking(u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterIoSurface(backingHandle, width, height, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessRegisterBacking(backingHandle, width, height, ord);
         return Vulkan.bindlessRegisterBacking(backingHandle, width, height, ord);
     }
 
@@ -422,6 +444,7 @@ class BackingImage {
     bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
         return Vulkan.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
     }
 
@@ -438,6 +461,7 @@ class BackingImage {
     bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceIoSurface(slot, backingHandle, width, height, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessReplaceBacking(slot, backingHandle, width, height, ord);
         return Vulkan.bindlessReplaceBacking(slot, backingHandle, width, height, ord);
     }
 
@@ -451,6 +475,10 @@ class BackingImage {
             Metal.bindlessUnregister(slot);
             return;
         }
+        if (DirectX.isAvailable()) {
+            DirectX.bindlessUnregister(slot);
+            return;
+        }
         Vulkan.bindlessUnregister(slot);
     }
 
@@ -460,6 +488,10 @@ class BackingImage {
     fn advanceFrame() {
         if (Metal.isAvailable()) {
             Metal.bindlessAdvanceFrame();
+            return;
+        }
+        if (DirectX.isAvailable()) {
+            DirectX.bindlessAdvanceFrame();
             return;
         }
         Vulkan.bindlessAdvanceFrame();
@@ -473,6 +505,7 @@ class BackingImage {
      */
     u64 resourceId(u32 slot) {
         if (Metal.isAvailable()) return Metal.bindlessSlotResourceId(slot);
+        if (DirectX.isAvailable()) return DirectX.bindlessSlotResourceId(slot);
         return Vulkan.bindlessSlotResourceId(slot);
     }
 
@@ -483,6 +516,7 @@ class BackingImage {
      */
     u64 tableBuffer() {
         if (Metal.isAvailable()) return Metal.bindlessTableBuffer();
+        if (DirectX.isAvailable()) return DirectX.bindlessTableBuffer();
         return Vulkan.bindlessTableBuffer();
     }
 
@@ -493,6 +527,7 @@ class BackingImage {
      */
     u32 slotCount() {
         if (Metal.isAvailable()) return Metal.bindlessSlotCount();
+        if (DirectX.isAvailable()) return DirectX.bindlessSlotCount();
         return Vulkan.bindlessSlotCount();
     }
 
@@ -739,6 +774,9 @@ class BackingImage {
             }
             return Metal.textureUpload(self.texHandle, pixels, rowStrideBytes);
         }
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.textureUpload(self.texHandle, pixels, rowStrideBytes);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) {
             return Vulkan.textureUpload(self.texHandle, pixels, rowStrideBytes);
         }
@@ -761,6 +799,9 @@ class BackingImage {
             }
             return Metal.textureReadback(self.texHandle, outPixels, rowStrideBytes);
         }
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.textureReadback(self.texHandle, outPixels, rowStrideBytes);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) {
             return Vulkan.textureReadback(self.texHandle, outPixels, rowStrideBytes);
         }
@@ -778,6 +819,9 @@ class BackingImage {
         if (self.texHandle == 0 || self.devHandle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.textureClear(self.devHandle, self.texHandle, rgba);
+        }
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.textureClear(self.devHandle, self.texHandle, rgba);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
             return Vulkan.textureClear(self.devHandle, self.texHandle, rgba);
@@ -943,6 +987,8 @@ class BackingImage {
         if (self.texHandle != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.retireTextureDeferred(self.texHandle);
+            } else if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+                DirectX.textureFree(self.texHandle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 Vulkan.textureFree(self.texHandle);
             }
@@ -951,6 +997,8 @@ class BackingImage {
         if (self.ioSurface != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.ioSurfaceFree(self.ioSurface);
+            } else if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+                DirectX.backingFree(self.ioSurface);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 Vulkan.backingFree(self.ioSurface);
             }

@@ -20,27 +20,31 @@
 
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.PixelFormat
+#import vex.graphics.native.DirectX
 #import vex.graphics.native.Metal
 #import vex.graphics.native.Vulkan
 
 /**
  * Process-wide GPU device handle bridging pure-Vex Apple Metal
- * (`vex.graphics.native.Metal`) and pure-Vex Vulkan (`vex.graphics.native.Vulkan`).
+ * (`vex.graphics.native.Metal`), Windows DirectX 12 / DirectX 11
+ * (`vex.graphics.native.DirectX`), and Vulkan (`vex.graphics.native.Vulkan`).
  *
  * Use `GraphicsDevice.shared()` or `GraphicsDevice()` to access the single
- * process-wide GPU device and command queue (Metal first, then Vulkan), or
- * `GraphicsDevice(GraphicsBackend.METAL)` / `GraphicsDevice(GraphicsBackend.VULKAN)`
- * to request a specific backend. Per Apple Metal best practices, a single
- * `MTLDevice` and `MTLCommandQueue` are created once per process and reused
- * across all buffers, images, compute pipelines, and render passes.
+ * process-wide GPU device and command queue (Metal -> DirectX 12 -> DirectX 11
+ * -> Vulkan), or `GraphicsDevice(GraphicsBackend.METAL)` / `DIRECTX12` /
+ * `DIRECTX11` / `VULKAN` to request a specific backend. Per Apple Metal best
+ * practices, a single `MTLDevice` and `MTLCommandQueue` are created once per
+ * process and reused across all buffers, images, compute pipelines, and render
+ * passes.
  *
  * How it works: lazily initializes and caches one native device/queue handle per
- * backend (`sharedMetalHandle`, `sharedVulkanHandle`). `GraphicsDevice()` returns
- * a handle bound to that shared singleton without spawning additional command
- * queues. Calling `close(self)` detaches the caller's handle safely without
- * tearing down the shared queue; call `GraphicsDevice.shutdown()` on process exit
- * to release the cached native handles. Also hosts the process-wide bindless
- * texture table and raw OS-backing helpers (`resourceId`, `tableBuffer`, `slotCount`,
+ * backend (`sharedMetalHandle`, `sharedD3D12Handle`, `sharedD3D11Handle`,
+ * `sharedVulkanHandle`). `GraphicsDevice()` returns a handle bound to that
+ * shared singleton without spawning additional command queues. Calling
+ * `close(self)` detaches the caller's handle safely without tearing down the
+ * shared queue; call `GraphicsDevice.shutdown()` on process exit to release
+ * the cached native handles. Also hosts the process-wide bindless texture table
+ * and raw OS-backing helpers (`resourceId`, `tableBuffer`, `slotCount`,
  * `advanceFrame`, `registerRgba`, `registerBacking`, `replaceRgba`, `replaceBacking`,
  * `unregister`, `createRawBacking`, `rawBackingStride`, `uploadRawBacking`,
  * `readRawBacking`, `freeRawBacking`).
@@ -50,12 +54,13 @@
  * `nativeHandle` are O(1) with zero allocations (`#hotcode`-safe).
  *
  * Scope and Limitations:
- * - Only `GraphicsBackend.METAL` and `GraphicsBackend.VULKAN` are implemented;
- *   `DIRECTX12` and software fallbacks leave the device closed (`backend == NONE`).
+ * - Supports `GraphicsBackend.METAL`, `DIRECTX12`, `DIRECTX11`, and `VULKAN`;
+ *   when no hardware backend is available on the host, the device stays closed
+ *   (`backend == NONE`).
  * - Methods on a closed device fail safe (`name` returns `"none"`, `maxBufferBytes`
  *   returns `0`, `waitIdle` and `hasUnifiedMemory` return `false`).
- * - Both Metal and Vulkan run 100% in pure Vex via `vex.graphics.native.Metal`
- *   and `vex.graphics.native.Vulkan` with zero C shim files.
+ * - All four backends run 100% in pure Vex via `vex.graphics.native.{Metal,DirectX,Vulkan}`
+ *   with zero C/C++ shim files.
  *
  * Example:
  * ```vex
@@ -65,8 +70,8 @@
  * deconstruct(dev);
  * ```
  *
- * @field handle      opaque native Metal or Vulkan device handle (`0` when closed)
- * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
+ * @field handle      opaque native Metal, DirectX, or Vulkan device handle (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `DIRECTX12`, `DIRECTX11`, `VULKAN`, or `NONE`)
  * @see vex.graphics.GraphicsBuffer
  * @see vex.graphics.GraphicsImage
  * @see vex.graphics.GraphicsCompute
@@ -79,6 +84,8 @@ class GraphicsDevice {
     #final u32 DUMMY_SLOT = 0;
 
     u64 sharedMetalHandle = 0;
+    u64 sharedD3D12Handle = 0;
+    u64 sharedD3D11Handle = 0;
     u64 sharedVulkanHandle = 0;
 
     struct {
@@ -91,6 +98,20 @@ class GraphicsDevice {
             sharedMetalHandle = Metal.deviceCreate();
         }
         return sharedMetalHandle;
+    }
+
+    private u64 ensureD3D12Singleton() {
+        if (sharedD3D12Handle == 0 && DirectX.isD3D12Available()) {
+            sharedD3D12Handle = DirectX.deviceCreateD3D12();
+        }
+        return sharedD3D12Handle;
+    }
+
+    private u64 ensureD3D11Singleton() {
+        if (sharedD3D11Handle == 0 && DirectX.isD3D11Available()) {
+            sharedD3D11Handle = DirectX.deviceCreateD3D11();
+        }
+        return sharedD3D11Handle;
     }
 
     private u64 ensureVulkanSingleton() {
@@ -110,6 +131,24 @@ class GraphicsDevice {
     }
 
     /**
+     * Reports whether Windows DirectX 12 (`d3d12.dll`) is available on the current host.
+     *
+     * @return true when DirectX 12 is available
+     */
+    bool isDirectX12Available() {
+        return DirectX.isD3D12Available();
+    }
+
+    /**
+     * Reports whether Windows DirectX 11 (`d3d11.dll`) is available on the current host.
+     *
+     * @return true when DirectX 11 is available
+     */
+    bool isDirectX11Available() {
+        return DirectX.isD3D11Available();
+    }
+
+    /**
      * Reports whether a Vulkan runtime loader is available on the current host.
      *
      * @return true when Vulkan is available
@@ -122,17 +161,19 @@ class GraphicsDevice {
      * Returns the preferred backend enum available on this host without opening
      * a new command queue.
      *
-     * @return `GraphicsBackend.METAL`, `GraphicsBackend.VULKAN`, or `GraphicsBackend.NONE`
+     * @return `METAL`, `DIRECTX12`, `DIRECTX11`, `VULKAN`, or `NONE`
      */
     enum activeBackend() {
         if (Metal.isAvailable()) return GraphicsBackend.METAL;
+        if (DirectX.isD3D12Available()) return GraphicsBackend.DIRECTX12;
+        if (DirectX.isD3D11Available()) return GraphicsBackend.DIRECTX11;
         if (Vulkan.isAvailable()) return GraphicsBackend.VULKAN;
         return GraphicsBackend.NONE;
     }
 
     /**
-     * Allocates a raw OS/GPU backing surface (`IOSurface` on Metal, host-coherent
-     * `VkBuffer` on Vulkan) for arbitrary width and height.
+     * Allocates a raw OS/GPU backing surface (`IOSurface` on Metal, DirectX buffer
+     * on Windows, or host-coherent `VkBuffer` on Vulkan) for arbitrary width and height.
      *
      * @param width         image width in pixels (> 0)
      * @param height        image height in pixels (> 0)
@@ -141,6 +182,7 @@ class GraphicsDevice {
      */
     u64 createRawBacking(u32 width, u32 height, u32 bytesPerPixel) {
         if (Metal.isAvailable()) return Metal.ioSurfaceCreate(width, height, bytesPerPixel);
+        if (DirectX.isAvailable()) return DirectX.backingCreate(width, height, bytesPerPixel);
         return Vulkan.backingCreate(width, height, bytesPerPixel);
     }
 
@@ -152,6 +194,7 @@ class GraphicsDevice {
      */
     u32 rawBackingStride(u64 backingHandle) {
         if (Metal.isAvailable()) return Metal.ioSurfaceStride(backingHandle);
+        if (DirectX.isAvailable()) return DirectX.backingStride(backingHandle);
         return Vulkan.backingStride(backingHandle);
     }
 
@@ -165,6 +208,7 @@ class GraphicsDevice {
      */
     bool uploadRawBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceUploadRgba(backingHandle, pixels, rowStrideBytes);
+        if (DirectX.isAvailable()) return DirectX.backingUploadRgba(backingHandle, pixels, rowStrideBytes);
         return Vulkan.backingUploadRgba(backingHandle, pixels, rowStrideBytes);
     }
 
@@ -178,6 +222,7 @@ class GraphicsDevice {
      */
     bool readRawBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
         if (Metal.isAvailable()) return Metal.ioSurfaceReadRgba(backingHandle, outPixels, rowStrideBytes);
+        if (DirectX.isAvailable()) return DirectX.backingReadRgba(backingHandle, outPixels, rowStrideBytes);
         return Vulkan.backingReadRgba(backingHandle, outPixels, rowStrideBytes);
     }
 
@@ -189,6 +234,10 @@ class GraphicsDevice {
     fn freeRawBacking(u64 backingHandle) {
         if (Metal.isAvailable()) {
             Metal.ioSurfaceFree(backingHandle);
+            return;
+        }
+        if (DirectX.isAvailable()) {
+            DirectX.backingFree(backingHandle);
             return;
         }
         Vulkan.backingFree(backingHandle);
@@ -207,6 +256,7 @@ class GraphicsDevice {
     u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
         return Vulkan.bindlessRegisterRgba(pixels, width, height, rowStrideBytes, ord);
     }
 
@@ -222,6 +272,7 @@ class GraphicsDevice {
     u32 registerBacking(u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessRegisterIoSurface(backingHandle, width, height, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessRegisterBacking(backingHandle, width, height, ord);
         return Vulkan.bindlessRegisterBacking(backingHandle, width, height, ord);
     }
 
@@ -239,6 +290,7 @@ class GraphicsDevice {
     bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
         return Vulkan.bindlessReplaceRgba(slot, pixels, width, height, rowStrideBytes, ord);
     }
 
@@ -255,6 +307,7 @@ class GraphicsDevice {
     bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, PixelFormat format) {
         u32 ord = PixelFormat.ordinal(format);
         if (Metal.isAvailable()) return Metal.bindlessReplaceIoSurface(slot, backingHandle, width, height, ord);
+        if (DirectX.isAvailable()) return DirectX.bindlessReplaceBacking(slot, backingHandle, width, height, ord);
         return Vulkan.bindlessReplaceBacking(slot, backingHandle, width, height, ord);
     }
 
@@ -268,6 +321,10 @@ class GraphicsDevice {
             Metal.bindlessUnregister(slot);
             return;
         }
+        if (DirectX.isAvailable()) {
+            DirectX.bindlessUnregister(slot);
+            return;
+        }
         Vulkan.bindlessUnregister(slot);
     }
 
@@ -277,6 +334,10 @@ class GraphicsDevice {
     fn advanceFrame() {
         if (Metal.isAvailable()) {
             Metal.bindlessAdvanceFrame();
+            return;
+        }
+        if (DirectX.isAvailable()) {
+            DirectX.bindlessAdvanceFrame();
             return;
         }
         Vulkan.bindlessAdvanceFrame();
@@ -290,6 +351,7 @@ class GraphicsDevice {
      */
     u64 resourceId(u32 slot) {
         if (Metal.isAvailable()) return Metal.bindlessSlotResourceId(slot);
+        if (DirectX.isAvailable()) return DirectX.bindlessSlotResourceId(slot);
         return Vulkan.bindlessSlotResourceId(slot);
     }
 
@@ -300,6 +362,7 @@ class GraphicsDevice {
      */
     u64 tableBuffer() {
         if (Metal.isAvailable()) return Metal.bindlessTableBuffer();
+        if (DirectX.isAvailable()) return DirectX.bindlessTableBuffer();
         return Vulkan.bindlessTableBuffer();
     }
 
@@ -310,12 +373,13 @@ class GraphicsDevice {
      */
     u32 slotCount() {
         if (Metal.isAvailable()) return Metal.bindlessSlotCount();
+        if (DirectX.isAvailable()) return DirectX.bindlessSlotCount();
         return Vulkan.bindlessSlotCount();
     }
 
     /**
      * Returns a `GraphicsDevice` handle bound to the process-wide singleton GPU
-     * device and command queue (Metal first, then Vulkan).
+     * device and command queue (Metal -> DirectX 12 -> DirectX 11 -> Vulkan).
      *
      * @return handle bound to the shared GPU device
      */
@@ -334,6 +398,14 @@ class GraphicsDevice {
             Metal.deviceDestroy(sharedMetalHandle);
             sharedMetalHandle = 0;
         }
+        if (sharedD3D12Handle != 0) {
+            DirectX.deviceDestroy(sharedD3D12Handle);
+            sharedD3D12Handle = 0;
+        }
+        if (sharedD3D11Handle != 0) {
+            DirectX.deviceDestroy(sharedD3D11Handle);
+            sharedD3D11Handle = 0;
+        }
         if (sharedVulkanHandle != 0) {
             Vulkan.deviceDestroy(sharedVulkanHandle);
             sharedVulkanHandle = 0;
@@ -342,7 +414,7 @@ class GraphicsDevice {
 
     /**
      * Constructs a `GraphicsDevice` bound to the process-wide singleton GPU device
-     * (auto-selecting Metal first, then Vulkan).
+     * (auto-selecting Metal -> DirectX 12 -> DirectX 11 -> Vulkan).
      *
      * Reuses the existing process-wide command queue instead of creating a new one.
      */
@@ -355,6 +427,18 @@ class GraphicsDevice {
             self.backendKind = GraphicsBackend.METAL;
             return;
         }
+        u64 d12 = ensureD3D12Singleton();
+        if (d12 != 0) {
+            self.handle = d12;
+            self.backendKind = GraphicsBackend.DIRECTX12;
+            return;
+        }
+        u64 d11 = ensureD3D11Singleton();
+        if (d11 != 0) {
+            self.handle = d11;
+            self.backendKind = GraphicsBackend.DIRECTX11;
+            return;
+        }
         u64 vh = ensureVulkanSingleton();
         if (vh != 0) {
             self.handle = vh;
@@ -364,9 +448,9 @@ class GraphicsDevice {
 
     /**
      * Constructs a `GraphicsDevice` bound to the process-wide singleton for a
-     * specific requested backend (`METAL` or `VULKAN`).
+     * specific requested backend (`METAL`, `DIRECTX12`, `DIRECTX11`, or `VULKAN`).
      *
-     * @param requested backend enum constant (`GraphicsBackend.METAL` or `GraphicsBackend.VULKAN`)
+     * @param requested backend enum constant
      */
     construct(enum requested) {
         self.handle = 0;
@@ -376,6 +460,18 @@ class GraphicsDevice {
             if (mh != 0) {
                 self.handle = mh;
                 self.backendKind = GraphicsBackend.METAL;
+            }
+        } else if (requested == GraphicsBackend.DIRECTX12) {
+            u64 d12 = ensureD3D12Singleton();
+            if (d12 != 0) {
+                self.handle = d12;
+                self.backendKind = GraphicsBackend.DIRECTX12;
+            }
+        } else if (requested == GraphicsBackend.DIRECTX11) {
+            u64 d11 = ensureD3D11Singleton();
+            if (d11 != 0) {
+                self.handle = d11;
+                self.backendKind = GraphicsBackend.DIRECTX11;
             }
         } else if (requested == GraphicsBackend.VULKAN) {
             u64 vh = ensureVulkanSingleton();
@@ -434,6 +530,9 @@ class GraphicsDevice {
     string name(self) {
         if (self.handle == 0) return "none";
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceName(self.handle);
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.deviceName(self.handle);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceName(self.handle);
         return "none";
     }
@@ -447,6 +546,9 @@ class GraphicsDevice {
     u64 maxBufferBytes(self) {
         if (self.handle == 0) return 0;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceMaxBufferBytes(self.handle);
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.deviceMaxBufferBytes(self.handle);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceMaxBufferBytes(self.handle);
         return 0;
     }
@@ -460,6 +562,9 @@ class GraphicsDevice {
     bool hasUnifiedMemory(self) {
         if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceHasUnifiedMemory(self.handle);
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.deviceHasUnifiedMemory(self.handle);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceHasUnifiedMemory(self.handle);
         return false;
     }
@@ -473,6 +578,9 @@ class GraphicsDevice {
     bool waitIdle(self) {
         if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) return Metal.deviceWaitIdle(self.handle);
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.deviceWaitIdle(self.handle);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) return Vulkan.deviceWaitIdle(self.handle);
         return false;
     }

@@ -20,6 +20,7 @@
 
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.GraphicsDevice
+#import vex.graphics.native.DirectX
 #import vex.graphics.native.Metal
 #import vex.graphics.native.Vulkan
 
@@ -102,6 +103,13 @@ class GraphicsBuffer {
                 self.byteSize = Metal.bufferSize(bh);
                 self.backendKind = b;
             }
+        } else if (b == GraphicsBackend.DIRECTX12 || b == GraphicsBackend.DIRECTX11) {
+            u64 bh = DirectX.bufferAlloc(dh, sizeBytes);
+            if (bh != 0) {
+                self.handle = bh;
+                self.byteSize = DirectX.bufferSize(bh);
+                self.backendKind = b;
+            }
         } else if (b == GraphicsBackend.VULKAN) {
             u64 bh = Vulkan.bufferAlloc(dh, sizeBytes);
             if (bh != 0) {
@@ -132,6 +140,13 @@ class GraphicsBuffer {
             if (bh != 0) {
                 self.handle = bh;
                 self.byteSize = Metal.bufferSize(bh);
+                self.backendKind = b;
+            }
+        } else if (b == GraphicsBackend.DIRECTX12 || b == GraphicsBackend.DIRECTX11) {
+            u64 bh = DirectX.bufferAlloc(dh, sizeBytes);
+            if (bh != 0) {
+                self.handle = bh;
+                self.byteSize = DirectX.bufferSize(bh);
                 self.backendKind = b;
             }
         } else if (b == GraphicsBackend.VULKAN) {
@@ -198,6 +213,9 @@ class GraphicsBuffer {
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
         }
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) {
             return Vulkan.bufferWrite(self.handle, dstOffset, src, srcOffset, len);
         }
@@ -211,13 +229,16 @@ class GraphicsBuffer {
      * @param srcOffset byte offset inside GPU buffer
      * @param dst       destination CPU byte slice
      * @param dstOffset starting offset in `dst`
-     * @param len       number of bytes to copy
+     * @param len       byte count to copy
      * @return true on success
      */
     bool read(self, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len) {
         if (self.handle == 0) return false;
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
+        }
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
         }
         if (self.backendKind == GraphicsBackend.VULKAN) {
             return Vulkan.bufferRead(self.handle, srcOffset, dst, dstOffset, len);
@@ -236,6 +257,8 @@ class GraphicsBuffer {
         if (self.handle != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.bufferFree(self.handle);
+            } else if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+                DirectX.bufferFree(self.handle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 Vulkan.bufferFree(self.handle);
             }

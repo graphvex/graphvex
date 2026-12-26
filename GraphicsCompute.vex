@@ -21,6 +21,7 @@
 #import vex.graphics.GraphicsBackend
 #import vex.graphics.GraphicsDevice
 #import vex.graphics.GraphicsBuffer
+#import vex.graphics.native.DirectX
 #import vex.graphics.native.Metal
 #import vex.graphics.native.Vulkan
 
@@ -102,6 +103,13 @@ class GraphicsCompute {
                 self.devHandle = dh;
                 self.backendKind = b;
             }
+        } else if (b == GraphicsBackend.DIRECTX12 || b == GraphicsBackend.DIRECTX11) {
+            u64 ph = DirectX.computePipelineCreate(dh, source, entryName);
+            if (ph != 0) {
+                self.handle = ph;
+                self.devHandle = dh;
+                self.backendKind = b;
+            }
         } else if (b == GraphicsBackend.VULKAN) {
             u64 ph = Vulkan.computePipelineCreate(dh, source, entryName);
             if (ph != 0) {
@@ -173,6 +181,9 @@ class GraphicsCompute {
         if (self.backendKind == GraphicsBackend.METAL) {
             return Metal.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
         }
+        if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+            return DirectX.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
+        }
         if (self.backendKind == GraphicsBackend.VULKAN) {
             return Vulkan.computeDispatch1D(self.devHandle, self.handle, h0, h1, h2, threads);
         }
@@ -190,6 +201,8 @@ class GraphicsCompute {
         if (self.handle != 0) {
             if (self.backendKind == GraphicsBackend.METAL) {
                 Metal.computePipelineDestroy(self.handle);
+            } else if (self.backendKind == GraphicsBackend.DIRECTX12 || self.backendKind == GraphicsBackend.DIRECTX11) {
+                DirectX.computePipelineDestroy(self.handle);
             } else if (self.backendKind == GraphicsBackend.VULKAN) {
                 Vulkan.computePipelineDestroy(self.handle);
             }
